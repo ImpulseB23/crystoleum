@@ -1,11 +1,12 @@
 mod capture;
+mod clipboard;
 mod media;
 mod settings;
 mod toast;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -15,6 +16,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 use capture::{Capture, Saved, Status};
+use iterum_engine::ShareOptions;
 use settings::{Quality, Settings, Video};
 use toast::{Toast, Tone};
 
@@ -325,6 +327,73 @@ fn clip_seconds(path: PathBuf) -> Result<f64, String> {
     media::duration(&path).map_err(|e| e.message())
 }
 
+/// What a shared copy of a clip would be: its picture size, frame rate and length.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareInfo {
+    width: u32,
+    height: u32,
+    fps: u32,
+    seconds: f64,
+    /// The clip already fits, so nothing is re-encoded.
+    copy: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Shared {
+    path: PathBuf,
+    bytes: u64,
+}
+
+fn share_options(megabytes: u32, last_seconds: Option<u32>) -> ShareOptions {
+    ShareOptions {
+        max_bytes: megabytes as u64 * 1_000_000,
+        last: last_seconds.map(|s| Duration::from_secs(s as u64)),
+    }
+}
+
+#[tauri::command(async)]
+fn share_plan(path: PathBuf, megabytes: u32, last_seconds: Option<u32>) -> Result<ShareInfo, String> {
+    let plan = iterum_engine::plan_share(&path, &share_options(megabytes, last_seconds)).map_err(|e| e.message())?;
+    Ok(ShareInfo {
+        width: plan.width,
+        height: plan.height,
+        fps: plan.fps,
+        seconds: plan.seconds,
+        copy: plan.copy,
+    })
+}
+
+/// Writes a copy of the clip that fits in `megabytes` and puts that file on the clipboard.
+#[tauri::command(async)]
+fn share_clip(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+    megabytes: u32,
+    last_seconds: Option<u32>,
+) -> Result<Shared, String> {
+    let dir = lock(&state.settings).output_dir.join("Shared");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let target = dir.join(format!("{stem} ({megabytes} MB).mp4"));
+
+    let mut last_percent = -1;
+    let progress = |fraction: f64| {
+        // One event per percent is plenty for a progress bar.
+        let percent = (fraction * 100.0) as i32;
+        if percent != last_percent {
+            last_percent = percent;
+            let _ = app.emit("share-progress", fraction);
+        }
+    };
+    let (_, bytes) = iterum_engine::share(&path, &target, &share_options(megabytes, last_seconds), progress)
+        .map_err(|e| e.message())?;
+    clipboard::copy_file(&target).map_err(|e| format!("Saved, but couldn't copy it: {}", e.message()))?;
+    Ok(Shared { path: target, bytes })
+}
+
 #[tauri::command]
 fn open_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
     app.opener()
@@ -445,6 +514,8 @@ pub fn run() {
             list_clips,
             clip_thumbnail,
             clip_seconds,
+            share_plan,
+            share_clip,
             open_clip,
             reveal_clip,
             open_folder,

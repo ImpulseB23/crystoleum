@@ -85,6 +85,28 @@ export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
 export const openFolder = () => invoke<void>("open_folder");
+
+/** What a shared copy of a clip would be. */
+export interface ShareInfo {
+  width: number;
+  height: number;
+  fps: number;
+  seconds: number;
+  /** The clip already fits, so nothing is re-encoded. */
+  copy: boolean;
+}
+
+export interface Shared {
+  path: string;
+  bytes: number;
+}
+
+export const sharePlan = (path: string, megabytes: number, lastSeconds: number | null) =>
+  invoke<ShareInfo>("share_plan", { path, megabytes, lastSeconds });
+export const shareClip = (path: string, megabytes: number, lastSeconds: number | null) =>
+  invoke<Shared>("share_clip", { path, megabytes, lastSeconds });
+export const onShareProgress = (handler: (fraction: number) => void) =>
+  listen<number>("share-progress", (event) => handler(event.payload));
 export const clipSeconds = (path: string) => invoke<number>("clip_seconds", { path });
 
 const thumbnails = new Map<string, Promise<string>>();

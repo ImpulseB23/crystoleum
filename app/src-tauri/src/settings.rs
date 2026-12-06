@@ -109,7 +109,7 @@ impl Quality {
     ///
     /// Presets are relative to the screen so that each one looks about equally sharp on any
     /// monitor: Ultra records at the screen's resolution, High and Medium one step below it and
-    /// Low two steps below.
+    /// Low two steps below. High never goes under 1080p.
     pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
         // (steps down the ladder, fps, quantizer floor, Mbps at 1440p60)
         let (steps, fps, qp, mbps_1440p60) = match self {
@@ -136,7 +136,13 @@ impl Quality {
             .nth(steps.max(1) - 1)
             .or(below.next_back())
             .filter(|_| steps > 0);
-        let (width, height) = iterum_engine::output_size(screen, lines.copied());
+        let (mut lines, mut fps) = (lines.copied(), fps);
+        // High is never less than full HD: on a 1080p or smaller screen it records at the
+        // screen's resolution and drops to 30 fps instead, which keeps it apart from Ultra.
+        if self == Self::High && lines.is_some_and(|l| l < 1080) {
+            (lines, fps) = (None, 30);
+        }
+        let (width, height) = iterum_engine::output_size(screen, lines);
 
         // Bitrate needs grow slower than pixel count, roughly to the power of 0.75.
         let pixels_per_second = width as f64 * height as f64 * fps as f64;
@@ -278,7 +284,7 @@ mod tests {
         let screen = (1920, 1080);
         assert_eq!(spec(Quality::Low, screen), (480, 30, 2));
         assert_eq!(spec(Quality::Medium, screen), (720, 30, 3));
-        assert_eq!(spec(Quality::High, screen), (720, 60, 6));
+        assert_eq!(spec(Quality::High, screen), (1080, 30, 7));
         assert_eq!(spec(Quality::Ultra, screen), (1080, 60, 26));
     }
 

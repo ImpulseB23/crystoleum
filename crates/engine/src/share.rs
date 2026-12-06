@@ -1,0 +1,466 @@
+//! Makes a copy of a clip that fits under a size limit, for sending over chat apps. The copy is
+//! re-encoded at whatever resolution and frame rate look best at the bitrate the limit allows.
+
+use std::path::Path;
+use std::time::Duration;
+
+use windows::core::{Error, Result, GUID, HSTRING};
+use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Media::MediaFoundation::{
+    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter,
+    IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType,
+    MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+    MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
+    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
+    MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
+    MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_MEDIASOURCE,
+    MF_TRANSCODE_CONTAINERTYPE,
+};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+
+use crate::d3d::Gpu;
+use crate::encoder::pack;
+use crate::Runtime;
+
+const ANY_STREAM: u32 = 0xFFFF_FFFE;
+const ALL_STREAMS: u32 = 0xFFFF_FFFE;
+/// AAC at 128 kbps, or 96 kbps when the budget is tight.
+const AUDIO_BPS: [u32; 2] = [128_000, 96_000];
+/// MP4 structure costs a little on top of the streams.
+const CONTAINER_SHARE: f64 = 0.02;
+/// Below this many bits per pixel per frame, fast gameplay turns to mush, so step down instead.
+const MIN_BITS_PER_PIXEL: f64 = 0.05;
+const MIN_VIDEO_BPS: f64 = 150_000.0;
+const HEIGHTS: [u32; 4] = [1080, 720, 480, 360];
+const ATTEMPTS: usize = 3;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShareOptions {
+    pub max_bytes: u64,
+    /// Keep only this much from the end of the clip.
+    pub last: Option<Duration>,
+}
+
+/// What the shared copy will be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SharePlan {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub seconds: f64,
+    pub video_bps: u32,
+    pub audio_bps: u32,
+    /// The clip already fits, so it's copied without re-encoding.
+    pub copy: bool,
+}
+
+struct Source {
+    width: u32,
+    height: u32,
+    fps: u32,
+    seconds: f64,
+    bytes: u64,
+    has_audio: bool,
+}
+
+/// Works out what `share` would produce, without encoding anything.
+pub fn plan_share(src: &Path, opts: &ShareOptions) -> Result<SharePlan> {
+    let _runtime = Runtime::start()?;
+    let source = probe(&open(src, None)?.0, src)?;
+    plan(&source, opts)
+}
+
+/// Writes a copy of `src` to `dst` that is no larger than `opts.max_bytes`. `progress` is called
+/// with a fraction from 0 to 1. Returns the plan used and the size of the file written.
+pub fn share(
+    src: &Path,
+    dst: &Path,
+    opts: &ShareOptions,
+    mut progress: impl FnMut(f64),
+) -> Result<(SharePlan, u64)> {
+    let _runtime = Runtime::start()?;
+    let source = probe(&open(src, None)?.0, src)?;
+    let mut plan = plan(&source, opts)?;
+    if plan.copy {
+        std::fs::copy(src, dst).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        progress(1.0);
+        return Ok((plan, source.bytes));
+    }
+
+    let start = ((source.seconds - plan.seconds).max(0.0) * 1e7) as i64;
+    for attempt in 0..ATTEMPTS {
+        transcode(src, dst, &plan, start, source.has_audio, |done| {
+            progress((attempt as f64 + done) / ATTEMPTS as f64)
+        })?;
+        let bytes = std::fs::metadata(dst)
+            .map_err(|e| Error::new(E_FAIL, e.to_string()))?
+            .len();
+        if bytes <= opts.max_bytes {
+            progress(1.0);
+            return Ok((plan, bytes));
+        }
+        // Encoders overshoot their target on hard content; aim lower by as much as it missed.
+        let ratio = opts.max_bytes as f64 / bytes as f64;
+        plan.video_bps = (plan.video_bps as f64 * ratio * 0.95) as u32;
+    }
+    let _ = std::fs::remove_file(dst);
+    Err(Error::new(
+        E_FAIL,
+        "couldn't get the clip under the size limit",
+    ))
+}
+
+fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
+    let seconds = opts.last.map_or(source.seconds, |last| {
+        last.as_secs_f64().min(source.seconds)
+    });
+    if seconds <= 0.0 {
+        return Err(Error::new(E_FAIL, "the clip is empty"));
+    }
+    let trimmed = seconds < source.seconds - 0.05;
+    if !trimmed && source.bytes <= opts.max_bytes {
+        return Ok(SharePlan {
+            width: source.width,
+            height: source.height,
+            fps: source.fps,
+            seconds,
+            video_bps: 0,
+            audio_bps: 0,
+            copy: true,
+        });
+    }
+
+    let budget = opts.max_bytes as f64 * 8.0 / seconds * (1.0 - CONTAINER_SHARE);
+    let (video_bps, audio_bps) = AUDIO_BPS
+        .iter()
+        .map(|audio| {
+            (
+                budget - if source.has_audio { *audio as f64 } else { 0.0 },
+                *audio,
+            )
+        })
+        .find(|(video, _)| *video >= MIN_VIDEO_BPS)
+        .ok_or_else(|| Error::new(E_FAIL, "the clip is too long for this size limit"))?;
+    // No point spending more than the original did.
+    let original_bps = source.bytes as f64 * 8.0 / source.seconds;
+    let video_bps = video_bps.min(original_bps);
+
+    // The sharpest size and smoothest rate the bitrate can carry, preferring resolution.
+    let heights =
+        std::iter::once(source.height).chain(HEIGHTS.into_iter().filter(|h| *h < source.height));
+    let rates = [source.fps, 30];
+    let rates = &rates[if source.fps > 30 { 0 } else { 1 }..];
+    let candidates: Vec<(u32, u32)> = heights
+        .flat_map(|h| rates.iter().map(move |fps| (h, *fps)))
+        .collect();
+    let width_at = |height: u32| {
+        ((source.width as u64 * height as u64 / source.height as u64) as u32 + 1) & !1
+    };
+    let (height, fps) = candidates
+        .iter()
+        .copied()
+        .find(|(h, fps)| {
+            video_bps / (width_at(*h) as f64 * *h as f64 * *fps as f64) >= MIN_BITS_PER_PIXEL
+        })
+        .unwrap_or(*candidates.last().expect("there is always the source size"));
+
+    Ok(SharePlan {
+        width: width_at(height),
+        height: height & !1,
+        fps,
+        seconds,
+        video_bps: video_bps as u32,
+        audio_bps,
+        copy: false,
+    })
+}
+
+/// Opens `path` for reading. With a GPU, decoding and scaling happen there.
+fn open(path: &Path, gpu: Option<&Gpu>) -> Result<(IMFSourceReader, IMFAttributes)> {
+    unsafe {
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 3)?;
+        let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
+        if let Some(gpu) = gpu {
+            attrs.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &gpu.manager)?;
+            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+            // Lets the reader resize and convert to the format asked for.
+            attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
+        }
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), &attrs)?;
+        Ok((reader, attrs))
+    }
+}
+
+/// Index of the first stream of each kind: (video, audio).
+fn streams(reader: &IMFSourceReader) -> Result<(u32, Option<u32>)> {
+    let (mut video, mut audio) = (None, None);
+    for index in 0.. {
+        let Ok(native) = (unsafe { reader.GetNativeMediaType(index, 0) }) else {
+            break;
+        };
+        let major = unsafe { native.GetGUID(&MF_MT_MAJOR_TYPE)? };
+        if major == MFMediaType_Video && video.is_none() {
+            video = Some(index);
+        } else if major == MFMediaType_Audio && audio.is_none() {
+            audio = Some(index);
+        }
+    }
+    let video = video.ok_or_else(|| Error::new(E_FAIL, "the file has no video"))?;
+    Ok((video, audio))
+}
+
+fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
+    let (video, audio) = streams(reader)?;
+    unsafe {
+        let native = reader.GetNativeMediaType(video, 0)?;
+        let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let rate = native.GetUINT64(&MF_MT_FRAME_RATE)?;
+        let (numerator, denominator) = ((rate >> 32) as f64, (rate & 0xFFFF_FFFF).max(1) as f64);
+        let duration = reader
+            .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
+        let ticks = u64::try_from(&duration)?;
+        Ok(Source {
+            width: (size >> 32) as u32,
+            height: size as u32,
+            fps: (numerator / denominator).round().max(1.0) as u32,
+            seconds: ticks as f64 / 1e7,
+            bytes: std::fs::metadata(path)
+                .map_err(|e| Error::new(E_FAIL, e.to_string()))?
+                .len(),
+            has_audio: audio.is_some(),
+        })
+    }
+}
+
+fn transcode(
+    src: &Path,
+    dst: &Path,
+    plan: &SharePlan,
+    start: i64,
+    has_audio: bool,
+    mut progress: impl FnMut(f64),
+) -> Result<()> {
+    let gpu = Gpu::new()?;
+    let (reader, _) = open(src, Some(&gpu))?;
+    let (video, audio) = streams(&reader)?;
+    let audio = audio.filter(|_| has_audio);
+
+    unsafe {
+        reader.SetStreamSelection(ALL_STREAMS, false)?;
+        reader.SetStreamSelection(video, true)?;
+
+        // Decoded, scaled video straight from the reader.
+        let decoded = MFCreateMediaType()?;
+        decoded.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        decoded.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+        decoded.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
+        reader.SetCurrentMediaType(video, None, &decoded)?;
+        let video_in = reader.GetCurrentMediaType(video)?;
+        video_in.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
+
+        let audio_in = match audio {
+            Some(index) => {
+                reader.SetStreamSelection(index, true)?;
+                let pcm = MFCreateMediaType()?;
+                pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+                reader.SetCurrentMediaType(index, None, &pcm)?;
+                Some(reader.GetCurrentMediaType(index)?)
+            }
+            None => None,
+        };
+
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 4)?;
+        let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
+        attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+        attrs.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &gpu.manager)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
+
+        let video_out = add_video(&writer, plan, &video_in)?;
+        let audio_out = match &audio_in {
+            Some(input) => Some(add_audio(&writer, plan, input)?),
+            None => None,
+        };
+        writer.BeginWriting()?;
+
+        if start > 0 {
+            // Lands on the keyframe before `start`; frames up to it are decoded and dropped.
+            reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
+        }
+
+        let length = (plan.seconds * 1e7) as i64;
+        let frame = 10_000_000 / plan.fps as i64;
+        let mut next_frame = 0;
+        loop {
+            let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0, None);
+            reader.ReadSample(
+                ANY_STREAM,
+                0,
+                Some(&mut stream),
+                Some(&mut flags),
+                Some(&mut time),
+                Some(&mut sample),
+            )?;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                // One stream ending isn't the end of the file while the other is selected.
+                reader.SetStreamSelection(stream, false)?;
+                let video_done = !reader.GetStreamSelection(video)?.as_bool();
+                let audio_done =
+                    audio.is_none_or(|a| !reader.GetStreamSelection(a).is_ok_and(|s| s.as_bool()));
+                if video_done && audio_done {
+                    break;
+                }
+                continue;
+            }
+            let Some(sample): Option<IMFSample> = sample else {
+                continue;
+            };
+            let time = time - start;
+            if time < 0 {
+                continue;
+            }
+            sample.SetSampleTime(time)?;
+            if stream == video {
+                // Halving the frame rate: keep the frames that land on the output's ticks.
+                if time + frame / 2 < next_frame {
+                    continue;
+                }
+                next_frame += frame;
+                sample.SetSampleDuration(frame)?;
+                writer.WriteSample(video_out, &sample)?;
+                progress((time as f64 / length as f64).min(1.0));
+            } else if let Some(out) = audio_out {
+                writer.WriteSample(out, &sample)?;
+            }
+        }
+        writer.Finalize()
+    }
+}
+
+unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaType) -> Result<u32> {
+    unsafe {
+        let output = MFCreateMediaType()?;
+        output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        output.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        output.SetUINT32(&MF_MT_AVG_BITRATE, plan.video_bps)?;
+        output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+        output.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
+        output.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
+        output.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+        output.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        let stream = writer.AddStream(&output)?;
+
+        // A fixed bitrate is what makes the file size predictable.
+        let mut encoding = None;
+        MFCreateAttributes(&mut encoding, 2)?;
+        let encoding = encoding.expect("MFCreateAttributes succeeded without attributes");
+        encoding.SetUINT32(
+            &CODECAPI_AVEncCommonRateControlMode,
+            eAVEncCommonRateControlMode_CBR.0 as u32,
+        )?;
+        encoding.SetUINT32(&CODECAPI_AVEncCommonMeanBitRate, plan.video_bps)?;
+        writer.SetInputMediaType(stream, input, &encoding)?;
+        Ok(stream)
+    }
+}
+
+unsafe fn add_audio(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaType) -> Result<u32> {
+    unsafe {
+        let output = MFCreateMediaType()?;
+        output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        output.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+        output.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        output.SetUINT32(
+            &MF_MT_AUDIO_SAMPLES_PER_SECOND,
+            input.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?,
+        )?;
+        output.SetUINT32(
+            &MF_MT_AUDIO_NUM_CHANNELS,
+            input.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?,
+        )?;
+        output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, plan.audio_bps / 8)?;
+        output.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+        let stream = writer.AddStream(&output)?;
+        writer.SetInputMediaType(stream, input, None)?;
+        Ok(stream)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MB: u64 = 1_000_000;
+
+    fn source(seconds: f64, bytes: u64) -> Source {
+        Source {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            seconds,
+            bytes,
+            has_audio: true,
+        }
+    }
+
+    fn options(megabytes: u64, last: Option<u64>) -> ShareOptions {
+        ShareOptions {
+            max_bytes: megabytes * MB,
+            last: last.map(Duration::from_secs),
+        }
+    }
+
+    #[test]
+    fn a_clip_that_fits_is_copied() {
+        let p = plan(&source(10.0, 8 * MB), &options(10, None)).unwrap();
+        assert!(p.copy);
+    }
+
+    #[test]
+    fn trimming_always_re_encodes() {
+        let p = plan(&source(60.0, 8 * MB), &options(10, Some(15))).unwrap();
+        assert!(!p.copy);
+        assert_eq!(p.seconds, 15.0);
+        // Never more than the original's own bitrate.
+        assert!(p.video_bps as f64 <= 8.0 * MB as f64 * 8.0 / 60.0);
+    }
+
+    #[test]
+    fn stays_under_budget() {
+        for (seconds, megabytes) in [(10.0, 10), (30.0, 10), (60.0, 20), (120.0, 50)] {
+            let p = plan(&source(seconds, 500 * MB), &options(megabytes, None)).unwrap();
+            let total = (p.video_bps + p.audio_bps) as f64 * seconds / 8.0;
+            assert!(
+                total <= megabytes as f64 * MB as f64,
+                "{seconds}s in {megabytes} MB"
+            );
+        }
+    }
+
+    #[test]
+    fn steps_down_as_the_budget_shrinks() {
+        let at = |seconds: f64, megabytes: u64| {
+            let p = plan(&source(seconds, 500 * MB), &options(megabytes, None)).unwrap();
+            (p.height, p.fps)
+        };
+        // 10 s in 20 MB is almost 16 Mbps: full size.
+        assert_eq!(at(10.0, 20), (1080, 60));
+        assert_eq!(at(30.0, 20), (1080, 30));
+        assert_eq!(at(60.0, 20), (720, 30));
+        assert_eq!(at(120.0, 10), (360, 30));
+    }
+
+    #[test]
+    fn too_long_for_the_limit() {
+        assert!(plan(&source(3600.0, 5000 * MB), &options(10, None)).is_err());
+    }
+}

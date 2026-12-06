@@ -1,6 +1,6 @@
 <script lang="ts">
   import { clipThumbnail, clock, fileSize, openClip, revealClip, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, whenVisible } from "./clipStore.svelte";
+  import { durations, kindOf, loadDuration, share, whenVisible } from "./clipStore.svelte";
 
   interface Props {
     clip: Clip;
@@ -46,7 +46,10 @@
     {/if}
     <span class="size numeric">{fileSize(clip.bytes)}</span>
   </div>
-  <button class="reveal" onclick={() => revealClip(clip.path)}>Show in folder</button>
+  <div class="actions">
+    <button onclick={() => (share.clip = clip)}>Share</button>
+    <button onclick={() => revealClip(clip.path)}>Show in folder</button>
+  </div>
 </article>
 
 <style>
@@ -104,19 +107,26 @@
     margin-left: auto;
   }
 
-  .reveal {
+  .actions {
     position: absolute;
     top: 6px;
     left: 6px;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+  }
+  .actions button {
     padding: 0.2rem 0.5rem;
     border: 0;
     border-radius: 4px;
     background: rgb(23 19 28 / 0.85);
     font-size: var(--step--1);
-    opacity: 0;
   }
-  article:hover .reveal,
-  .reveal:focus-visible {
+  .actions button:hover {
+    color: var(--amber);
+  }
+  article:hover .actions,
+  .actions:focus-within {
     opacity: 1;
   }
 
@@ -143,12 +153,14 @@
   .row .size {
     margin: 0;
   }
-  .row .reveal {
+  .row .actions {
     position: static;
+  }
+  .row .actions button {
     background: transparent;
     color: var(--dim);
   }
-  .row .reveal:hover {
+  .row .actions button:hover {
     color: var(--bone);
   }
 </style>

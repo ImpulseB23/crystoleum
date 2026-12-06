@@ -1,6 +1,7 @@
 <script lang="ts">
   import ClipCard from "./ClipCard.svelte";
   import ClipTable from "./ClipTable.svelte";
+  import ShareDialog from "./ShareDialog.svelte";
   import { fileSize, openFolder, type Clip } from "./api";
   import { isRecording, savedView, saveView, type ClipView } from "./clipStore.svelte";
 
@@ -52,6 +53,8 @@
     { value: "recordings", label: "Recordings" },
   ];
 </script>
+
+<ShareDialog />
 
 {#if clips.length === 0}
   <div class="empty">

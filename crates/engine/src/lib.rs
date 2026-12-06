@@ -6,6 +6,7 @@ mod encoder;
 mod mux;
 mod pipeline;
 mod session;
+mod share;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -22,6 +23,7 @@ pub use audio::AudioSource;
 pub use encoder::RateControl;
 pub use pipeline::output_size;
 pub use session::Session;
+pub use share::{plan_share, share, ShareOptions, SharePlan};
 
 #[derive(Clone)]
 pub struct CaptureOptions {

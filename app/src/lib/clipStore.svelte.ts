@@ -15,6 +15,9 @@ export function saveView(view: ClipView) {
   localStorage.setItem(VIEW_KEY, view);
 }
 
+/** The clip the share dialog is open for. */
+export const share = $state<{ clip: Clip | null }>({ clip: null });
+
 /** Clip lengths in seconds by path, filled in as they're looked up. */
 export const durations = $state<Record<string, number>>({});
 const requested = new Set<string>();
