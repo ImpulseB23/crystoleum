@@ -5,7 +5,7 @@ mod d3d;
 mod encoder;
 mod mux;
 mod pipeline;
-mod replay;
+mod session;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -20,7 +20,7 @@ use pipeline::{Pipeline, Track};
 
 pub use audio::AudioSource;
 pub use encoder::RateControl;
-pub use replay::Replay;
+pub use session::Session;
 
 #[derive(Clone)]
 pub struct CaptureOptions {

@@ -1,11 +1,12 @@
-//! cargo run --release --example replay -- <clips dir> [seconds]
+//! cargo run --release --example session -- <clips dir> [seconds]
 //!
-//! Alt+F10 saves the buffer. On stdin, `s` saves, `m` toggles the mic and `q` quits.
+//! Alt+F10 saves the buffer. On stdin, `s` saves, `r` starts or stops a
+//! recording, `m` toggles the mic and `q` quits.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, RateControl, Replay};
+use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, RateControl, Session};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F10};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -15,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const SAVE: u32 = WM_APP;
 const QUIT: u32 = WM_APP + 1;
 const MUTE: u32 = WM_APP + 2;
+const RECORD: u32 = WM_APP + 3;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,7 +33,7 @@ fn main() {
         audio_layout: AudioLayout::Mixed,
         mic_muted: Default::default(),
     };
-    let replay = Replay::start(opts, seconds).unwrap_or_else(|e| {
+    let replay = Session::start(opts, Duration::from_secs(seconds as u64)).unwrap_or_else(|e| {
         eprintln!("replay failed to start: {e}");
         std::process::exit(1);
     });
@@ -54,6 +56,7 @@ fn main() {
             let msg = match line.as_deref().map(str::trim) {
                 Ok("s") => SAVE,
                 Ok("m") => MUTE,
+                Ok("r") => RECORD,
                 Ok("q") | Err(_) => QUIT,
                 Ok(_) => continue,
             };
@@ -74,6 +77,7 @@ fn main() {
                 replay.set_mic_muted(muted);
                 println!("mic {}", if muted { "muted" } else { "live" });
             }
+            RECORD => record(&replay, &dir),
             QUIT => break,
             _ => {}
         }
@@ -85,14 +89,35 @@ fn main() {
     }
 }
 
-fn save(replay: &Replay, dir: &Path) {
+fn save(replay: &Session, dir: &Path) {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before 1970")
         .as_millis();
     let path = dir.join(format!("clip-{stamp}.mp4"));
-    match replay.save(&path) {
+    match replay.save_replay(&path) {
         Ok(length) => println!("saved {:.1}s to {}", length.as_secs_f64(), path.display()),
         Err(e) => eprintln!("save failed: {e}"),
+    }
+}
+
+fn record(session: &Session, dir: &Path) {
+    let result = if session.is_recording() {
+        session
+            .stop_recording()
+            .map(|length| format!("recorded {:.1}s", length.unwrap_or_default().as_secs_f64()))
+    } else {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock before 1970")
+            .as_millis();
+        let path = dir.join(format!("recording-{stamp}.mp4"));
+        session
+            .start_recording(&path)
+            .map(|()| format!("recording to {}", path.display()))
+    };
+    match result {
+        Ok(message) => println!("{message}"),
+        Err(e) => eprintln!("recording failed: {e}"),
     }
 }
