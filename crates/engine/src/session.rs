@@ -10,7 +10,7 @@ use windows::Win32::Foundation::E_FAIL;
 
 use crate::mux::Mp4Writer;
 use crate::pipeline::{Formats, Packet, Pipeline, Track};
-use crate::{CaptureOptions, RecordStats, Runtime};
+use crate::{CaptureOptions, RecordStats, Runtime, SessionInfo};
 
 /// One running capture. It always keeps the last `replay` of encoded video and audio in memory
 /// (instant replay) and can write a recording to disk at the same time, from the same encoder.
@@ -19,6 +19,7 @@ pub struct Session {
     state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
     mic_muted: Arc<AtomicBool>,
+    info: SessionInfo,
     worker: Option<JoinHandle<Result<RecordStats>>>,
     // Keeps Media Foundation up for recordings finalized after the capture thread has exited.
     _runtime: Runtime,
@@ -62,7 +63,7 @@ impl Session {
                 move || {
                     let pipeline = match Pipeline::new(&opts) {
                         Ok(p) => {
-                            let _ = ready_tx.send(Ok(()));
+                            let _ = ready_tx.send(Ok(p.info()));
                             p
                         }
                         Err(e) => {
@@ -92,11 +93,20 @@ impl Session {
             state,
             stop,
             mic_muted,
+            info: SessionInfo {
+                encoder: String::new(),
+                width: 0,
+                height: 0,
+                fps: 0,
+            },
             worker: Some(worker),
             _runtime: runtime,
         };
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(session),
+            Ok(Ok(info)) => {
+                session.info = info;
+                Ok(session)
+            }
             Ok(Err(e)) => {
                 let _ = session.shutdown();
                 Err(e)
@@ -164,6 +174,15 @@ impl Session {
         let length = ticks(recording.end - recording.base);
         recording.writer.finish()?;
         Ok(Some(length))
+    }
+
+    pub fn info(&self) -> &SessionInfo {
+        &self.info
+    }
+
+    /// How much is currently held for instant replay.
+    pub fn buffered(&self) -> Duration {
+        lock(&self.state).ring.span().map_or(Duration::ZERO, |(start, end)| ticks(end - start))
     }
 
     pub fn is_recording(&self) -> bool {
@@ -279,11 +298,15 @@ impl Ring {
         }
     }
 
+    /// Start and end time of the buffered video.
+    fn span(&self) -> Option<(i64, i64)> {
+        let last = self.video.back()?;
+        Some((self.video.front()?.time, last.time + last.duration))
+    }
+
     fn snapshot(&self) -> Option<Clip> {
         let formats = self.formats.clone()?;
-        let first = self.video.front()?;
-        let last = self.video.back()?;
-        let (base, end) = (first.time, last.time + last.duration);
+        let (base, end) = self.span()?;
 
         let audio = self.audio.iter().flatten().filter(|p| p.time >= base);
         let mut packets: Vec<Packet> = self.video.iter().chain(audio).cloned().collect();

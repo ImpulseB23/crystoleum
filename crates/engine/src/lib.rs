@@ -20,11 +20,15 @@ use pipeline::{Pipeline, Track};
 
 pub use audio::AudioSource;
 pub use encoder::RateControl;
+pub use pipeline::output_size;
 pub use session::Session;
 
 #[derive(Clone)]
 pub struct CaptureOptions {
     pub fps: u32,
+    /// Output height in lines; the width follows the monitor's aspect ratio. `None` or anything
+    /// taller than the monitor records at native resolution.
+    pub height: Option<u32>,
     pub rate: RateControl,
     /// Fill the output frame instead of letterboxing (stretched-res recording).
     pub stretch: bool,
@@ -43,6 +47,15 @@ pub enum AudioLayout {
     Mixed,
     /// One track per source, for editing.
     Separate,
+}
+
+/// What a running session is producing.
+#[derive(Clone, Debug)]
+pub struct SessionInfo {
+    pub encoder: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 #[derive(Debug, Default)]

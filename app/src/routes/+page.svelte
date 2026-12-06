@@ -29,6 +29,18 @@
   let now = $state(Date.now());
   let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const qualityName = $derived(
+    app ? app.settings.quality[0].toUpperCase() + app.settings.quality.slice(1) : "",
+  );
+  const sound = $derived.by(() => {
+    if (!app) return "";
+    const { systemAudio, microphone } = app.settings;
+    if (systemAudio && microphone) return app.status.micMuted ? "Everything you hear, mic muted" : "Everything you hear and your mic";
+    if (systemAudio) return "Everything you hear";
+    if (microphone) return app.status.micMuted ? "Mic only, muted" : "Your mic only";
+    return "None";
+  });
+
   function say(text: string, failed = false) {
     message = { text, failed };
     clearTimeout(messageTimer);
@@ -64,7 +76,11 @@
   onMount(() => {
     getState().then(accept);
     listClips().then((list) => (clips = list));
-    const tick = setInterval(() => (now = Date.now()), 500);
+    const tick = setInterval(() => {
+      now = Date.now();
+      // Keeps the buffer fill current. Nothing runs while the window is closed.
+      if (!document.hidden) getState().then(accept);
+    }, 1000);
     const stops = [
       onState(accept),
       onSaved(async (saved) => {
@@ -88,6 +104,7 @@
 
       <Loop
         seconds={settings.replaySeconds}
+        buffered={status.bufferedSeconds}
         capturing={status.capturing && settings.replayEnabled}
         recording={status.recording}
         {busy}
@@ -110,6 +127,19 @@
           </button>
         {/if}
       </div>
+
+      {#if status.video}
+        <dl class="facts">
+          <dt>Picture</dt>
+          <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
+          <dt>Quality</dt>
+          <dd class="numeric">{qualityName}, up to {app.quality.mbps} Mbps</dd>
+          <dt>Sound</dt>
+          <dd>{sound}</dd>
+          <dt>Encoder</dt>
+          <dd>{status.video.encoder.replace(/ MFT$/, "")}</dd>
+        </dl>
+      {/if}
 
       <p class="status" class:failed={message?.failed || status.error} role="status">
         {#if message}
@@ -135,6 +165,7 @@
         {:else}
           <SettingsPanel
             {settings}
+            quality={app.quality}
             recording={status.recording}
             hotkeyErrors={app.hotkeyErrors}
             onchange={change}
@@ -209,6 +240,20 @@
   }
   .mic[aria-pressed="true"] {
     color: var(--dim);
+  }
+
+  .facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.3rem 1rem;
+    margin: 0;
+    font-size: var(--step--1);
+  }
+  dt {
+    color: var(--dim);
+  }
+  dd {
+    margin: 0;
   }
 
   .status {

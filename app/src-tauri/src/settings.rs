@@ -9,7 +9,11 @@ pub struct Settings {
     pub replay_enabled: bool,
     pub replay_seconds: u32,
     pub fps: u32,
+    /// Output height in lines, or 0 to record at the monitor's own resolution.
+    pub resolution: u32,
     pub quality: Quality,
+    /// Used when `quality` is `Custom`.
+    pub custom: CustomQuality,
     /// Fill the frame when a game runs at a different aspect ratio (stretched res).
     pub stretch: bool,
     pub cursor: bool,
@@ -27,6 +31,16 @@ pub enum Quality {
     Medium,
     High,
     Ultra,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CustomQuality {
+    /// Most the encoder may spend on the busiest scenes, in megabits per second.
+    pub bitrate_mbps: u32,
+    /// H.264 quantizer floor: lower keeps more detail in calm scenes and makes bigger files.
+    pub qp: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +57,9 @@ impl Default for Settings {
             replay_enabled: true,
             replay_seconds: 120,
             fps: 60,
+            resolution: 0,
             quality: Quality::High,
+            custom: CustomQuality::default(),
             stretch: true,
             cursor: true,
             system_audio: true,
@@ -51,6 +67,15 @@ impl Default for Settings {
             separate_tracks: false,
             output_dir: PathBuf::new(),
             hotkeys: Hotkeys::default(),
+        }
+    }
+}
+
+impl Default for CustomQuality {
+    fn default() -> Self {
+        Self {
+            bitrate_mbps: 35,
+            qp: 22,
         }
     }
 }
@@ -66,16 +91,20 @@ impl Default for Hotkeys {
 }
 
 impl Quality {
-    /// Quantizer floor and bitrate cap, tuned at 1440p60. The cap scales with pixels per second.
-    pub fn rate(self, width: u32, height: u32, fps: u32) -> RateControl {
+    /// Quantizer floor and bitrate cap of a preset at `width`x`height`. The caps are tuned at
+    /// 1440p60 and scale with pixels per second. `None` for `Custom`.
+    pub fn preset(self, width: u32, height: u32, fps: u32) -> Option<(u32, u32)> {
         let (qp, mbps_1440p60) = match self {
             Self::Medium => (26, 20),
             Self::High => (22, 35),
             Self::Ultra => (18, 50),
+            Self::Custom => return None,
         };
         let scale = (width as f64 * height as f64 * fps as f64) / (2560.0 * 1440.0 * 60.0);
-        let max_bitrate = (mbps_1440p60 as f64 * 1_000_000.0 * scale.clamp(0.25, 4.0)) as u32;
-        RateControl::Quality { qp, max_bitrate }
+        let mbps = (mbps_1440p60 as f64 * scale.clamp(0.25, 4.0))
+            .round()
+            .max(1.0) as u32;
+        Some((qp, mbps))
     }
 }
 
@@ -107,22 +136,47 @@ impl Settings {
             46..=90 => 60,
             _ => 120,
         };
+        if self.resolution != 0 {
+            self.resolution = self.resolution.clamp(360, 4320) & !1;
+        }
+        self.custom.bitrate_mbps = self.custom.bitrate_mbps.clamp(1, 150);
+        self.custom.qp = self.custom.qp.clamp(10, 40);
         self
+    }
+
+    /// Output height to ask the engine for.
+    pub fn height(&self) -> Option<u32> {
+        (self.resolution != 0).then_some(self.resolution)
+    }
+
+    /// Quantizer floor and bitrate cap in Mbps for an output of `width`x`height`.
+    pub fn quality_at(&self, width: u32, height: u32) -> (u32, u32) {
+        self.quality
+            .preset(width, height, self.fps)
+            .unwrap_or((self.custom.qp, self.custom.bitrate_mbps))
+    }
+
+    pub fn rate(&self, width: u32, height: u32) -> RateControl {
+        let (qp, mbps) = self.quality_at(width, height);
+        RateControl::Quality {
+            qp,
+            max_bitrate: mbps * 1_000_000,
+        }
     }
 
     /// True when `other` needs the capture session restarted to take effect.
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                s.replay_enabled,
-                s.replay_seconds,
-                s.fps,
-                s.quality,
-                s.stretch,
-                s.cursor,
-                s.system_audio,
-                s.microphone,
-                s.separate_tracks,
+                (s.replay_enabled, s.replay_seconds, s.fps, s.resolution),
+                (s.quality, s.custom),
+                (
+                    s.stretch,
+                    s.cursor,
+                    s.system_audio,
+                    s.microphone,
+                    s.separate_tracks,
+                ),
             )
         };
         key(self) != key(other)
@@ -140,6 +194,7 @@ mod tests {
         assert_eq!(s.replay_seconds, 30);
         assert_eq!(s.quality, Quality::Ultra);
         assert_eq!(s.hotkeys, Hotkeys::default());
+        assert_eq!(s.custom, CustomQuality::default());
         assert!(s.replay_enabled);
     }
 
@@ -148,28 +203,49 @@ mod tests {
         let s = Settings {
             replay_seconds: 5,
             fps: 75,
+            resolution: 100,
+            custom: CustomQuality {
+                bitrate_mbps: 9000,
+                qp: 2,
+            },
             ..Default::default()
         }
         .sanitized();
-        assert_eq!((s.replay_seconds, s.fps), (15, 60));
+        assert_eq!((s.replay_seconds, s.fps, s.resolution), (15, 60, 360));
+        assert_eq!(
+            s.custom,
+            CustomQuality {
+                bitrate_mbps: 150,
+                qp: 10
+            }
+        );
     }
 
     #[test]
-    fn bitrate_cap_scales_with_resolution() {
-        let RateControl::Quality {
-            max_bitrate: full, ..
-        } = Quality::High.rate(2560, 1440, 60)
-        else {
-            unreachable!()
+    fn preset_cap_scales_with_resolution_and_fps() {
+        assert_eq!(Quality::High.preset(2560, 1440, 60), Some((22, 35)));
+        assert_eq!(Quality::High.preset(2560, 1440, 30), Some((22, 18)));
+        assert_eq!(Quality::Ultra.preset(1920, 1080, 60), Some((18, 28)));
+        assert_eq!(Quality::Custom.preset(1920, 1080, 60), None);
+    }
+
+    #[test]
+    fn custom_quality_is_used_as_given() {
+        let s = Settings {
+            quality: Quality::Custom,
+            custom: CustomQuality {
+                bitrate_mbps: 12,
+                qp: 30,
+            },
+            ..Default::default()
         };
-        let RateControl::Quality {
-            max_bitrate: half, ..
-        } = Quality::High.rate(2560, 1440, 30)
-        else {
-            unreachable!()
-        };
-        assert_eq!(full, 35_000_000);
-        assert_eq!(half, 17_500_000);
+        assert_eq!(
+            s.rate(1280, 720),
+            RateControl::Quality {
+                qp: 30,
+                max_bitrate: 12_000_000
+            }
+        );
     }
 
     #[test]
@@ -179,7 +255,7 @@ mod tests {
         b.hotkeys.save_replay = "Ctrl+F1".into();
         b.output_dir = "D:/clips".into();
         assert!(!a.capture_differs(&b));
-        b.stretch = false;
+        b.custom.qp = 30;
         assert!(a.capture_differs(&b));
     }
 }

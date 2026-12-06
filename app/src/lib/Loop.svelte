@@ -3,12 +3,16 @@
 
   interface Props {
     seconds: number;
+    /** How much is held right now; grows to `seconds` after capture starts. */
+    buffered: number;
     capturing: boolean;
     recording: boolean;
     busy: boolean;
     onsave: () => void;
   }
-  let { seconds, capturing, recording, busy, onsave }: Props = $props();
+  let { seconds, buffered, capturing, recording, busy, onsave }: Props = $props();
+
+  const held = $derived(Math.min(buffered, seconds));
 
   // One tick per ten seconds of buffer, capped so long buffers stay readable.
   const ticks = $derived(Math.min(72, Math.max(6, Math.round(seconds / 10))));
@@ -23,6 +27,8 @@
         x2: 160 + Math.cos(angle) * 148,
         y2: 160 + Math.sin(angle) * 148,
         major,
+        // Ticks light up clockwise as the buffer fills.
+        held: i < Math.round((held / seconds) * ticks),
       };
     }),
   );
@@ -32,7 +38,7 @@
   <svg viewBox="0 0 320 320" aria-hidden="true">
     <circle class="track" cx="160" cy="160" r="148" />
     {#each marks as m}
-      <line class:major={m.major} x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} />
+      <line class:major={m.major} class:held={m.held} x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} />
     {/each}
     {#if capturing}
       <g class="head">
@@ -44,7 +50,10 @@
   <button class="save" disabled={!capturing || busy} onclick={onsave}>
     {#if capturing}
       <span class="verb">Save the last</span>
-      <span class="length numeric">{clock(seconds)}</span>
+      <span class="length numeric">{clock(held)}</span>
+      {#if held < seconds - 1}
+        <span class="of numeric">filling to {clock(seconds)}</span>
+      {/if}
     {:else}
       <span class="verb">Instant replay is off</span>
     {/if}
@@ -73,12 +82,19 @@
   }
 
   line {
-    stroke: var(--amber);
+    stroke: var(--dim);
     stroke-width: 2;
     stroke-linecap: round;
-    opacity: 0.45;
+    opacity: 0.3;
+    transition:
+      stroke 300ms,
+      opacity 300ms;
   }
-  line.major {
+  line.held {
+    stroke: var(--amber);
+    opacity: 0.55;
+  }
+  line.held.major {
     opacity: 1;
   }
 
@@ -91,9 +107,10 @@
     fill: var(--coral);
   }
 
-  .off line {
-    stroke: var(--dim);
-    opacity: 0.25;
+  .of {
+    margin-top: 0.3rem;
+    font-size: var(--step--1);
+    color: var(--dim);
   }
 
   .save {

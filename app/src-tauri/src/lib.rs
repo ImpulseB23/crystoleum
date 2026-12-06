@@ -1,4 +1,5 @@
 mod capture;
+mod media;
 mod settings;
 mod toast;
 
@@ -14,7 +15,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 use capture::{Capture, Saved, Status};
-use settings::Settings;
+use settings::{Quality, Settings};
 use toast::{Toast, Tone};
 
 struct App {
@@ -39,7 +40,23 @@ enum Action {
 struct Snapshot {
     settings: Settings,
     status: Status,
+    quality: QualityInfo,
     hotkey_errors: Vec<String>,
+}
+
+/// What the quality settings come to on this screen, so the UI can say it in numbers.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QualityInfo {
+    screen_width: u32,
+    screen_height: u32,
+    /// Output size with the current resolution setting.
+    width: u32,
+    height: u32,
+    /// Bitrate cap in Mbps with the current settings.
+    mbps: u32,
+    /// Caps of the Medium, High and Ultra presets at this resolution and frame rate.
+    presets: [u32; 3],
 }
 
 #[derive(Serialize)]
@@ -58,8 +75,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
+    let settings = lock(&state.settings).clone();
+    let screen = screen(app);
+    let (width, height) = iterum_engine::output_size(screen, settings.height());
+    let preset = |q: Quality| {
+        q.preset(width, height, settings.fps)
+            .map_or(0, |(_, mbps)| mbps)
+    };
     Snapshot {
-        settings: lock(&state.settings).clone(),
+        quality: QualityInfo {
+            screen_width: screen.0,
+            screen_height: screen.1,
+            width,
+            height,
+            mbps: settings.quality_at(width, height).1,
+            presets: [
+                preset(Quality::Medium),
+                preset(Quality::High),
+                preset(Quality::Ultra),
+            ],
+        },
+        settings,
         status: lock(&state.capture).status(),
         hotkey_errors: lock(&state.hotkey_errors).clone(),
     }
@@ -84,17 +120,29 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let settings = lock(&state.settings).clone();
     let result: Result<(String, Tone, Option<Saved>), String> = match action {
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
-            (format!("Saved the last {}", clock(saved.seconds)), Tone::Info, Some(saved))
+            (
+                format!("Saved the last {}", clock(saved.seconds)),
+                Tone::Info,
+                Some(saved),
+            )
         }),
         Action::ToggleRecording => lock(&state.capture)
             .toggle_recording(&settings, screen(app))
             .map(|saved| match saved {
-                Some(saved) => (format!("Recording saved, {}", clock(saved.seconds)), Tone::Info, Some(saved)),
+                Some(saved) => (
+                    format!("Recording saved, {}", clock(saved.seconds)),
+                    Tone::Info,
+                    Some(saved),
+                ),
                 None => ("Recording".to_string(), Tone::Alert, None),
             }),
         Action::ToggleMic => {
             let muted = lock(&state.capture).toggle_mic();
-            let text = if muted { "Microphone muted" } else { "Microphone on" };
+            let text = if muted {
+                "Microphone muted"
+            } else {
+                "Microphone on"
+            };
             Ok((text.to_string(), Tone::Info, None))
         }
     };
@@ -163,6 +211,17 @@ fn register_hotkeys(app: &AppHandle) {
         }
     }
     *lock(&state.hotkey_errors) = errors;
+}
+
+/// The action a command line asks for, e.g. from a Stream Deck key running
+/// `iterum.exe --save-replay`.
+fn cli_action(args: &[String]) -> Option<Action> {
+    args.iter().find_map(|arg| match arg.as_str() {
+        "--save-replay" => Some(Action::SaveReplay),
+        "--toggle-recording" => Some(Action::ToggleRecording),
+        "--toggle-mic" => Some(Action::ToggleMic),
+        _ => None,
+    })
 }
 
 fn show_window(app: &AppHandle) {
@@ -254,10 +313,35 @@ fn list_clips(state: State<'_, App>) -> Vec<Clip> {
     clips
 }
 
+/// JPEG bytes of a clip's thumbnail.
+#[tauri::command(async)]
+fn clip_thumbnail(app: AppHandle, path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("thumbnails");
+    media::thumbnail(&path, &cache).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+fn clip_seconds(path: PathBuf) -> Result<f64, String> {
+    media::duration(&path).map_err(|e| e.message())
+}
+
 #[tauri::command]
 fn open_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_folder(app: AppHandle, state: State<'_, App>) -> Result<(), String> {
+    let dir = lock(&state.settings).output_dir.clone();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
 }
 
@@ -281,6 +365,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
     register_hotkeys(&handle);
 
+    let args: Vec<String> = std::env::args().collect();
+    let startup_action = cli_action(&args);
+
     // Starting capture takes a few hundred milliseconds; don't hold up the window for it.
     let screen = screen(&handle);
     tauri::async_runtime::spawn_blocking({
@@ -288,6 +375,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         move || {
             lock(&handle.state::<App>().capture).apply(&settings, screen);
             notify(&handle);
+            if let Some(action) = startup_action {
+                let _ = perform(&handle, action);
+            }
         }
     });
 
@@ -330,7 +420,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(app)?;
 
-    if !std::env::args().any(|arg| arg == "--hidden") {
+    if startup_action.is_none() && !args.iter().any(|arg| arg == "--hidden") {
         show_window(&handle);
     }
     Ok(())
@@ -338,8 +428,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_window(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            // A second launch either carries an action for the running app or just opens it.
+            match cli_action(&args) {
+                Some(action) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || perform(&app, action));
+                }
+                None => show_window(app),
+            }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
@@ -350,8 +447,11 @@ pub fn run() {
             toggle_recording,
             toggle_mic,
             list_clips,
+            clip_thumbnail,
+            clip_seconds,
             open_clip,
             reveal_clip,
+            open_folder,
         ])
         .setup(setup)
         .build(tauri::generate_context!())

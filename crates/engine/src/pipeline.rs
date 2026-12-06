@@ -18,7 +18,7 @@ use crate::convert::Converter;
 use crate::d3d::Gpu;
 use crate::encoder::{self, Encoder, EncoderConfig, Event};
 use crate::mux;
-use crate::{AudioLayout, CaptureOptions, RecordStats};
+use crate::{AudioLayout, CaptureOptions, RecordStats, SessionInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Track {
@@ -110,12 +110,13 @@ impl Pipeline {
         let gpu = Gpu::new()?;
         let capture = MonitorCapture::primary(&gpu.winrt, opts.cursor, opts.fps)?;
 
-        // Output is fixed at the monitor's native size for the whole session; if a game changes
-        // the resolution, the converter scales the new frames back up to it.
+        // Output size is fixed for the whole session; if a game changes the resolution, the
+        // converter scales the new frames to it.
         let size = capture.size();
+        let (width, height) = output_size((size.Width as u32, size.Height as u32), opts.height);
         let config = EncoderConfig {
-            width: size.Width as u32 & !1,
-            height: size.Height as u32 & !1,
+            width,
+            height,
             fps: opts.fps,
             rate: opts.rate,
         };
@@ -150,6 +151,15 @@ impl Pipeline {
             config,
             _gpu: gpu,
         })
+    }
+
+    pub fn info(&self) -> SessionInfo {
+        SessionInfo {
+            encoder: self.encoder.name.clone(),
+            width: self.config.width,
+            height: self.config.height,
+            fps: self.config.fps,
+        }
     }
 
     /// Runs until `stop` is set, handing every encoded packet to `sink`. The encoder is drained
@@ -278,6 +288,18 @@ impl Pipeline {
     }
 }
 
+/// Monitor size scaled down to `height` lines (never up), with even dimensions as H.264 needs.
+pub fn output_size(monitor: (u32, u32), height: Option<u32>) -> (u32, u32) {
+    let (w, h) = monitor;
+    match height {
+        Some(target) if target < h => {
+            let scaled = (w as u64 * target as u64 + h as u64 / 2) / h as u64;
+            (scaled as u32 & !1, target & !1)
+        }
+        _ => (w & !1, h & !1),
+    }
+}
+
 pub fn packet(sample: &IMFSample, track: Track) -> Result<Packet> {
     unsafe {
         let buffer = sample.ConvertToContiguousBuffer()?;
@@ -374,5 +396,19 @@ fn sample_texture(sample: &IMFSample) -> Result<(ID3D11Texture2D, u32)> {
             ID3D11Texture2D::from_raw(raw),
             buffer.GetSubresourceIndex()?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_size_scales_down_only() {
+        assert_eq!(output_size((2560, 1440), None), (2560, 1440));
+        assert_eq!(output_size((2560, 1440), Some(1080)), (1920, 1080));
+        assert_eq!(output_size((2560, 1440), Some(2160)), (2560, 1440));
+        assert_eq!(output_size((3440, 1440), Some(720)), (1720, 720));
+        assert_eq!(output_size((1366, 768), None), (1366, 768));
     }
 }

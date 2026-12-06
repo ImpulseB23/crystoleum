@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fileSize, openClip, revealClip, type Clip } from "./api";
+  import ClipCard from "./ClipCard.svelte";
+  import { fileSize, openFolder, type Clip } from "./api";
 
   interface Props {
     clips: Clip[];
@@ -8,19 +9,35 @@
   }
   let { clips, folder, saveKey }: Props = $props();
 
-  const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
-  const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+  type Filter = "all" | "replays" | "recordings";
+  let filter = $state<Filter>("all");
 
+  const isRecording = (clip: Clip) => clip.name.includes("Recording");
+  const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+
+  const counts = $derived({
+    all: clips.length,
+    replays: clips.filter((c) => !isRecording(c)).length,
+    recordings: clips.filter(isRecording).length,
+  });
+  const shown = $derived(
+    filter === "all" ? clips : clips.filter((c) => isRecording(c) === (filter === "recordings")),
+  );
   const groups = $derived.by(() => {
     const byDay = new Map<string, Clip[]>();
-    for (const clip of clips) {
+    for (const clip of shown) {
       const key = day.format(clip.modified);
       byDay.set(key, [...(byDay.get(key) ?? []), clip]);
     }
     return [...byDay];
   });
+  const total = $derived(clips.reduce((sum, c) => sum + c.bytes, 0));
 
-  const kind = (clip: Clip) => (clip.name.includes("Recording") ? "Recording" : "Replay");
+  const filters: { value: Filter; label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "replays", label: "Replays" },
+    { value: "recordings", label: "Recordings" },
+  ];
 </script>
 
 {#if clips.length === 0}
@@ -33,78 +50,89 @@
     </p>
   </div>
 {:else}
+  <header>
+    <div class="filters" role="radiogroup" aria-label="Show">
+      {#each filters as f}
+        <button role="radio" aria-checked={filter === f.value} onclick={() => (filter = f.value)}>
+          {f.label} <span class="count numeric">{counts[f.value]}</span>
+        </button>
+      {/each}
+    </div>
+    <button class="folder-link" onclick={openFolder} title={folder}>
+      <span class="numeric">{fileSize(total)}</span> on disk, open folder
+    </button>
+  </header>
+
   {#each groups as [label, items]}
     <h2>{label}</h2>
-    <ul>
+    <div class="grid">
       {#each items as clip (clip.path)}
-        <li>
-          <button class="open" onclick={() => openClip(clip.path)} title="Play {clip.name}">
-            <span class="time numeric">{time.format(clip.modified)}</span>
-            <span class="kind">{kind(clip)}</span>
-            <span class="size numeric">{fileSize(clip.bytes)}</span>
-          </button>
-          <button class="reveal" onclick={() => revealClip(clip.path)}>Show in folder</button>
-        </li>
+        <ClipCard {clip} />
       {/each}
-    </ul>
+    </div>
+  {:else}
+    <p class="none">No {filter} yet.</p>
   {/each}
 {/if}
 
 <style>
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .filters {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .filters button {
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--dim);
+  }
+  .filters button[aria-checked="true"] {
+    border-color: var(--bone);
+    color: var(--bone);
+  }
+  .count {
+    margin-left: 0.2rem;
+    font-size: var(--step--1);
+    opacity: 0.7;
+  }
+
+  .folder-link {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: var(--step--1);
+  }
+  .folder-link:hover {
+    color: var(--bone);
+  }
+
   h2 {
-    margin: 1.25rem 0 0.25rem;
+    margin: 1.5rem 0 0.6rem;
     font-size: var(--step--1);
     font-weight: 500;
     color: var(--dim);
   }
-  h2:first-child {
+  header + h2 {
     margin-top: 0;
   }
 
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  li {
-    display: flex;
-    align-items: center;
-    border-bottom: 1px solid var(--line);
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 1.1rem 0.9rem;
   }
 
-  button {
-    border: 0;
-    background: transparent;
-  }
-  .open {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 4.5rem 1fr auto;
-    gap: 1rem;
-    padding: 0.7rem 0.5rem 0.7rem 0;
-    text-align: left;
-  }
-  .open:hover .kind {
-    color: var(--amber);
-  }
-  .time {
-    font-weight: 600;
-  }
-  .size,
-  .reveal {
+  .none {
     color: var(--dim);
-    font-size: var(--step--1);
-  }
-  .reveal {
-    padding: 0.4rem 0 0.4rem 1rem;
-    visibility: hidden;
-  }
-  li:hover .reveal,
-  .reveal:focus-visible {
-    visibility: visible;
-  }
-  .reveal:hover {
-    color: var(--bone);
   }
 
   .empty {

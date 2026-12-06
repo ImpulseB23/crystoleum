@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type Quality = "medium" | "high" | "ultra";
+export type Quality = "medium" | "high" | "ultra" | "custom";
 
 export interface Hotkeys {
   saveReplay: string;
@@ -13,7 +13,10 @@ export interface Settings {
   replayEnabled: boolean;
   replaySeconds: number;
   fps: number;
+  /** Output height in lines, 0 for the monitor's own resolution. */
+  resolution: number;
   quality: Quality;
+  custom: { bitrateMbps: number; qp: number };
   stretch: boolean;
   cursor: boolean;
   systemAudio: boolean;
@@ -27,12 +30,27 @@ export interface Status {
   capturing: boolean;
   recording: boolean;
   micMuted: boolean;
+  bufferedSeconds: number;
+  video: { encoder: string; width: number; height: number; fps: number } | null;
   error: string | null;
+}
+
+export interface QualityInfo {
+  screenWidth: number;
+  screenHeight: number;
+  /** Output size with the current resolution setting. */
+  width: number;
+  height: number;
+  /** Bitrate cap in Mbps with the current settings. */
+  mbps: number;
+  /** Caps of Medium, High and Ultra at this resolution and frame rate. */
+  presets: [number, number, number];
 }
 
 export interface AppState {
   settings: Settings;
   status: Status;
+  quality: QualityInfo;
   hotkeyErrors: string[];
 }
 
@@ -56,6 +74,24 @@ export const toggleMic = () => invoke<void>("toggle_mic");
 export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
+export const openFolder = () => invoke<void>("open_folder");
+export const clipSeconds = (path: string) => invoke<number>("clip_seconds", { path });
+
+const thumbnails = new Map<string, Promise<string>>();
+
+/** Object URL of a clip's thumbnail. Cached for the life of the window. */
+export function clipThumbnail(clip: Clip): Promise<string> {
+  const key = `${clip.path}:${clip.modified}`;
+  let url = thumbnails.get(key);
+  if (!url) {
+    url = invoke<ArrayBuffer>("clip_thumbnail", { path: clip.path }).then((bytes) =>
+      URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" })),
+    );
+    url.catch(() => thumbnails.delete(key));
+    thumbnails.set(key, url);
+  }
+  return url;
+}
 
 export const onState = (handler: (state: AppState) => void) =>
   listen<AppState>("state", (event) => handler(event.payload));

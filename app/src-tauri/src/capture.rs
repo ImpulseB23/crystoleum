@@ -27,7 +27,20 @@ pub struct Status {
     pub capturing: bool,
     pub recording: bool,
     pub mic_muted: bool,
+    /// How much instant replay currently holds.
+    pub buffered_seconds: f64,
+    /// What's being produced, while capture runs.
+    pub video: Option<Video>,
     pub error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Video {
+    pub encoder: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 #[derive(Clone, Serialize)]
@@ -43,6 +56,19 @@ impl Capture {
             capturing: self.session.is_some(),
             recording: self.session.as_ref().is_some_and(Session::is_recording),
             mic_muted: self.mic_muted.load(Ordering::Relaxed),
+            buffered_seconds: self
+                .session
+                .as_ref()
+                .map_or(0.0, |s| s.buffered().as_secs_f64()),
+            video: self.session.as_ref().map(|s| {
+                let info = s.info();
+                Video {
+                    encoder: info.encoder.clone(),
+                    width: info.width,
+                    height: info.height,
+                    fps: info.fps,
+                }
+            }),
             error: self.error.clone(),
         }
     }
@@ -143,9 +169,11 @@ impl Capture {
         if settings.microphone {
             audio.push(AudioSource::Microphone);
         }
+        let (width, height) = iterum_engine::output_size(screen, settings.height());
         let opts = CaptureOptions {
             fps: settings.fps,
-            rate: settings.quality.rate(screen.0, screen.1, settings.fps),
+            height: settings.height(),
+            rate: settings.rate(width, height),
             stretch: settings.stretch,
             cursor: settings.cursor,
             audio,
