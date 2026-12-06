@@ -10,7 +10,7 @@
     capturing: boolean;
     /** Program whose window capture is waiting for, if any. */
     waiting: string | null;
-    /** The memory limit is holding the replay below its set length. */
+    /** The disk limit is holding the replay below its set length. */
     limited: boolean;
     busy: boolean;
     onsave: () => void;
@@ -178,7 +178,7 @@
     {:else}
       <span class="verb">Save replay</span>
       <span class="length numeric">{clock(held)}</span>
-      <span class="of numeric">{fileSize(bytes)}{limited ? ", memory limit" : ""}</span>
+      <span class="of numeric">{fileSize(bytes)}{limited ? ", disk limit" : ""}</span>
     {/if}
   </button>
 </div>

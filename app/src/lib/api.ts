@@ -50,7 +50,7 @@ export interface Status {
   bufferedSeconds: number;
   /** Size of the file that saving the replay right now would write. */
   bufferedBytes: number;
-  /** The memory limit, not the chosen length, is deciding how much replay is kept. */
+  /** The disk limit, not the chosen length, is deciding how much replay is kept. */
   replayLimited: boolean;
   /** Program whose window capture is waiting for. */
   waiting: string | null;

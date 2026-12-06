@@ -35,7 +35,8 @@ fn main() {
         audio_layout: AudioLayout::Mixed,
         mic_muted: Default::default(),
     };
-    let replay = Session::start(opts, Duration::from_secs(seconds as u64), 1 << 30).unwrap_or_else(|e| {
+    let buffer = std::env::temp_dir().join("iterum-example");
+    let replay = Session::start(opts, Duration::from_secs(seconds as u64), &buffer, 1 << 30).unwrap_or_else(|e| {
         eprintln!("replay failed to start: {e}");
         std::process::exit(1);
     });

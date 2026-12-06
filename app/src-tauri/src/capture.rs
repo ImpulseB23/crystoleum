@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Session};
 use serde::Serialize;
-use windows::Win32::System::SystemInformation::{
-    GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
-};
+use windows::core::HSTRING;
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::settings::{Settings, Source};
 
@@ -16,6 +16,8 @@ use crate::settings::{Settings, Source};
 #[derive(Default)]
 pub struct Capture {
     session: Option<Session>,
+    /// Where instant replay keeps its buffer files.
+    buffer_dir: PathBuf,
     /// The window being captured, when the source is a window.
     window: Option<isize>,
     /// Where the recording in progress is being written.
@@ -37,7 +39,7 @@ pub struct Status {
     pub buffered_seconds: f64,
     /// Size of the file that saving the replay right now would write.
     pub buffered_bytes: u64,
-    /// The memory limit, not the chosen length, is deciding how much replay is kept.
+    /// The disk limit, not the chosen length, is deciding how much replay is kept.
     pub replay_limited: bool,
     /// What's being produced, while capture runs.
     pub video: Option<Video>,
@@ -121,21 +123,21 @@ fn resolve(source: &Source) -> Result<Target, String> {
     }
 }
 
-/// Most memory instant replay may use: an eighth of the installed RAM, between 1 and 4 GB.
-fn replay_memory_limit() -> u64 {
-    const GB: u64 = 1 << 30;
-    let mut status = MEMORYSTATUSEX {
-        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    let total = match unsafe { GlobalMemoryStatusEx(&mut status) } {
-        Ok(()) => status.ullTotalPhys,
-        Err(_) => 8 * GB,
-    };
-    (total / 8).clamp(GB, 4 * GB)
+/// Most disk space instant replay may use: a quarter of what's free on the buffer's drive.
+fn replay_disk_limit(dir: &Path) -> windows::core::Result<u64> {
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None)? };
+    Ok(free / 4)
 }
 
 impl Capture {
+    pub fn new(buffer_dir: PathBuf) -> Self {
+        Self {
+            buffer_dir,
+            ..Default::default()
+        }
+    }
+
     pub fn status(&self) -> Status {
         let buffered = self
             .session
@@ -178,9 +180,17 @@ impl Capture {
         }
     }
 
-    /// Called every couple of seconds: stops capture when its window closes and starts it when
-    /// the window it's waiting for appears. Returns true if anything changed.
+    /// Called every couple of seconds: notices a capture that failed, stops capture when its
+    /// window closes and starts it when the window it's waiting for appears. Returns true if
+    /// anything changed.
     pub fn tick(&mut self, settings: &Settings) -> bool {
+        if self.session.as_ref().is_some_and(|s| !s.is_running()) {
+            self.recording_path = None;
+            self.window = None;
+            let session = self.session.take().expect("session was just checked");
+            self.error = session.stop().err().map(|e| e.message());
+            return true;
+        }
         if self
             .window
             .is_some_and(|hwnd| !iterum_engine::window_exists(hwnd))
@@ -311,8 +321,10 @@ impl Capture {
             },
             mic_muted: self.mic_muted.clone(),
         };
-        let session = Session::start(opts, replay, replay_memory_limit())
-            .map_err(|e| StartError::Failed(e.message()))?;
+        let failed = |e: windows::core::Error| StartError::Failed(e.message());
+        std::fs::create_dir_all(&self.buffer_dir).map_err(|e| failed(e.into()))?;
+        let limit = replay_disk_limit(&self.buffer_dir).map_err(failed)?;
+        let session = Session::start(opts, replay, &self.buffer_dir, limit).map_err(failed)?;
         self.session = Some(session);
         self.window = match found.target {
             CaptureTarget::Window(hwnd) => Some(hwnd),

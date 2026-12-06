@@ -5,6 +5,7 @@ mod d3d;
 mod encoder;
 mod mux;
 mod pipeline;
+mod ring;
 mod session;
 mod share;
 mod source;

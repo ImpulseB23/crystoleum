@@ -369,7 +369,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(App {
         settings: Mutex::new(settings.clone()),
         settings_path,
-        capture: Mutex::new(Capture::default()),
+        capture: Mutex::new(Capture::new(app.path().app_cache_dir()?.join("buffer"))),
         hotkey_errors: Mutex::new(Vec::new()),
         toast: Toast::start().ok(),
     });
