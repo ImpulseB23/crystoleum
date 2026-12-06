@@ -75,11 +75,11 @@ impl Session {
                         if state.ring.formats.is_none() {
                             state.ring.formats = Some(formats.clone());
                         }
-                        if let Some(recording) = &mut state.recording {
-                            if let Err(e) = recording.write(&packet) {
-                                state.recording = None;
-                                state.recording_error = Some(e);
-                            }
+                        if let Some(recording) = &mut state.recording
+                            && let Err(e) = recording.write(&packet)
+                        {
+                            state.recording = None;
+                            state.recording_error = Some(e);
                         }
                         state.ring.push(packet);
                         Ok(())

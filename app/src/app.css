@@ -1,0 +1,74 @@
+@import "@fontsource-variable/bricolage-grotesque/wdth.css";
+
+:root {
+  --ink: #17131c;
+  --surface: #221c2b;
+  --raised: #2d2538;
+  --line: #3a3147;
+  --bone: #ece6dc;
+  --dim: #a59bb0;
+  --amber: #f2b33d;
+  --coral: #ff5a4f;
+
+  --step--1: 0.8125rem;
+  --step-0: 0.9375rem;
+  --step-1: 1.125rem;
+  --step-2: 1.5rem;
+  --step-3: 2.25rem;
+
+  color-scheme: dark;
+  font-family: "Bricolage Grotesque Variable", "Segoe UI", sans-serif;
+  font-size: 16px;
+  font-variation-settings: "wdth" 96;
+  line-height: 1.45;
+  color: var(--bone);
+  background: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 5px;
+  border: 2px solid var(--ink);
+}
