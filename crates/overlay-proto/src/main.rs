@@ -163,7 +163,7 @@ unsafe fn paint(hwnd: HWND) {
 
         // A blinking dot and a running counter show the window is still being repainted.
         let elapsed = START.get().map_or(0.0, |s| s.elapsed().as_secs_f64());
-        let dot = CreateSolidBrush(COLORREF(if (elapsed * 2.0) as u64 % 2 == 0 {
+        let dot = CreateSolidBrush(COLORREF(if ((elapsed * 2.0) as u64).is_multiple_of(2) {
             0x003c3ce6
         } else {
             0x00303060
