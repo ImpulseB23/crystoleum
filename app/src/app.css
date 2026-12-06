@@ -163,3 +163,11 @@ button {
   opacity: 0.5;
   cursor: default;
 }
+
+.panel .stack {
+  display: flex;
+  flex-direction: column;
+}
+.panel .stack small {
+  margin-left: 0;
+}

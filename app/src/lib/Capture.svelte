@@ -151,7 +151,10 @@
   <section>
     <h2>Video</h2>
     <label class="row">
-      <span>Stretched resolution</span>
+      <span class="stack">
+        Stretched resolution
+        <small>4:3 and other stretched games fill the frame, no black bars</small>
+      </span>
       <input
         type="checkbox"
         role="switch"
