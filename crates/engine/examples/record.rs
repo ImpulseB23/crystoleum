@@ -32,6 +32,8 @@ fn main() {
         rate,
         stretch,
         cursor: true,
+        system_audio: true,
+        microphone: true,
     };
     let stop = AtomicBool::new(false);
 

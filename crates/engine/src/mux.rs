@@ -1,34 +1,31 @@
 use std::path::Path;
 
+use windows::core::{Result, HSTRING};
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFSinkWriter, MF_MT_AVG_BITRATE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER,
-    MF_MT_SUBTYPE, MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE,
-    MFCreateAttributes, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFCreateSinkWriterFromURL, MFMediaType_Video, MFSampleExtension_CleanPoint,
-    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
+    IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter, MFAudioFormat_AAC, MFCreateAttributes,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
+    MFMediaType_Audio, MFMediaType_Video, MFSampleExtension_CleanPoint,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
+    MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
+    MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_MAJOR_TYPE,
+    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_USER_DATA, MF_SINK_WRITER_DISABLE_THROTTLING,
+    MF_TRANSCODE_CONTAINERTYPE,
 };
-use windows::core::{HSTRING, Result};
 
+use crate::audio::AudioFormat;
 use crate::encoder;
-use crate::pipeline::{Packet, VideoFormat};
+use crate::pipeline::{Formats, Packet, Track, VideoFormat};
 
-/// Writes already-encoded H.264 packets into an MP4 without re-encoding (sink writer passthrough).
+/// Writes already-encoded H.264 and AAC packets into an MP4 without re-encoding (sink writer
+/// passthrough). Each audio source becomes its own track.
 pub struct Mp4Writer {
     writer: IMFSinkWriter,
-    stream: u32,
+    video: u32,
+    audio: Vec<u32>,
 }
 
 impl Mp4Writer {
-    pub fn create(path: &Path, format: &VideoFormat) -> Result<Self> {
-        let media_type = unsafe { MFCreateMediaType()? };
-        unsafe {
-            media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            media_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
-            media_type.SetUINT32(&MF_MT_AVG_BITRATE, format.config.rate.max_bitrate())?;
-            media_type.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
-        }
-        encoder::set_video_format(&media_type, &format.config)?;
-
+    pub fn create(path: &Path, formats: &Formats) -> Result<Self> {
         let mut attrs: Option<IMFAttributes> = None;
         unsafe { MFCreateAttributes(&mut attrs, 2)? };
         let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
@@ -37,37 +34,45 @@ impl Mp4Writer {
             // Packets come either in real time or from memory; never hold the caller back.
             attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
         }
-
         let writer =
             unsafe { MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, &attrs)? };
-        let stream = unsafe { writer.AddStream(&media_type)? };
-        // Same input and output type means passthrough, no transcoding.
-        unsafe {
+
+        // Using the stream's own type as its input type means passthrough, no transcoding.
+        let add = |media_type: IMFMediaType| unsafe {
+            let stream = writer.AddStream(&media_type)?;
             writer.SetInputMediaType(stream, &media_type, None)?;
-            writer.BeginWriting()?;
-        }
-        Ok(Self { writer, stream })
+            Ok::<_, windows::core::Error>(stream)
+        };
+        let video = add(video_type(&formats.video)?)?;
+        let audio = formats
+            .audio
+            .iter()
+            .map(|f| add(audio_type(f)?))
+            .collect::<Result<_>>()?;
+        unsafe { writer.BeginWriting()? };
+        Ok(Self {
+            writer,
+            video,
+            audio,
+        })
     }
 
-    /// Writes `packet` with its timestamp shifted back by `base`, so a clip cut from the middle of
-    /// a session starts at zero.
+    /// Writes `packet` with its timestamp shifted back by `base`, so a file starts at zero no
+    /// matter when in the session it was cut. Packets from before `base` are skipped.
     pub fn write(&self, packet: &Packet, base: i64) -> Result<()> {
+        if packet.time < base {
+            return Ok(());
+        }
+        let stream = match packet.track {
+            Track::Video => self.video,
+            Track::Audio(i) => self.audio[i],
+        };
+        let sample = memory_sample(&packet.data, packet.time - base, packet.duration)?;
         unsafe {
-            let buffer = MFCreateMemoryBuffer(packet.data.len() as u32)?;
-            let mut dst = std::ptr::null_mut();
-            buffer.Lock(&mut dst, None, None)?;
-            std::ptr::copy_nonoverlapping(packet.data.as_ptr(), dst, packet.data.len());
-            buffer.Unlock()?;
-            buffer.SetCurrentLength(packet.data.len() as u32)?;
-
-            let sample = MFCreateSample()?;
-            sample.AddBuffer(&buffer)?;
-            sample.SetSampleTime(packet.time - base)?;
-            sample.SetSampleDuration(packet.duration)?;
             if packet.keyframe {
                 sample.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
             }
-            self.writer.WriteSample(self.stream, &sample)
+            self.writer.WriteSample(stream, &sample)
         }
     }
 
@@ -75,6 +80,53 @@ impl Mp4Writer {
         unsafe { self.writer.Finalize() }
     }
 }
+
+fn video_type(format: &VideoFormat) -> Result<IMFMediaType> {
+    let t = unsafe { MFCreateMediaType()? };
+    unsafe {
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        t.SetUINT32(&MF_MT_AVG_BITRATE, format.config.rate.max_bitrate())?;
+        t.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
+    }
+    encoder::set_video_format(&t, &format.config)?;
+    Ok(t)
+}
+
+fn audio_type(format: &AudioFormat) -> Result<IMFMediaType> {
+    let t = unsafe { MFCreateMediaType()? };
+    unsafe {
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+        t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, format.sample_rate)?;
+        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, format.channels)?;
+        t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, format.bytes_per_second)?;
+        t.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+        t.SetUINT32(&MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, format.profile)?;
+        t.SetBlob(&MF_MT_USER_DATA, &format.user_data)?;
+    }
+    Ok(t)
+}
+
+/// A sample holding a copy of `data` in system memory.
+pub fn memory_sample(data: &[u8], time: i64, duration: i64) -> Result<IMFSample> {
+    unsafe {
+        let buffer = MFCreateMemoryBuffer(data.len() as u32)?;
+        let mut dst = std::ptr::null_mut();
+        buffer.Lock(&mut dst, None, None)?;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+        buffer.Unlock()?;
+        buffer.SetCurrentLength(data.len() as u32)?;
+
+        let sample = MFCreateSample()?;
+        sample.AddBuffer(&buffer)?;
+        sample.SetSampleTime(time)?;
+        sample.SetSampleDuration(duration)?;
+        Ok(sample)
+    }
+}
+
 /// Extracts the SPS and PPS NAL units from an Annex B H.264 stream, keeping start codes, which is
 /// the layout Media Foundation expects in MF_MT_MPEG_SEQUENCE_HEADER.
 pub fn parameter_sets(annex_b: &[u8]) -> Vec<u8> {

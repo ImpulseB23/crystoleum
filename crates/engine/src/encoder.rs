@@ -15,7 +15,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NONE,
+    MFT_ENUM_FLAG, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NONE,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
     MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
@@ -243,21 +243,34 @@ impl Drop for Encoder {
 }
 
 fn hardware_encoders() -> Result<Vec<IMFActivate>> {
-    let input = MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_NV12,
+    enumerate(
+        MFT_CATEGORY_VIDEO_ENCODER,
+        MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+        Some((MFMediaType_Video, MFVideoFormat_NV12)),
+        (MFMediaType_Video, MFVideoFormat_H264),
+    )
+}
+
+/// Registered transforms in `category` that produce `output` (major type, subtype), best first.
+pub fn enumerate(
+    category: GUID,
+    flags: MFT_ENUM_FLAG,
+    input: Option<(GUID, GUID)>,
+    output: (GUID, GUID),
+) -> Result<Vec<IMFActivate>> {
+    let info = |(major, subtype)| MFT_REGISTER_TYPE_INFO {
+        guidMajorType: major,
+        guidSubtype: subtype,
     };
-    let output = MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
-    };
+    let input = input.map(info);
+    let output = info(output);
     let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0u32;
     unsafe {
         MFTEnumEx(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-            Some(&input),
+            category,
+            flags,
+            input.as_ref().map(std::ptr::from_ref),
             Some(&output),
             &mut list,
             &mut count,

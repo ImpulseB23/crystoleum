@@ -26,6 +26,8 @@ fn main() {
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
         stretch: true,
         cursor: true,
+        system_audio: true,
+        microphone: true,
     };
     let replay = Replay::start(opts, seconds).unwrap_or_else(|e| {
         eprintln!("replay failed to start: {e}");

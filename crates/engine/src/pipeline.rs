@@ -10,7 +10,9 @@ use windows::Win32::Media::MediaFoundation::{
     MFVideoFormat_NV12, MF_E_SAMPLEALLOCATOR_EMPTY, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_SA_D3D11_BINDFLAGS,
 };
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
+use crate::audio::{AudioFormat, AudioTrack, Source};
 use crate::capture::MonitorCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
@@ -18,18 +20,25 @@ use crate::encoder::{self, Encoder, EncoderConfig, Event};
 use crate::mux;
 use crate::{CaptureOptions, RecordStats};
 
-/// One encoded H.264 access unit. Owns its bytes so it can sit in the replay buffer and cross
-/// threads without holding on to any Media Foundation objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Track {
+    Video,
+    /// Index into `Formats::audio`.
+    Audio(usize),
+}
+
+/// One encoded H.264 access unit or AAC packet. Owns its bytes so it can sit in the replay buffer
+/// and cross threads without holding on to any Media Foundation objects.
 #[derive(Clone)]
 pub struct Packet {
+    pub track: Track,
     pub data: Arc<[u8]>,
-    /// Presentation time in 100 ns units.
+    /// Presentation time in 100 ns units since the session epoch.
     pub time: i64,
     pub duration: i64,
     pub keyframe: bool,
 }
 
-/// Everything needed to write packets into a container.
 #[derive(Clone)]
 pub struct VideoFormat {
     pub config: EncoderConfig,
@@ -37,8 +46,56 @@ pub struct VideoFormat {
     pub sequence_header: Vec<u8>,
 }
 
-/// Monitor capture -> GPU convert -> hardware encode. Must be created and run on the same thread.
+/// Everything needed to write a session's packets into a container.
+#[derive(Clone)]
+pub struct Formats {
+    pub video: VideoFormat,
+    pub audio: Vec<AudioFormat>,
+}
+
+/// The moment a session starts. Video frames and audio packets are both timestamped against it,
+/// which is what keeps them in sync.
+#[derive(Clone, Copy)]
+pub struct Epoch {
+    /// Performance counter reading in 100 ns units, the scale WASAPI stamps audio with.
+    qpc: i64,
+    instant: Instant,
+}
+
+impl Epoch {
+    pub fn now() -> Self {
+        Self {
+            qpc: qpc_now(),
+            instant: Instant::now(),
+        }
+    }
+
+    /// 100 ns units from the epoch to a performance counter reading.
+    pub fn since(&self, qpc: i64) -> i64 {
+        qpc - self.qpc
+    }
+
+    pub fn elapsed(&self) -> i64 {
+        self.since(qpc_now())
+    }
+}
+
+fn qpc_now() -> i64 {
+    let (mut count, mut frequency) = (0, 0);
+    // Neither call can fail on Windows XP or later.
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut frequency);
+    }
+    (count as i128 * 10_000_000 / frequency as i128) as i64
+}
+
+/// Monitor capture -> GPU convert -> hardware encode, plus the audio tracks running alongside.
+/// Must be created and run on the same thread.
 pub struct Pipeline {
+    audio: Vec<AudioTrack>,
+    audio_notes: Vec<String>,
+    epoch: Epoch,
     capture: MonitorCapture,
     converter: Converter,
     encoder: Encoder,
@@ -66,7 +123,29 @@ impl Pipeline {
             Converter::new(&gpu, (config.width, config.height), opts.fps, opts.stretch)?;
         let encoder = Encoder::new(&gpu, &config)?;
         let allocator = sample_allocator(&gpu, config.width, config.height)?;
+
+        let epoch = Epoch::now();
+        let mut audio = Vec::new();
+        let mut audio_notes = Vec::new();
+        let wanted = [
+            (opts.system_audio, Source::System),
+            (opts.microphone, Source::Microphone),
+        ];
+        for (_, source) in wanted.into_iter().filter(|(on, _)| *on) {
+            // A missing device (no mic plugged in) shouldn't stop the recording.
+            match AudioTrack::start(source, Track::Audio(audio.len()), epoch) {
+                Ok(track) => {
+                    audio_notes.push(source.name().to_string());
+                    audio.push(track);
+                }
+                Err(e) => audio_notes.push(format!("{} unavailable: {}", source.name(), e.message())),
+            }
+        }
+
         Ok(Self {
+            audio,
+            audio_notes,
+            epoch,
             capture,
             converter,
             encoder,
@@ -81,19 +160,29 @@ impl Pipeline {
     pub fn run(
         mut self,
         stop: &AtomicBool,
-        mut sink: impl FnMut(&VideoFormat, Packet) -> Result<()>,
+        mut sink: impl FnMut(&Formats, Packet) -> Result<()>,
     ) -> Result<RecordStats> {
         let mut stats = RecordStats {
             encoder: self.encoder.name.clone(),
             width: self.config.width,
             height: self.config.height,
+            audio: std::mem::take(&mut self.audio_notes),
             ..Default::default()
         };
-        let mut format: Option<VideoFormat> = None;
-        let mut clock: Option<Clock> = None;
+        let mut formats: Option<Formats> = None;
+        // Audio that arrives before the first video packet has defined the formats.
+        let mut early: Vec<Packet> = Vec::new();
+        let mut clock = Clock::new(self.epoch, self.config.fps);
         let mut draining = false;
 
         loop {
+            for packet in self.audio.iter().flat_map(|t| t.packets.try_iter()) {
+                match &formats {
+                    Some(f) => sink(f, packet)?,
+                    None => early.push(packet),
+                }
+            }
+
             match self.encoder.next_event()? {
                 Some(Event::NeedInput) if !draining => {
                     if stop.load(Ordering::Relaxed) {
@@ -101,23 +190,41 @@ impl Pipeline {
                         draining = true;
                         continue;
                     }
-                    let clock = clock.get_or_insert_with(|| Clock::new(self.config.fps));
-                    let sample = self.next_frame(clock, &mut stats)?;
+                    let sample = self.next_frame(&mut clock, &mut stats)?;
                     self.encoder.push(&sample)?;
                     stats.frames += 1;
                 }
                 Some(Event::HaveOutput) => {
                     if let Some(sample) = self.encoder.pull()? {
-                        let packet = packet(&sample)?;
-                        let format = match &format {
+                        let packet = packet(&sample, Track::Video)?;
+                        let formats = match &formats {
                             Some(f) => f,
-                            None => format.insert(self.video_format(&packet)?),
+                            None => {
+                                let f = formats.insert(Formats {
+                                    video: self.video_format(&packet)?,
+                                    audio: self.audio.iter().map(|t| t.format.clone()).collect(),
+                                });
+                                for packet in early.drain(..) {
+                                    sink(f, packet)?;
+                                }
+                                f
+                            }
                         };
-                        sink(format, packet)?;
+                        sink(formats, packet)?;
                     }
                 }
                 Some(Event::DrainComplete) => break,
                 _ => {}
+            }
+        }
+
+        // Stop the audio threads, then pass on what they'd already produced.
+        for track in &mut self.audio {
+            track.finish()?;
+        }
+        if let Some(f) = &formats {
+            for packet in self.audio.iter().flat_map(|t| t.packets.try_iter()) {
+                sink(f, packet)?;
             }
         }
         Ok(stats)
@@ -174,7 +281,7 @@ impl Pipeline {
     }
 }
 
-fn packet(sample: &IMFSample) -> Result<Packet> {
+pub fn packet(sample: &IMFSample, track: Track) -> Result<Packet> {
     unsafe {
         let buffer = sample.ConvertToContiguousBuffer()?;
         let mut data = std::ptr::null_mut();
@@ -183,6 +290,7 @@ fn packet(sample: &IMFSample) -> Result<Packet> {
         let bytes: Arc<[u8]> = std::slice::from_raw_parts(data, len as usize).into();
         buffer.Unlock()?;
         Ok(Packet {
+            track,
             data: bytes,
             time: sample.GetSampleTime()?,
             duration: sample.GetSampleDuration()?,
@@ -198,17 +306,19 @@ struct Clock {
     fps: u64,
     next: u64,
     current: u64,
-    origin: Option<u64>,
 }
 
 impl Clock {
-    fn new(fps: u32) -> Self {
+    fn new(epoch: Epoch, fps: u32) -> Self {
+        let start = epoch.instant;
+        let fps = fps as u64;
+        // Encoder setup happens after the epoch; start at the tick that's due now.
+        let next = (start.elapsed().as_nanos() * fps as u128 / 1_000_000_000) as u64 + 1;
         Self {
-            start: Instant::now(),
-            fps: fps as u64,
-            next: 0,
-            current: 0,
-            origin: None,
+            start,
+            fps,
+            next,
+            current: next,
         }
     }
 
@@ -227,10 +337,9 @@ impl Clock {
         skipped
     }
 
-    /// Time and duration of the current tick in 100 ns units, counted from the first frame sent.
-    fn timestamp(&mut self) -> (i64, i64) {
-        let origin = *self.origin.get_or_insert(self.current);
-        let at = |tick: u64| ((tick - origin) * 10_000_000 / self.fps) as i64;
+    /// Time and duration of the current tick in 100 ns units since the epoch.
+    fn timestamp(&self) -> (i64, i64) {
+        let at = |tick: u64| (tick * 10_000_000 / self.fps) as i64;
         (at(self.current), at(self.current + 1) - at(self.current))
     }
 }
