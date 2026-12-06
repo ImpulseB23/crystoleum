@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use iterum_engine::{record_primary_monitor, RecordOptions};
+use iterum_engine::{record_primary_monitor, CaptureOptions};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -14,7 +14,7 @@ fn main() {
     let seconds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
     let stretch = !args.iter().any(|a| a == "--letterbox");
 
-    let opts = RecordOptions {
+    let opts = CaptureOptions {
         fps: 60,
         bitrate: 28_000_000,
         stretch,

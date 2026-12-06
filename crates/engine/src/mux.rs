@@ -1,35 +1,40 @@
 use std::path::Path;
 
-use windows::core::{Result, HSTRING};
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter, MFCreateAttributes, MFCreateMediaType,
-    MFCreateSinkWriterFromURL, MFTranscodeContainerType_MPEG4, MF_MT_MPEG_SEQUENCE_HEADER,
-    MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE,
+    IMFAttributes, IMFSinkWriter, MF_MT_AVG_BITRATE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER,
+    MF_MT_SUBTYPE, MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE,
+    MFCreateAttributes, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFCreateSinkWriterFromURL, MFMediaType_Video, MFSampleExtension_CleanPoint,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
 };
+use windows::core::{HSTRING, Result};
 
-/// Writes already-encoded H.264 samples into an MP4 without re-encoding (sink writer passthrough).
+use crate::encoder;
+use crate::pipeline::{Packet, VideoFormat};
+
+/// Writes already-encoded H.264 packets into an MP4 without re-encoding (sink writer passthrough).
 pub struct Mp4Writer {
     writer: IMFSinkWriter,
     stream: u32,
 }
 
 impl Mp4Writer {
-    /// `first` must be the encoder's first output sample: it carries SPS/PPS when the encoder's
-    /// media type doesn't, and the MP4 header needs them up front.
-    pub fn create(path: &Path, encoded: &IMFMediaType, first: &IMFSample) -> Result<Self> {
+    pub fn create(path: &Path, format: &VideoFormat) -> Result<Self> {
         let media_type = unsafe { MFCreateMediaType()? };
-        unsafe { encoded.CopyAllItems(&media_type)? };
-        if unsafe { media_type.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) }.is_err() {
-            let header = parameter_sets(&sample_bytes(first)?);
-            unsafe { media_type.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &header)? };
+        unsafe {
+            media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            media_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+            media_type.SetUINT32(&MF_MT_AVG_BITRATE, format.config.bitrate)?;
+            media_type.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
         }
+        encoder::set_video_format(&media_type, &format.config)?;
 
         let mut attrs: Option<IMFAttributes> = None;
         unsafe { MFCreateAttributes(&mut attrs, 2)? };
         let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
         unsafe {
             attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
-            // Samples arrive in real time from the encoder; the writer shouldn't hold them back.
+            // Packets come either in real time or from memory; never hold the caller back.
             attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
         }
 
@@ -44,30 +49,35 @@ impl Mp4Writer {
         Ok(Self { writer, stream })
     }
 
-    pub fn write(&self, sample: &IMFSample) -> Result<()> {
-        unsafe { self.writer.WriteSample(self.stream, sample) }
+    /// Writes `packet` with its timestamp shifted back by `base`, so a clip cut from the middle of
+    /// a session starts at zero.
+    pub fn write(&self, packet: &Packet, base: i64) -> Result<()> {
+        unsafe {
+            let buffer = MFCreateMemoryBuffer(packet.data.len() as u32)?;
+            let mut dst = std::ptr::null_mut();
+            buffer.Lock(&mut dst, None, None)?;
+            std::ptr::copy_nonoverlapping(packet.data.as_ptr(), dst, packet.data.len());
+            buffer.Unlock()?;
+            buffer.SetCurrentLength(packet.data.len() as u32)?;
+
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(packet.time - base)?;
+            sample.SetSampleDuration(packet.duration)?;
+            if packet.keyframe {
+                sample.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
+            }
+            self.writer.WriteSample(self.stream, &sample)
+        }
     }
 
     pub fn finish(self) -> Result<()> {
         unsafe { self.writer.Finalize() }
     }
 }
-
-fn sample_bytes(sample: &IMFSample) -> Result<Vec<u8>> {
-    let buffer = unsafe { sample.ConvertToContiguousBuffer()? };
-    let mut data = std::ptr::null_mut();
-    let mut len = 0;
-    unsafe {
-        buffer.Lock(&mut data, None, Some(&mut len))?;
-        let bytes = std::slice::from_raw_parts(data, len as usize).to_vec();
-        buffer.Unlock()?;
-        Ok(bytes)
-    }
-}
-
 /// Extracts the SPS and PPS NAL units from an Annex B H.264 stream, keeping start codes, which is
 /// the layout Media Foundation expects in MF_MT_MPEG_SEQUENCE_HEADER.
-fn parameter_sets(annex_b: &[u8]) -> Vec<u8> {
+pub fn parameter_sets(annex_b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for nal in nal_units(annex_b) {
         if matches!(nal.first().map(|b| b & 0x1f), Some(7 | 8)) {

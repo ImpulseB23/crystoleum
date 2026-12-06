@@ -25,6 +25,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_UI4};
 
 use crate::d3d::Gpu;
 
+#[derive(Clone)]
 pub struct EncoderConfig {
     pub width: u32,
     pub height: u32,
@@ -263,7 +264,7 @@ fn find_input_type(mft: &IMFTransform, subtype: &GUID) -> Result<IMFMediaType> {
     }
 }
 
-fn set_video_format(t: &IMFMediaType, cfg: &EncoderConfig) -> Result<()> {
+pub fn set_video_format(t: &IMFMediaType, cfg: &EncoderConfig) -> Result<()> {
     unsafe {
         t.SetUINT64(&MF_MT_FRAME_SIZE, pack(cfg.width, cfg.height))?;
         t.SetUINT64(&MF_MT_FRAME_RATE, pack(cfg.fps, 1))?;

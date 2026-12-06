@@ -1,0 +1,87 @@
+//! cargo run --release --example replay -- <clips dir> [seconds]
+//!
+//! Alt+F10 saves the buffer. On stdin, `s` saves and `q` quits.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use iterum_engine::{CaptureOptions, Replay};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F10};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY,
+};
+
+const SAVE: u32 = WM_APP;
+const QUIT: u32 = WM_APP + 1;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dir = PathBuf::from(args.first().map_or(".", String::as_str));
+    let seconds: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30);
+    std::fs::create_dir_all(&dir).expect("create clips dir");
+
+    let opts = CaptureOptions {
+        fps: 60,
+        bitrate: 28_000_000,
+        stretch: true,
+        cursor: true,
+    };
+    let replay = Replay::start(opts, seconds).unwrap_or_else(|e| {
+        eprintln!("replay failed to start: {e}");
+        std::process::exit(1);
+    });
+    let mut msg = MSG::default();
+    // Creates this thread's message queue so the stdin thread can post to it.
+    let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
+
+    match unsafe { RegisterHotKey(None, 1, MOD_ALT | MOD_NOREPEAT, VK_F10.0 as u32) } {
+        Ok(()) => println!("buffering the last {seconds}s. Alt+F10 or `s` saves, `q` quits."),
+        // NVIDIA's overlay owns Alt+F10 while its Instant Replay is on.
+        Err(e) => println!(
+            "buffering the last {seconds}s. Alt+F10 unavailable ({}), `s` saves, `q` quits.",
+            e.message()
+        ),
+    }
+
+    let main_thread = unsafe { GetCurrentThreadId() };
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let msg = match line.as_deref().map(str::trim) {
+                Ok("s") => SAVE,
+                Ok("q") | Err(_) => QUIT,
+                Ok(_) => continue,
+            };
+            unsafe { PostThreadMessageW(main_thread, msg, Default::default(), Default::default()) }
+                .expect("post to main thread");
+        }
+        let _ = unsafe {
+            PostThreadMessageW(main_thread, QUIT, Default::default(), Default::default())
+        };
+    });
+
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        match msg.message {
+            WM_HOTKEY | SAVE => save(&replay, &dir),
+            QUIT => break,
+            _ => {}
+        }
+    }
+
+    match replay.stop() {
+        Ok(stats) => println!("{stats:#?}"),
+        Err(e) => eprintln!("capture failed: {e}"),
+    }
+}
+
+fn save(replay: &Replay, dir: &Path) {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock before 1970")
+        .as_millis();
+    let path = dir.join(format!("clip-{stamp}.mp4"));
+    match replay.save(&path) {
+        Ok(length) => println!("saved {:.1}s to {}", length.as_secs_f64(), path.display()),
+        Err(e) => eprintln!("save failed: {e}"),
+    }
+}
