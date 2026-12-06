@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine"]
+members = ["crates/engine", "crates/overlay-proto"]
 
 [workspace.package]
 version = "0.1.0"
