@@ -284,7 +284,7 @@
   .presets {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 0.6rem;
+    gap: 0.5rem;
     padding: 0.6rem 0 0.9rem;
     border-bottom: 1px solid var(--line);
   }
@@ -293,11 +293,13 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 0.05rem;
-    padding: 0.65rem 0.8rem;
+    padding: 0.65rem 0.6rem;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: transparent;
     text-align: left;
+    white-space: nowrap;
+    min-width: 0;
   }
   .presets button:hover:not(:disabled) {
     border-color: var(--dim);
