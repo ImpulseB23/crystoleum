@@ -133,7 +133,7 @@
           <dt>Picture</dt>
           <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
           <dt>Quality</dt>
-          <dd class="numeric">{qualityName}, up to {app.quality.mbps} Mbps</dd>
+          <dd class="numeric">{qualityName}, up to {app.quality.current.mbps} Mbps</dd>
           <dt>Sound</dt>
           <dd>{sound}</dd>
           <dt>Encoder</dt>

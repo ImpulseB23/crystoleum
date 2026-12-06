@@ -15,7 +15,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 use capture::{Capture, Saved, Status};
-use settings::{Quality, Settings};
+use settings::{Quality, Settings, Video};
 use toast::{Toast, Tone};
 
 struct App {
@@ -44,19 +44,18 @@ struct Snapshot {
     hotkey_errors: Vec<String>,
 }
 
-/// What the quality settings come to on this screen, so the UI can say it in numbers.
+/// What each quality choice comes to on this screen, so the UI can show it.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct QualityInfo {
     screen_width: u32,
     screen_height: u32,
-    /// Output size with the current resolution setting.
-    width: u32,
-    height: u32,
-    /// Bitrate cap in Mbps with the current settings.
-    mbps: u32,
-    /// Caps of the Medium, High and Ultra presets at this resolution and frame rate.
-    presets: [u32; 3],
+    medium: Video,
+    high: Video,
+    ultra: Video,
+    custom: Video,
+    /// The one currently selected.
+    current: Video,
 }
 
 #[derive(Serialize)]
@@ -77,23 +76,16 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
     let screen = screen(app);
-    let (width, height) = iterum_engine::output_size(screen, settings.height());
-    let preset = |q: Quality| {
-        q.preset(width, height, settings.fps)
-            .map_or(0, |(_, mbps)| mbps)
-    };
+    let video = |quality: Quality| quality.video(screen, &settings.custom);
     Snapshot {
         quality: QualityInfo {
             screen_width: screen.0,
             screen_height: screen.1,
-            width,
-            height,
-            mbps: settings.quality_at(width, height).1,
-            presets: [
-                preset(Quality::Medium),
-                preset(Quality::High),
-                preset(Quality::Ultra),
-            ],
+            medium: video(Quality::Medium),
+            high: video(Quality::High),
+            ultra: video(Quality::Ultra),
+            custom: video(Quality::Custom),
+            current: video(settings.quality),
         },
         settings,
         status: lock(&state.capture).status(),

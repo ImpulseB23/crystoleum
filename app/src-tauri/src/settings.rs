@@ -8,12 +8,9 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     pub replay_enabled: bool,
     pub replay_seconds: u32,
-    pub fps: u32,
-    /// Output height in lines, or 0 to record at the monitor's own resolution.
-    pub resolution: u32,
     pub quality: Quality,
     /// Used when `quality` is `Custom`.
-    pub custom: CustomQuality,
+    pub custom: Custom,
     /// Fill the frame when a game runs at a different aspect ratio (stretched res).
     pub stretch: bool,
     pub cursor: bool,
@@ -36,10 +33,24 @@ pub enum Quality {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct CustomQuality {
+pub struct Custom {
+    /// Output height in lines, or 0 for the screen's own resolution.
+    pub resolution: u32,
+    pub fps: u32,
     /// Most the encoder may spend on the busiest scenes, in megabits per second.
     pub bitrate_mbps: u32,
-    /// H.264 quantizer floor: lower keeps more detail in calm scenes and makes bigger files.
+}
+
+/// What a quality choice comes to on a given screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Video {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub mbps: u32,
+    /// H.264 quantizer floor. Not shown to the user; it keeps calm scenes small.
+    #[serde(skip)]
     pub qp: u32,
 }
 
@@ -56,10 +67,8 @@ impl Default for Settings {
         Self {
             replay_enabled: true,
             replay_seconds: 120,
-            fps: 60,
-            resolution: 0,
             quality: Quality::High,
-            custom: CustomQuality::default(),
+            custom: Custom::default(),
             stretch: true,
             cursor: true,
             system_audio: true,
@@ -71,11 +80,12 @@ impl Default for Settings {
     }
 }
 
-impl Default for CustomQuality {
+impl Default for Custom {
     fn default() -> Self {
         Self {
+            resolution: 0,
+            fps: 60,
             bitrate_mbps: 35,
-            qp: 22,
         }
     }
 }
@@ -91,20 +101,41 @@ impl Default for Hotkeys {
 }
 
 impl Quality {
-    /// Quantizer floor and bitrate cap of a preset at `width`x`height`. The caps are tuned at
-    /// 1440p60 and scale with pixels per second. `None` for `Custom`.
-    pub fn preset(self, width: u32, height: u32, fps: u32) -> Option<(u32, u32)> {
-        let (qp, mbps_1440p60) = match self {
-            Self::Medium => (26, 20),
-            Self::High => (22, 35),
-            Self::Ultra => (18, 50),
-            Self::Custom => return None,
+    /// Resolution, frame rate and bitrate cap of this choice on a `screen`-sized monitor.
+    pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
+        // (lines or 0 for the screen's own, fps, quantizer floor, Mbps at 1440p60)
+        let (lines, fps, qp, mbps_1440p60) = match self {
+            Self::Medium => (1080, 60, 26, 20),
+            Self::High => (0, 60, 22, 35),
+            Self::Ultra => (0, 60, 18, 50),
+            Self::Custom => (custom.resolution, custom.fps, 20, 0),
         };
-        let scale = (width as f64 * height as f64 * fps as f64) / (2560.0 * 1440.0 * 60.0);
-        let mbps = (mbps_1440p60 as f64 * scale.clamp(0.25, 4.0))
-            .round()
-            .max(1.0) as u32;
-        Some((qp, mbps))
+        let (width, height) = iterum_engine::output_size(screen, (lines != 0).then_some(lines));
+        let mbps = if self == Self::Custom {
+            custom.bitrate_mbps
+        } else {
+            // Preset caps are tuned at 1440p60 and scale with pixels per second.
+            let scale = (width as f64 * height as f64 * fps as f64) / (2560.0 * 1440.0 * 60.0);
+            (mbps_1440p60 as f64 * scale.clamp(0.25, 4.0))
+                .round()
+                .max(1.0) as u32
+        };
+        Video {
+            width,
+            height,
+            fps,
+            mbps,
+            qp,
+        }
+    }
+}
+
+impl Video {
+    pub fn rate(&self) -> RateControl {
+        RateControl::Quality {
+            qp: self.qp,
+            max_bitrate: self.mbps * 1_000_000,
+        }
     }
 }
 
@@ -131,45 +162,29 @@ impl Settings {
     /// Clamps values that came from the UI or a hand-edited file to what the engine supports.
     pub fn sanitized(mut self) -> Self {
         self.replay_seconds = self.replay_seconds.clamp(15, 1200);
-        self.fps = match self.fps {
+        self.custom.fps = match self.custom.fps {
             0..=45 => 30,
             46..=90 => 60,
             _ => 120,
         };
-        if self.resolution != 0 {
-            self.resolution = self.resolution.clamp(360, 4320) & !1;
+        if self.custom.resolution != 0 {
+            self.custom.resolution = self.custom.resolution.clamp(360, 4320) & !1;
         }
         self.custom.bitrate_mbps = self.custom.bitrate_mbps.clamp(1, 150);
-        self.custom.qp = self.custom.qp.clamp(10, 40);
         self
     }
 
-    /// Output height to ask the engine for.
-    pub fn height(&self) -> Option<u32> {
-        (self.resolution != 0).then_some(self.resolution)
-    }
-
-    /// Quantizer floor and bitrate cap in Mbps for an output of `width`x`height`.
-    pub fn quality_at(&self, width: u32, height: u32) -> (u32, u32) {
-        self.quality
-            .preset(width, height, self.fps)
-            .unwrap_or((self.custom.qp, self.custom.bitrate_mbps))
-    }
-
-    pub fn rate(&self, width: u32, height: u32) -> RateControl {
-        let (qp, mbps) = self.quality_at(width, height);
-        RateControl::Quality {
-            qp,
-            max_bitrate: mbps * 1_000_000,
-        }
+    pub fn video(&self, screen: (u32, u32)) -> Video {
+        self.quality.video(screen, &self.custom)
     }
 
     /// True when `other` needs the capture session restarted to take effect.
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                (s.replay_enabled, s.replay_seconds, s.fps, s.resolution),
-                (s.quality, s.custom),
+                (s.replay_enabled, s.replay_seconds, s.quality),
+                // Custom values only matter while Custom is selected.
+                (s.quality == Quality::Custom).then_some(s.custom),
                 (
                     s.stretch,
                     s.cursor,
@@ -187,6 +202,8 @@ impl Settings {
 mod tests {
     use super::*;
 
+    const QHD: (u32, u32) = (2560, 1440);
+
     #[test]
     fn missing_fields_fall_back_to_defaults() {
         let s: Settings =
@@ -194,7 +211,7 @@ mod tests {
         assert_eq!(s.replay_seconds, 30);
         assert_eq!(s.quality, Quality::Ultra);
         assert_eq!(s.hotkeys, Hotkeys::default());
-        assert_eq!(s.custom, CustomQuality::default());
+        assert_eq!(s.custom, Custom::default());
         assert!(s.replay_enabled);
     }
 
@@ -202,60 +219,71 @@ mod tests {
     fn sanitize_clamps() {
         let s = Settings {
             replay_seconds: 5,
-            fps: 75,
-            resolution: 100,
-            custom: CustomQuality {
+            custom: Custom {
+                resolution: 100,
+                fps: 75,
                 bitrate_mbps: 9000,
-                qp: 2,
             },
             ..Default::default()
         }
         .sanitized();
-        assert_eq!((s.replay_seconds, s.fps, s.resolution), (15, 60, 360));
+        assert_eq!(s.replay_seconds, 15);
         assert_eq!(
             s.custom,
-            CustomQuality {
-                bitrate_mbps: 150,
-                qp: 10
+            Custom {
+                resolution: 360,
+                fps: 60,
+                bitrate_mbps: 150
             }
         );
     }
 
     #[test]
-    fn preset_cap_scales_with_resolution_and_fps() {
-        assert_eq!(Quality::High.preset(2560, 1440, 60), Some((22, 35)));
-        assert_eq!(Quality::High.preset(2560, 1440, 30), Some((22, 18)));
-        assert_eq!(Quality::Ultra.preset(1920, 1080, 60), Some((18, 28)));
-        assert_eq!(Quality::Custom.preset(1920, 1080, 60), None);
+    fn presets_on_a_1440p_screen() {
+        let custom = Custom::default();
+        let v = |q: Quality| {
+            let v = q.video(QHD, &custom);
+            (v.width, v.height, v.fps, v.mbps)
+        };
+        assert_eq!(v(Quality::Medium), (1920, 1080, 60, 11));
+        assert_eq!(v(Quality::High), (2560, 1440, 60, 35));
+        assert_eq!(v(Quality::Ultra), (2560, 1440, 60, 50));
     }
 
     #[test]
-    fn custom_quality_is_used_as_given() {
-        let s = Settings {
-            quality: Quality::Custom,
-            custom: CustomQuality {
-                bitrate_mbps: 12,
-                qp: 30,
-            },
-            ..Default::default()
+    fn medium_never_scales_up() {
+        let v = Quality::Medium.video((1280, 720), &Custom::default());
+        assert_eq!((v.width, v.height), (1280, 720));
+    }
+
+    #[test]
+    fn custom_is_used_as_given() {
+        let custom = Custom {
+            resolution: 720,
+            fps: 120,
+            bitrate_mbps: 12,
         };
+        let v = Quality::Custom.video(QHD, &custom);
+        assert_eq!((v.width, v.height, v.fps, v.mbps), (1280, 720, 120, 12));
         assert_eq!(
-            s.rate(1280, 720),
+            v.rate(),
             RateControl::Quality {
-                qp: 30,
+                qp: 20,
                 max_bitrate: 12_000_000
             }
         );
     }
 
     #[test]
-    fn hotkey_change_does_not_restart_capture() {
+    fn only_relevant_changes_restart_capture() {
         let a = Settings::default();
         let mut b = a.clone();
         b.hotkeys.save_replay = "Ctrl+F1".into();
         b.output_dir = "D:/clips".into();
+        // Custom values don't matter while a preset is selected.
+        b.custom.bitrate_mbps = 80;
         assert!(!a.capture_differs(&b));
-        b.custom.qp = 30;
+        b.quality = Quality::Custom;
         assert!(a.capture_differs(&b));
     }
 }

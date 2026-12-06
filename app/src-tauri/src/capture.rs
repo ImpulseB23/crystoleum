@@ -169,11 +169,11 @@ impl Capture {
         if settings.microphone {
             audio.push(AudioSource::Microphone);
         }
-        let (width, height) = iterum_engine::output_size(screen, settings.height());
+        let video = settings.video(screen);
         let opts = CaptureOptions {
-            fps: settings.fps,
-            height: settings.height(),
-            rate: settings.rate(width, height),
+            fps: video.fps,
+            height: Some(video.height),
+            rate: video.rate(),
             stretch: settings.stretch,
             cursor: settings.cursor,
             audio,

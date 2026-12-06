@@ -12,11 +12,9 @@ export interface Hotkeys {
 export interface Settings {
   replayEnabled: boolean;
   replaySeconds: number;
-  fps: number;
-  /** Output height in lines, 0 for the monitor's own resolution. */
-  resolution: number;
   quality: Quality;
-  custom: { bitrateMbps: number; qp: number };
+  /** Used while quality is "custom". Resolution is a height in lines, 0 for the screen's own. */
+  custom: { resolution: number; fps: number; bitrateMbps: number };
   stretch: boolean;
   cursor: boolean;
   systemAudio: boolean;
@@ -35,16 +33,22 @@ export interface Status {
   error: string | null;
 }
 
+export interface Video {
+  width: number;
+  height: number;
+  fps: number;
+  mbps: number;
+}
+
+/** What each quality choice comes to on this screen. */
 export interface QualityInfo {
   screenWidth: number;
   screenHeight: number;
-  /** Output size with the current resolution setting. */
-  width: number;
-  height: number;
-  /** Bitrate cap in Mbps with the current settings. */
-  mbps: number;
-  /** Caps of Medium, High and Ultra at this resolution and frame rate. */
-  presets: [number, number, number];
+  medium: Video;
+  high: Video;
+  ultra: Video;
+  custom: Video;
+  current: Video;
 }
 
 export interface AppState {

@@ -12,27 +12,20 @@
   let { settings, quality, recording, hotkeyErrors, onchange }: Props = $props();
 
   const lengths = [15, 30, 60, 120, 300, 600, 1200];
-  const qualities: { value: Quality; label: string; note: string }[] = [
-    { value: "medium", label: "Medium", note: "Smallest files, fine for sharing." },
-    { value: "high", label: "High", note: "Clean in most games." },
-    { value: "ultra", label: "Ultra", note: "Closest to what you saw on screen." },
-    { value: "custom", label: "Custom", note: "" },
+  const choices: { value: Quality; label: string }[] = [
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" },
+    { value: "ultra", label: "Ultra" },
+    { value: "custom", label: "Custom" },
   ];
-  // Only sizes smaller than the screen; the engine never scales up.
+  // Only sizes smaller than the screen; recording never scales up.
   const resolutions = $derived([2160, 1440, 1080, 720].filter((lines) => lines < quality.screenHeight));
 
-  // Sliders move freely and only apply when released, since applying restarts capture.
+  // The slider moves freely and only applies when released, since applying restarts capture.
   let bitrate = $derived(settings.custom.bitrateMbps);
-  let qp = $derived(settings.custom.qp);
 
   function setCustom(key: keyof Settings["custom"], value: number) {
     onchange({ ...settings, custom: { ...settings.custom, [key]: value } });
-  }
-
-  /** Largest file a bitrate cap allows over `seconds`, with 160 kbps of audio. */
-  function megabytes(mbps: number, seconds: number): string {
-    const mb = ((mbps + 0.16) * seconds) / 8;
-    return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`;
   }
 
   function set<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -83,68 +76,55 @@
 
   <section>
     <h2>Video</h2>
-    <label class="row">
-      <span>Resolution</span>
-      <select
-        value={settings.resolution}
-        disabled={recording}
-        onchange={(e) => set("resolution", Number(e.currentTarget.value))}
-      >
-        <option value={0}>Same as screen ({quality.screenWidth} × {quality.screenHeight})</option>
-        {#each resolutions as lines}
-          <option value={lines}>{lines}p</option>
-        {/each}
-      </select>
-    </label>
-    <div class="row">
-      <span>Quality</span>
-      <div class="choice" role="radiogroup" aria-label="Quality">
-        {#each qualities as q}
-          <button
-            role="radio"
-            aria-checked={settings.quality === q.value}
-            disabled={recording}
-            onclick={() => set("quality", q.value)}
-          >
-            {q.label}
-          </button>
-        {/each}
-      </div>
-    </div>
-    <div class="explain">
-      <p>
-        {#if settings.quality === "custom"}
-          Your own limits, at {quality.width} × {quality.height} and {settings.fps} fps.
-        {:else}
-          {qualities.find((q) => q.value === settings.quality)?.note}
-          {quality.width} × {quality.height} at {settings.fps} fps, up to
-          <span class="numeric">{quality.mbps} Mbps</span> when a lot is moving and far less when little
-          is.
-        {/if}
-        {#if settings.replayEnabled}
-          A full replay ({span(settings.replaySeconds)}) is at most about
-          <span class="numeric">{megabytes(quality.mbps, settings.replaySeconds)}</span>.
-        {/if}
-        An hour of recording is at most about
-        <span class="numeric">{megabytes(quality.mbps, 3600)}</span>.
-      </p>
-      <table>
-        <tbody>
-          {#each qualities.slice(0, 3) as q, i}
-            <tr class:current={settings.quality === q.value}>
-              <th scope="row">{q.label}</th>
-              <td class="numeric">up to {quality.presets[i]} Mbps</td>
-              <td class="numeric">{megabytes(quality.presets[i], 60)} a minute at most</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+    <div class="presets" role="radiogroup" aria-label="Quality">
+      {#each choices as choice}
+        {@const video = quality[choice.value]}
+        <button
+          role="radio"
+          aria-checked={settings.quality === choice.value}
+          disabled={recording}
+          onclick={() => set("quality", choice.value)}
+        >
+          <span class="name">{choice.label}</span>
+          <span class="spec numeric">{video.height}p, {video.fps} fps</span>
+          <span class="spec numeric">{video.mbps} Mbps</span>
+        </button>
+      {/each}
     </div>
     {#if settings.quality === "custom"}
       <label class="row">
+        <span>Resolution</span>
+        <select
+          value={settings.custom.resolution}
+          disabled={recording}
+          onchange={(e) => setCustom("resolution", Number(e.currentTarget.value))}
+        >
+          <option value={0}>Same as screen ({quality.screenHeight}p)</option>
+          {#each resolutions as lines}
+            <option value={lines}>{lines}p</option>
+          {/each}
+        </select>
+      </label>
+      <div class="row">
+        <span>Frame rate</span>
+        <div class="choice" role="radiogroup" aria-label="Frame rate">
+          {#each [30, 60, 120] as fps}
+            <button
+              class="numeric"
+              role="radio"
+              aria-checked={settings.custom.fps === fps}
+              disabled={recording}
+              onclick={() => setCustom("fps", fps)}
+            >
+              {fps}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <label class="row">
         <span>
-          Bitrate limit
-          <small>The most a busy scene may use. Higher keeps fast action cleaner.</small>
+          Bitrate
+          <small>Higher looks cleaner in fast action and makes bigger files.</small>
         </span>
         <span class="slider">
           <input
@@ -160,45 +140,7 @@
           <output class="numeric">{bitrate} Mbps</output>
         </span>
       </label>
-      <label class="row">
-        <span>
-          Detail in calm scenes
-          <small>
-            More detail makes bigger files even when little is moving. This is the encoder's QP
-            floor, where lower means more detail.
-          </small>
-        </span>
-        <span class="slider">
-          <input
-            type="range"
-            min="10"
-            max="40"
-            step="1"
-            value={50 - qp}
-            disabled={recording}
-            oninput={(e) => (qp = 50 - Number(e.currentTarget.value))}
-            onchange={() => setCustom("qp", qp)}
-          />
-          <output class="numeric">QP {qp}</output>
-        </span>
-      </label>
     {/if}
-    <div class="row">
-      <span>Frame rate</span>
-      <div class="choice" role="radiogroup" aria-label="Frame rate">
-        {#each [30, 60, 120] as fps}
-          <button
-            class="numeric"
-            role="radio"
-            aria-checked={settings.fps === fps}
-            disabled={recording}
-            onclick={() => set("fps", fps)}
-          >
-            {fps}
-          </button>
-        {/each}
-      </div>
-    </div>
     <label class="row">
       <span>
         Record stretched resolutions stretched
@@ -339,33 +281,37 @@
     font-size: var(--step--1);
   }
 
-  .explain {
-    padding: 0.8rem 0 0.9rem;
+  .presets {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.6rem;
+    padding: 0.6rem 0 0.9rem;
     border-bottom: 1px solid var(--line);
-    font-size: var(--step--1);
-    color: var(--dim);
   }
-  .explain p {
-    max-width: 38rem;
-  }
-  .explain .numeric {
-    color: var(--bone);
-  }
-  table {
-    margin-top: 0.7rem;
-    border-collapse: collapse;
-  }
-  th {
-    padding: 0.1rem 1.5rem 0.1rem 0;
-    font-weight: 500;
+  .presets button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.05rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
     text-align: left;
   }
-  td {
-    padding: 0.1rem 1.5rem 0.1rem 0;
+  .presets button:hover:not(:disabled) {
+    border-color: var(--dim);
   }
-  tr.current th,
-  tr.current td {
-    color: var(--amber);
+  .presets button[aria-checked="true"] {
+    border-color: var(--amber);
+    background: var(--surface);
+  }
+  .presets .name {
+    font-weight: 600;
+  }
+  .presets .spec {
+    font-size: var(--step--1);
+    color: var(--dim);
   }
 
   .slider {
