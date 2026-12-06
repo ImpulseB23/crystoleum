@@ -17,12 +17,13 @@ use windows::core::Result;
 use mux::Mp4Writer;
 use pipeline::Pipeline;
 
+pub use encoder::RateControl;
 pub use replay::Replay;
 
 #[derive(Clone)]
 pub struct CaptureOptions {
     pub fps: u32,
-    pub bitrate: u32,
+    pub rate: RateControl,
     /// Fill the output frame instead of letterboxing (stretched-res recording).
     pub stretch: bool,
     pub cursor: bool,

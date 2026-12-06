@@ -2,7 +2,9 @@ use std::mem::ManuallyDrop;
 
 use windows::core::{Error, Interface, Result, GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, CODECAPI_AVEncCommonMeanBitRate,
+    eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
+    eAVEncH264VProfile_High, CODECAPI_AVEncVideoMinQP,
+    CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFMediaType,
     IMFSample, IMFTransform, METransformDrainComplete, METransformHaveOutput, METransformNeedInput,
@@ -30,7 +32,27 @@ pub struct EncoderConfig {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    pub bitrate: u32,
+    pub rate: RateControl,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RateControl {
+    /// Quality-targeted variable bitrate. `qp` is the H.264 quantizer the encoder may not go below
+    /// (lower looks better; 18-26 is the useful range), so simple scenes stay small, and
+    /// `max_bitrate` bounds complex ones.
+    Quality { qp: u32, max_bitrate: u32 },
+    /// Constant bitrate, for predictable file sizes.
+    Cbr { bitrate: u32 },
+}
+
+impl RateControl {
+    /// Upper bound on the stream's bitrate, used for container metadata and memory estimates.
+    pub fn max_bitrate(self) -> u32 {
+        match self {
+            Self::Quality { max_bitrate, .. } => max_bitrate,
+            Self::Cbr { bitrate } => bitrate,
+        }
+    }
 }
 
 pub enum Event {
@@ -95,12 +117,25 @@ impl Encoder {
 
         // Rate control has to be set before the media types.
         let codec = mft.cast::<ICodecAPI>()?;
-        set_u32(
-            &codec,
-            &CODECAPI_AVEncCommonRateControlMode,
-            eAVEncCommonRateControlMode_CBR.0 as u32,
-        )?;
-        set_u32(&codec, &CODECAPI_AVEncCommonMeanBitRate, cfg.bitrate)?;
+        let mode = &CODECAPI_AVEncCommonRateControlMode;
+        match cfg.rate {
+            RateControl::Quality { qp, max_bitrate } => {
+                // The dedicated quality mode ignores the bitrate cap on NVIDIA's MFT (measured
+                // 130 Mbps against a 50 Mbps cap). Peak-constrained VBR with a QP floor behaves
+                // the same on easy content and holds the cap on hard content.
+                set_u32(&codec, mode, eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32)?;
+                set_u32(&codec, &CODECAPI_AVEncCommonMeanBitRate, max_bitrate)?;
+                set_u32(&codec, &CODECAPI_AVEncCommonMaxBitRate, max_bitrate)?;
+                // Without the floor the stream is still capped, just larger on simple scenes.
+                if unsafe { codec.IsSupported(&CODECAPI_AVEncVideoMinQP) }.is_ok() {
+                    set_u32(&codec, &CODECAPI_AVEncVideoMinQP, qp)?;
+                }
+            }
+            RateControl::Cbr { bitrate } => {
+                set_u32(&codec, mode, eAVEncCommonRateControlMode_CBR.0 as u32)?;
+                set_u32(&codec, &CODECAPI_AVEncCommonMeanBitRate, bitrate)?;
+            }
+        }
         // A keyframe every second lets the replay buffer cut clips on one-second boundaries.
         set_u32(&codec, &CODECAPI_AVEncMPVGOPSize, cfg.fps)?;
         // No B-frames: decode order equals presentation order, which keeps buffer trimming simple.
@@ -113,7 +148,7 @@ impl Encoder {
             let output = MFCreateMediaType()?;
             output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             output.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
-            output.SetUINT32(&MF_MT_AVG_BITRATE, cfg.bitrate)?;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, cfg.rate.max_bitrate())?;
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
             set_video_format(&output, cfg)?;
             mft.SetOutputType(0, &output, 0)?;

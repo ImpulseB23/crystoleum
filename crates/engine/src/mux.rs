@@ -24,7 +24,7 @@ impl Mp4Writer {
         unsafe {
             media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             media_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
-            media_type.SetUINT32(&MF_MT_AVG_BITRATE, format.config.bitrate)?;
+            media_type.SetUINT32(&MF_MT_AVG_BITRATE, format.config.rate.max_bitrate())?;
             media_type.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
         }
         encoder::set_video_format(&media_type, &format.config)?;

@@ -60,7 +60,7 @@ impl Pipeline {
             width: size.Width as u32 & !1,
             height: size.Height as u32 & !1,
             fps: opts.fps,
-            bitrate: opts.bitrate,
+            rate: opts.rate,
         };
         let converter =
             Converter::new(&gpu, (config.width, config.height), opts.fps, opts.stretch)?;

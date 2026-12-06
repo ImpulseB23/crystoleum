@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use iterum_engine::{CaptureOptions, Replay};
+use iterum_engine::{CaptureOptions, RateControl, Replay};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F10};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,7 +23,7 @@ fn main() {
 
     let opts = CaptureOptions {
         fps: 60,
-        bitrate: 28_000_000,
+        rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
         stretch: true,
         cursor: true,
     };

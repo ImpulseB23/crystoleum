@@ -1,10 +1,11 @@
 //! cargo run --release --example record -- out.mp4 [seconds] [--letterbox]
+//!     [--qp 0-51] [--max mbps] [--cbr mbps]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use iterum_engine::{record_primary_monitor, CaptureOptions};
+use iterum_engine::{record_primary_monitor, CaptureOptions, RateControl};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -14,9 +15,21 @@ fn main() {
     let seconds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
     let stretch = !args.iter().any(|a| a == "--letterbox");
 
+    let flag = |name: &str| {
+        let at = args.iter().position(|a| a == name)?;
+        args.get(at + 1)?.parse::<u32>().ok()
+    };
+    let rate = match flag("--cbr") {
+        Some(mbps) => RateControl::Cbr { bitrate: mbps * 1_000_000 },
+        None => RateControl::Quality {
+            qp: flag("--qp").unwrap_or(22),
+            max_bitrate: flag("--max").unwrap_or(50) * 1_000_000,
+        },
+    };
+
     let opts = CaptureOptions {
         fps: 60,
-        bitrate: 28_000_000,
+        rate,
         stretch,
         cursor: true,
     };
