@@ -17,6 +17,7 @@ use crate::{CaptureOptions, RecordStats, Runtime};
 pub struct Replay {
     ring: Arc<Mutex<Ring>>,
     stop: Arc<AtomicBool>,
+    mic_muted: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<RecordStats>>>,
 }
 
@@ -25,6 +26,7 @@ impl Replay {
     pub fn start(opts: CaptureOptions, seconds: u32) -> Result<Self> {
         let ring = Arc::new(Mutex::new(Ring::new(Duration::from_secs(seconds as u64))));
         let stop = Arc::new(AtomicBool::new(false));
+        let mic_muted = opts.mic_muted.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 
         let worker = thread::Builder::new()
@@ -59,6 +61,7 @@ impl Replay {
         let mut replay = Self {
             ring,
             stop,
+            mic_muted,
             worker: Some(worker),
         };
         match ready_rx.recv() {
@@ -92,6 +95,11 @@ impl Replay {
         }
         writer.finish()?;
         Ok(Duration::from_nanos((clip.end - clip.base) as u64 * 100))
+    }
+
+    /// Takes effect within a few milliseconds; audio already buffered is unchanged.
+    pub fn set_mic_muted(&self, muted: bool) {
+        self.mic_muted.store(muted, Ordering::Relaxed);
     }
 
     pub fn stop(mut self) -> Result<RecordStats> {

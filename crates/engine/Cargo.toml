@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# The #[implement] macro expands to paths under this crate name.
+windows-core = "0.101"
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Metadata",

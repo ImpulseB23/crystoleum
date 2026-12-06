@@ -8,7 +8,7 @@ mod pipeline;
 mod replay;
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::AtomicBool;
 
 use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_NOSOCKET, MFShutdown, MFStartup};
@@ -18,6 +18,7 @@ use windows::core::Result;
 use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
+pub use audio::AudioSource;
 pub use encoder::RateControl;
 pub use replay::Replay;
 
@@ -28,10 +29,20 @@ pub struct CaptureOptions {
     /// Fill the output frame instead of letterboxing (stretched-res recording).
     pub stretch: bool,
     pub cursor: bool,
-    /// Record everything played through the default output device, as its own track.
-    pub system_audio: bool,
-    /// Record the default microphone, as its own track.
-    pub microphone: bool,
+    /// What to record sound from. `System` already contains every app, so combine `App` sources
+    /// with each other and the microphone, not with `System`.
+    pub audio: Vec<AudioSource>,
+    pub audio_layout: AudioLayout,
+    /// Live switch: while set, the microphone records silence.
+    pub mic_muted: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioLayout {
+    /// All sources mixed into one track, which is the only track most players and sites play.
+    Mixed,
+    /// One track per source, for editing.
+    Separate,
 }
 
 #[derive(Debug, Default)]
@@ -39,7 +50,7 @@ pub struct RecordStats {
     pub encoder: String,
     pub width: u32,
     pub height: u32,
-    /// One line per requested audio track, including ones whose device wasn't available.
+    /// One line per audio track, listing its sources and any that weren't available.
     pub audio: Vec<String>,
     /// Frames sent to the encoder.
     pub frames: u64,

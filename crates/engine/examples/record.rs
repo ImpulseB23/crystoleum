@@ -1,11 +1,13 @@
 //! cargo run --release --example record -- out.mp4 [seconds] [--letterbox]
-//!     [--qp 0-51] [--max mbps] [--cbr mbps]
+//!     [--qp 0-51] [--max mbps] [--cbr mbps] [--app pid]... [--no-mic] [--separate]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use iterum_engine::{record_primary_monitor, CaptureOptions, RateControl};
+use iterum_engine::{
+    record_primary_monitor, AudioLayout, AudioSource, CaptureOptions, RateControl,
+};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -13,7 +15,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let path = PathBuf::from(args.first().map_or("record.mp4", String::as_str));
     let seconds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
-    let stretch = !args.iter().any(|a| a == "--letterbox");
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let stretch = !has("--letterbox");
 
     let flag = |name: &str| {
         let at = args.iter().position(|a| a == name)?;
@@ -27,13 +30,25 @@ fn main() {
         },
     };
 
+    // --app <pid> may be given several times; without it the whole system is recorded.
+    let apps: Vec<AudioSource> = args
+        .windows(2)
+        .filter(|w| w[0] == "--app")
+        .filter_map(|w| w[1].parse().ok().map(AudioSource::App))
+        .collect();
+    let mut audio = if apps.is_empty() { vec![AudioSource::System] } else { apps };
+    if !has("--no-mic") {
+        audio.push(AudioSource::Microphone);
+    }
+
     let opts = CaptureOptions {
         fps: 60,
         rate,
         stretch,
         cursor: true,
-        system_audio: true,
-        microphone: true,
+        audio,
+        audio_layout: if has("--separate") { AudioLayout::Separate } else { AudioLayout::Mixed },
+        mic_muted: Default::default(),
     };
     let stop = AtomicBool::new(false);
 

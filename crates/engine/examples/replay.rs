@@ -1,11 +1,11 @@
 //! cargo run --release --example replay -- <clips dir> [seconds]
 //!
-//! Alt+F10 saves the buffer. On stdin, `s` saves and `q` quits.
+//! Alt+F10 saves the buffer. On stdin, `s` saves, `m` toggles the mic and `q` quits.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use iterum_engine::{CaptureOptions, RateControl, Replay};
+use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, RateControl, Replay};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F10};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const SAVE: u32 = WM_APP;
 const QUIT: u32 = WM_APP + 1;
+const MUTE: u32 = WM_APP + 2;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,8 +27,9 @@ fn main() {
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
         stretch: true,
         cursor: true,
-        system_audio: true,
-        microphone: true,
+        audio: vec![AudioSource::System, AudioSource::Microphone],
+        audio_layout: AudioLayout::Mixed,
+        mic_muted: Default::default(),
     };
     let replay = Replay::start(opts, seconds).unwrap_or_else(|e| {
         eprintln!("replay failed to start: {e}");
@@ -51,6 +53,7 @@ fn main() {
         for line in std::io::stdin().lines() {
             let msg = match line.as_deref().map(str::trim) {
                 Ok("s") => SAVE,
+                Ok("m") => MUTE,
                 Ok("q") | Err(_) => QUIT,
                 Ok(_) => continue,
             };
@@ -62,9 +65,15 @@ fn main() {
         };
     });
 
+    let mut muted = false;
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         match msg.message {
             WM_HOTKEY | SAVE => save(&replay, &dir),
+            MUTE => {
+                muted = !muted;
+                replay.set_mic_muted(muted);
+                println!("mic {}", if muted { "muted" } else { "live" });
+            }
             QUIT => break,
             _ => {}
         }

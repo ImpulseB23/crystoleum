@@ -12,13 +12,13 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-use crate::audio::{AudioFormat, AudioTrack, Source};
+use crate::audio::{AudioFormat, AudioSource, AudioTrack};
 use crate::capture::MonitorCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
 use crate::encoder::{self, Encoder, EncoderConfig, Event};
 use crate::mux;
-use crate::{CaptureOptions, RecordStats};
+use crate::{AudioLayout, CaptureOptions, RecordStats};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Track {
@@ -127,19 +127,16 @@ impl Pipeline {
         let epoch = Epoch::now();
         let mut audio = Vec::new();
         let mut audio_notes = Vec::new();
-        let wanted = [
-            (opts.system_audio, Source::System),
-            (opts.microphone, Source::Microphone),
-        ];
-        for (_, source) in wanted.into_iter().filter(|(on, _)| *on) {
-            // A missing device (no mic plugged in) shouldn't stop the recording.
-            match AudioTrack::start(source, Track::Audio(audio.len()), epoch) {
-                Ok(track) => {
-                    audio_notes.push(source.name().to_string());
-                    audio.push(track);
-                }
-                Err(e) => audio_notes.push(format!("{} unavailable: {}", source.name(), e.message())),
-            }
+        let groups: Vec<Vec<AudioSource>> = match opts.audio_layout {
+            AudioLayout::Mixed if !opts.audio.is_empty() => vec![opts.audio.clone()],
+            AudioLayout::Mixed => Vec::new(),
+            AudioLayout::Separate => opts.audio.iter().map(|s| vec![*s]).collect(),
+        };
+        for sources in groups {
+            let track = Track::Audio(audio.len());
+            let track = AudioTrack::start(sources, track, epoch, opts.mic_muted.clone())?;
+            audio_notes.push(track.notes.join(" + "));
+            audio.push(track);
         }
 
         Ok(Self {

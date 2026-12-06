@@ -5,11 +5,16 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows::core::{Error, Result};
+use windows::core::{implement, Error, Interface, Ref, Result, HRESULT};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR,
+    eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR,
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVE_FORMAT_PCM,
 };
@@ -22,7 +27,9 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
     MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_USER_DATA,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{CoCreateInstance, BLOB, CLSCTX_ALL};
+use windows::Win32::System::Variant::VT_BLOB;
 
 use crate::encoder;
 use crate::mux;
@@ -42,6 +49,7 @@ const AAC_PROFILE: u32 = 0x29;
 
 const POLL: Duration = Duration::from_millis(10);
 const REOPEN: Duration = Duration::from_millis(500);
+const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
 const DEVICE_BUFFER: i64 = 2_000_000;
 /// Timestamp jitter below this is ignored; beyond it the stream is resynced.
 const TOLERANCE: i64 = RATE / 20;
@@ -50,18 +58,21 @@ const IDLE_LAG: i64 = RATE / 5;
 /// Idle silence stops this far behind real time so late-arriving real data still fits.
 const IDLE_MARGIN: i64 = RATE / 10;
 
-#[derive(Clone, Copy, Debug)]
-pub enum Source {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioSource {
     /// Everything played through the default output device.
     System,
+    /// Only what one process (and the processes it starts) plays, e.g. a game or a music player.
+    App(u32),
     Microphone,
 }
 
-impl Source {
-    pub fn name(self) -> &'static str {
+impl AudioSource {
+    fn name(self) -> String {
         match self {
-            Self::System => "system audio",
-            Self::Microphone => "microphone",
+            Self::System => "system audio".into(),
+            Self::App(pid) => format!("app {pid}"),
+            Self::Microphone => "microphone".into(),
         }
     }
 }
@@ -77,43 +88,61 @@ pub struct AudioFormat {
     pub user_data: Vec<u8>,
 }
 
-/// One audio source captured and encoded on its own thread. Packets are timestamped on the
-/// session clock and arrive through `packets`.
+/// One output audio track: its sources are captured, mixed and encoded on a single thread.
+/// Packets are timestamped on the session clock and arrive through `packets`.
 pub struct AudioTrack {
     pub format: AudioFormat,
+    /// One line per source, noting any that couldn't be opened yet.
+    pub notes: Vec<String>,
     pub packets: Receiver<Packet>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<()>>>,
 }
 
 impl AudioTrack {
-    pub fn start(source: Source, track: Track, epoch: Epoch) -> Result<Self> {
+    pub fn start(
+        sources: Vec<AudioSource>,
+        track: Track,
+        epoch: Epoch,
+        mic_muted: Arc<AtomicBool>,
+    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (tx, packets) = mpsc::channel();
         let worker = thread::Builder::new()
-            .name(format!("iterum-{}", source.name().replace(' ', "-")))
+            .name("iterum-audio".into())
             .spawn({
                 let stop = stop.clone();
                 move || {
                     let _runtime = Runtime::start()?;
-                    let opened = Device::open(source).and_then(|d| Ok((d, AacEncoder::new()?)));
-                    let (device, (encoder, format)) = match opened {
-                        Ok(o) => o,
+                    let (encoder, format) = match AacEncoder::new() {
+                        Ok(e) => e,
                         Err(e) => {
                             let _ = ready_tx.send(Err(e.clone()));
                             return Err(e);
                         }
                     };
-                    let _ = ready_tx.send(Ok(format));
-                    capture(source, device, &encoder, track, epoch, &stop, &tx)
+                    let start = epoch.elapsed() * RATE / 10_000_000;
+                    let inputs: Vec<Input> =
+                        sources.into_iter().map(|s| Input::new(s, start)).collect();
+                    let notes = inputs.iter().map(Input::note).collect();
+                    let _ = ready_tx.send(Ok((format, notes)));
+                    let mixer = Mixer {
+                        inputs,
+                        encoder,
+                        track,
+                        epoch,
+                        mixed: start,
+                    };
+                    mixer.run(&stop, &mic_muted, &tx)
                 }
             })
             .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
 
         match ready_rx.recv() {
-            Ok(Ok(format)) => Ok(Self {
+            Ok(Ok((format, notes))) => Ok(Self {
                 format,
+                notes,
                 packets,
                 stop,
                 worker: Some(worker),
@@ -148,74 +177,126 @@ impl Drop for AudioTrack {
     }
 }
 
-fn capture(
-    source: Source,
-    device: Device,
-    encoder: &AacEncoder,
-    track: Track,
-    epoch: Epoch,
-    stop: &AtomicBool,
-    tx: &Sender<Packet>,
-) -> Result<()> {
-    let frame_at = |time: i64| time * RATE / 10_000_000;
-    let time_at = |frame: i64| frame * 10_000_000 / RATE;
+/// One source feeding a track. A source that can't be opened (no mic plugged in, app not
+/// running) contributes silence and is retried, so the track layout never changes mid-session.
+struct Input {
+    source: AudioSource,
+    device: std::result::Result<Device, Error>,
+    last_open: Instant,
+    timeline: Timeline,
+    /// PCM not yet mixed. Every input's buffer starts at the same frame and ends at its
+    /// `timeline.pos`.
+    pcm: Vec<u8>,
+}
 
-    let mut device = Some(device);
-    let mut last_open = Instant::now();
-    let mut timeline = Timeline::new(frame_at(epoch.elapsed()));
-    // PCM waiting to fill an AAC packet; it ends at `timeline.pos`.
-    let mut pcm: Vec<u8> = Vec::new();
+impl Input {
+    fn new(source: AudioSource, start: i64) -> Self {
+        Self {
+            source,
+            device: Device::open(source),
+            last_open: Instant::now(),
+            timeline: Timeline::new(start),
+            pcm: Vec::new(),
+        }
+    }
 
-    while !stop.load(Ordering::Relaxed) {
-        thread::sleep(POLL);
+    fn note(&self) -> String {
+        match &self.device {
+            Ok(_) => self.source.name(),
+            Err(e) => format!("{} unavailable: {}", self.source.name(), e.message()),
+        }
+    }
 
-        match &device {
-            Some(d) => {
-                let read = d.read(epoch, |time, frames, data| {
+    fn poll(&mut self, epoch: Epoch, muted: bool) {
+        let frame_at = |time: i64| time * RATE / 10_000_000;
+        let (timeline, pcm) = (&mut self.timeline, &mut self.pcm);
+        match &self.device {
+            Ok(device) => {
+                let read = device.read(epoch, |time, frames, data| {
                     let (silence, skip) = timeline.place(frame_at(time), frames as i64);
                     pcm.resize(pcm.len() + silence as usize * BLOCK, 0);
                     let keep = (frames as usize - skip as usize) * BLOCK;
-                    match data {
+                    match data.filter(|_| !muted) {
                         Some(bytes) => pcm.extend_from_slice(&bytes[skip as usize * BLOCK..]),
                         None => pcm.resize(pcm.len() + keep, 0),
                     }
                 });
                 // Unplugged or the default device changed: carry on with silence and keep
                 // trying to reopen whatever the default is now.
-                if read.is_err() {
-                    device = None;
-                    last_open = Instant::now();
+                if let Err(e) = read {
+                    self.device = Err(e);
+                    self.last_open = Instant::now();
                 }
             }
-            None if last_open.elapsed() >= REOPEN => {
-                device = Device::open(source).ok();
-                last_open = Instant::now();
+            Err(_) if self.last_open.elapsed() >= REOPEN => {
+                self.device = Device::open(self.source);
+                self.last_open = Instant::now();
             }
-            None => {}
+            Err(_) => {}
         }
-
         let silence = timeline.idle(frame_at(epoch.elapsed()));
         pcm.resize(pcm.len() + silence as usize * BLOCK, 0);
-
-        let packet_bytes = AAC_FRAMES * BLOCK;
-        let mut used = 0;
-        while pcm.len() - used >= packet_bytes {
-            let first = timeline.pos - ((pcm.len() - used) / BLOCK) as i64;
-            let time = time_at(first);
-            let duration = time_at(first + AAC_FRAMES as i64) - time;
-            let mut gone = false;
-            let block = &pcm[used..used + packet_bytes];
-            encoder.encode(track, block, time, duration, |packet| {
-                gone |= tx.send(packet).is_err();
-            })?;
-            if gone {
-                return Ok(());
-            }
-            used += packet_bytes;
-        }
-        pcm.drain(..used);
     }
-    Ok(())
+}
+
+/// Mixes a track's inputs and encodes the result.
+struct Mixer {
+    inputs: Vec<Input>,
+    encoder: AacEncoder,
+    track: Track,
+    epoch: Epoch,
+    /// First frame that hasn't been encoded yet.
+    mixed: i64,
+}
+
+impl Mixer {
+    fn run(mut self, stop: &AtomicBool, mic_muted: &AtomicBool, tx: &Sender<Packet>) -> Result<()> {
+        let time_at = |frame: i64| frame * 10_000_000 / RATE;
+        let packet_bytes = AAC_FRAMES * BLOCK;
+        let mut block = vec![0u8; packet_bytes];
+
+        while !stop.load(Ordering::Relaxed) {
+            thread::sleep(POLL);
+            let mic_muted = mic_muted.load(Ordering::Relaxed);
+            for input in &mut self.inputs {
+                input.poll(self.epoch, mic_muted && input.source == AudioSource::Microphone);
+            }
+
+            // Only frames every input has reached can be mixed.
+            let ready = self.inputs.iter().map(|i| i.pcm.len()).min().unwrap_or(0) / packet_bytes;
+            for n in 0..ready {
+                let range = n * packet_bytes..(n + 1) * packet_bytes;
+                mix(self.inputs.iter().map(|i| &i.pcm[range.clone()]), &mut block);
+                let time = time_at(self.mixed);
+                let duration = time_at(self.mixed + AAC_FRAMES as i64) - time;
+                let mut gone = false;
+                self.encoder.encode(self.track, &block, time, duration, |packet| {
+                    gone |= tx.send(packet).is_err();
+                })?;
+                if gone {
+                    return Ok(());
+                }
+                self.mixed += AAC_FRAMES as i64;
+            }
+            for input in &mut self.inputs {
+                input.pcm.drain(..ready * packet_bytes);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Sums 16-bit little-endian PCM streams of equal length into `out`, clipping at full scale.
+fn mix<'a>(inputs: impl Iterator<Item = &'a [u8]>, out: &mut [u8]) {
+    out.fill(0);
+    for input in inputs {
+        let (out, input) = (out.as_chunks_mut::<2>().0, input.as_chunks::<2>().0);
+        for (o, i) in out.iter_mut().zip(input) {
+            *o = i16::from_le_bytes(*o)
+                .saturating_add(i16::from_le_bytes(*i))
+                .to_le_bytes();
+        }
+    }
 }
 
 /// Places captured audio on a gapless frame grid that starts at the session epoch, so the encoded
@@ -264,17 +345,13 @@ struct Device {
 }
 
 impl Device {
-    fn open(source: Source) -> Result<Self> {
+    fn open(source: AudioSource) -> Result<Self> {
         unsafe {
-            let enumerator: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let (flow, loopback) = match source {
-                Source::System => (eRender, AUDCLNT_STREAMFLAGS_LOOPBACK),
-                Source::Microphone => (eCapture, 0),
+            let (client, loopback) = match source {
+                AudioSource::System => (endpoint_client(eRender)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
+                AudioSource::App(pid) => (process_client(pid)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
+                AudioSource::Microphone => (endpoint_client(eCapture)?, 0),
             };
-            let endpoint = enumerator.GetDefaultAudioEndpoint(flow, eConsole)?;
-            let client: IAudioClient = endpoint.Activate(CLSCTX_ALL, None)?;
-
             let format = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_PCM as u16,
                 nChannels: CHANNELS,
@@ -288,14 +365,7 @@ impl Device {
             let flags = loopback
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            client.Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                flags,
-                DEVICE_BUFFER,
-                0,
-                &format,
-                None,
-            )?;
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, DEVICE_BUFFER, 0, &format, None)?;
             let capture: IAudioCaptureClient = client.GetService()?;
             client.Start()?;
             Ok(Self { client, capture })
@@ -314,14 +384,16 @@ impl Device {
                 self.capture
                     .GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
 
-                let time = if flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 {
+                // Process loopback streams don't always stamp their packets.
+                let unstamped = flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 || qpc == 0;
+                let time = if unstamped {
                     epoch.elapsed() - frames as i64 * 10_000_000 / RATE
                 } else {
                     epoch.since(qpc as i64)
                 };
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-                let bytes =
-                    (!silent).then(|| std::slice::from_raw_parts(data, frames as usize * BLOCK));
+                let bytes = (!silent)
+                    .then(|| std::slice::from_raw_parts(data, frames as usize * BLOCK));
                 sink(time, frames, bytes);
                 self.capture.ReleaseBuffer(frames)?;
             }
@@ -333,6 +405,71 @@ impl Device {
 impl Drop for Device {
     fn drop(&mut self) {
         let _ = unsafe { self.client.Stop() };
+    }
+}
+
+unsafe fn endpoint_client(flow: windows::Win32::Media::Audio::EDataFlow) -> Result<IAudioClient> {
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        enumerator
+            .GetDefaultAudioEndpoint(flow, eConsole)?
+            .Activate(CLSCTX_ALL, None)
+    }
+}
+
+/// A loopback client for one process tree (Windows 10 2004 and later).
+unsafe fn process_client(pid: u32) -> Result<IAudioClient> {
+    #[implement(IActivateAudioInterfaceCompletionHandler)]
+    struct Completed(Sender<()>);
+
+    impl IActivateAudioInterfaceCompletionHandler_Impl for Completed_Impl {
+        fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+    }
+
+    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                TargetProcessId: pid,
+                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+            },
+        },
+    };
+    // PROPVARIANT's Drop frees a blob with CoTaskMemFree, but this one borrows `params` from the
+    // stack, so it must never be dropped.
+    let mut prop = ManuallyDrop::new(PROPVARIANT::default());
+    unsafe {
+        let inner = &mut *prop.Anonymous.Anonymous;
+        inner.vt = VT_BLOB;
+        inner.Anonymous.blob = BLOB {
+            cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+            pBlobData: (&raw mut params).cast(),
+        };
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let handler: IActivateAudioInterfaceCompletionHandler = Completed(tx).into();
+    unsafe {
+        let operation = ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&*prop),
+            &handler,
+        )?;
+        rx.recv_timeout(ACTIVATION_TIMEOUT)
+            .map_err(|_| Error::new(E_FAIL, "audio activation timed out"))?;
+
+        let mut status = HRESULT(0);
+        let mut client = None;
+        operation.GetActivateResult(&mut status, &mut client)?;
+        status.ok()?;
+        client
+            .ok_or_else(|| Error::new(E_FAIL, "audio activation returned nothing"))?
+            .cast()
     }
 }
 
@@ -456,6 +593,26 @@ impl Drop for AacEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pcm(samples: &[i16]) -> Vec<u8> {
+        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn mix_sums_and_clips() {
+        let a = pcm(&[100, -200, 30_000, -30_000]);
+        let b = pcm(&[50, 50, 10_000, -10_000]);
+        let mut out = vec![0xff; a.len()];
+        mix([a.as_slice(), b.as_slice()].into_iter(), &mut out);
+        assert_eq!(out, pcm(&[150, -150, i16::MAX, i16::MIN]));
+    }
+
+    #[test]
+    fn mix_of_nothing_is_silence() {
+        let mut out = vec![0xff; 8];
+        mix(std::iter::empty(), &mut out);
+        assert_eq!(out, vec![0; 8]);
+    }
 
     #[test]
     fn contiguous_packets_pass_through() {
