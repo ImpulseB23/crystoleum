@@ -5,16 +5,18 @@
 
   let { clips }: { clips: Clip[] } = $props();
 
-  type Column = "name" | "date" | "kind" | "length" | "size";
+  type Column = "name" | "game" | "date" | "kind" | "length" | "size";
   let sort = $state<{ column: Column; descending: boolean }>({ column: "date", descending: true });
 
-  const columns: { id: Column; label: string; numeric?: boolean }[] = [
+  const hasGames = $derived(clips.some((c) => c.game));
+  const columns = $derived<{ id: Column; label: string; numeric?: boolean }[]>([
     { id: "name", label: "Name" },
+    ...(hasGames ? [{ id: "game" as const, label: "Game" }] : []),
     { id: "date", label: "Date" },
     { id: "kind", label: "Type" },
     { id: "length", label: "Length", numeric: true },
     { id: "size", label: "Size", numeric: true },
-  ];
+  ]);
 
   const date = new Intl.DateTimeFormat(undefined, {
     day: "numeric",
@@ -28,6 +30,8 @@
     switch (column) {
       case "name":
         return clip.name.toLowerCase();
+      case "game":
+        return clip.game?.toLowerCase() ?? "";
       case "date":
         return clip.modified;
       case "kind":
@@ -52,8 +56,8 @@
     sort =
       sort.column === column
         ? { column, descending: !sort.descending }
-        : // Newest, longest and biggest first; names and types A to Z.
-          { column, descending: column !== "name" && column !== "kind" };
+        : // Newest, longest and biggest first; names, games and types A to Z.
+          { column, descending: !["name", "game", "kind"].includes(column) };
   }
 
   function lazyLength(node: HTMLElement, clip: Clip) {
@@ -87,6 +91,7 @@
         <td class="name">
           <button onclick={() => openClip(clip.path)} title="Play {clip.name}">{clip.name}</button>
         </td>
+        {#if hasGames}<td>{clip.game ?? ""}</td>{/if}
         <td class="numeric">{date.format(clip.modified)}</td>
         <td>{kindOf(clip)}</td>
         <td class="numeric right">{durations[clip.path] === undefined ? "" : clock(durations[clip.path])}</td>

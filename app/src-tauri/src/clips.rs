@@ -24,6 +24,8 @@ pub struct Clip {
     name: String,
     path: PathBuf,
     kind: Kind,
+    /// The game it was filed under: the name of its folder.
+    game: Option<String>,
     bytes: u64,
     /// Milliseconds since the Unix epoch.
     modified: u64,
@@ -38,7 +40,7 @@ enum Kind {
     Shared,
 }
 
-fn clips_in(dir: &Path, shared: bool) -> impl Iterator<Item = Clip> {
+fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Item = Clip> + use<> {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -62,6 +64,7 @@ fn clips_in(dir: &Path, shared: bool) -> impl Iterator<Item = Clip> {
                 name,
                 path: entry.path(),
                 kind,
+                game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
             })
@@ -71,9 +74,15 @@ fn clips_in(dir: &Path, shared: bool) -> impl Iterator<Item = Clip> {
 #[tauri::command(async)]
 pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
     let dir = lock(&state.settings).output_dir.clone();
-    let mut clips: Vec<Clip> = clips_in(&dir, false)
-        .chain(clips_in(&dir.join(SHARED_DIR), true))
-        .collect();
+    let mut clips: Vec<Clip> = clips_in(&dir, None, false).collect();
+    // Every other folder in there holds the clips of one game.
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let shared = name == SHARED_DIR;
+            clips.extend(clips_in(&entry.path(), (!shared).then_some(name), shared));
+        }
+    }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
     clips
 }
@@ -230,14 +239,14 @@ pub fn reveal_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// True for files this app wrote: an mp4 in the output folder or its Shared folder. Keeps the
-/// delete and rename commands from being pointed at anything else.
+/// True for files this app wrote: an mp4 in the output folder or one of the folders in it.
+/// Keeps the delete and rename commands from being pointed at anything else.
 fn is_clip(state: &State<'_, App>, path: &Path) -> bool {
     let dir = lock(&state.settings).output_dir.clone();
     let parent = path.parent();
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
-        && (parent == Some(dir.as_path()) || parent == Some(dir.join(SHARED_DIR).as_path()))
+        && (parent == Some(dir.as_path()) || parent.and_then(Path::parent) == Some(dir.as_path()))
 }
 
 /// Moves a clip to the Recycle Bin.

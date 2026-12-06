@@ -122,8 +122,8 @@
       <div>
         <h2 id="welcome-title">Instant replay is on</h2>
         <p>
-          Iterum keeps the last {span(settings.replaySeconds)} of your screen in memory. Nothing is saved
-          until you save a replay.
+          Iterum keeps the last {span(settings.replaySeconds)} of your screen. Nothing is saved until you
+          save a replay.
         </p>
         <div class="choices">
           <button onclick={() => change({ ...settings, welcomed: true, replayEnabled: false })}>Turn off</button>
@@ -171,6 +171,10 @@
           <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
           <dt>Quality</dt>
           <dd class="numeric">{qualityName}, {megabytes(app.quality.current.mbps, 60)}/min max</dd>
+          {#if status.game}
+            <dt>Game</dt>
+            <dd>{status.game}</dd>
+          {/if}
           <dt>Audio</dt>
           <dd>{sound}</dd>
           <dt>Encoder</dt>

@@ -30,12 +30,20 @@
   }
   const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 
+  let picked = $state("");
+  const games = $derived(
+    [...new Set(clips.flatMap((c) => (c.game ? [c.game] : [])))].sort((a, b) => a.localeCompare(b)),
+  );
+  // A game stops being a choice once its last clip is deleted.
+  const game = $derived(games.includes(picked) ? picked : "");
+  const ofGame = $derived(game ? clips.filter((c) => c.game === game) : clips);
+
   // Shared copies are duplicates of clips already listed, so All leaves them out.
   const sets = $derived({
-    all: clips.filter((c) => c.kind !== "shared"),
-    replays: clips.filter((c) => c.kind === "replay"),
-    recordings: clips.filter((c) => c.kind === "recording"),
-    shared: clips.filter((c) => c.kind === "shared"),
+    all: ofGame.filter((c) => c.kind !== "shared"),
+    replays: ofGame.filter((c) => c.kind === "replay"),
+    recordings: ofGame.filter((c) => c.kind === "recording"),
+    shared: ofGame.filter((c) => c.kind === "shared"),
   });
   const shown = $derived(sets[filter]);
   const groups = $derived.by(() => {
@@ -73,6 +81,14 @@
         </button>
       {/each}
     </div>
+    {#if games.length}
+      <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
+        <option value="">All games</option>
+        {#each games as name}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
+    {/if}
     <div class="views" role="radiogroup" aria-label="View">
       {#each views as v}
         <button role="radio" aria-checked={view === v.value} onclick={() => show(v.value)}>{v.label}</button>
@@ -105,9 +121,16 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 0.6rem 1rem;
     margin-bottom: 1.25rem;
+  }
+  header select {
+    max-width: 14rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--ink);
+    font-size: var(--step--1);
   }
 
   .filters {
@@ -134,6 +157,7 @@
 
   .views {
     flex: none;
+    margin-left: auto;
     display: flex;
     border: 1px solid var(--line);
     border-radius: 6px;

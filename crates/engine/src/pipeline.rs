@@ -18,6 +18,7 @@ use crate::convert::Converter;
 use crate::d3d::Gpu;
 use crate::encoder::{self, Encoder, EncoderConfig, Event};
 use crate::mux;
+use crate::source::{self, CaptureTarget};
 use crate::{AudioLayout, CaptureOptions, RecordStats, SessionInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,9 +112,17 @@ impl Pipeline {
         let capture = ScreenCapture::new(&gpu.winrt, opts.target, opts.cursor, opts.fps)?;
 
         // Output size is fixed for the whole session; if a game changes the resolution, the
-        // converter scales the new frames to it.
-        let size = capture.size();
-        let (width, height) = output_size((size.Width as u32, size.Height as u32), opts.height);
+        // converter scales the new frames to it. A monitor counts at its desktop resolution
+        // even if a game has already switched it to another one.
+        let size = match opts.target {
+            CaptureTarget::Monitor(index) => source::monitor_size(index),
+            CaptureTarget::Window(_) => None,
+        }
+        .unwrap_or_else(|| {
+            let size = capture.size();
+            (size.Width as u32, size.Height as u32)
+        });
+        let (width, height) = output_size(size, opts.height);
         let config = EncoderConfig {
             width,
             height,

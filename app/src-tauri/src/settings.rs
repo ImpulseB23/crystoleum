@@ -35,6 +35,8 @@ pub enum Source {
     Screen { monitor: u32 },
     /// One program's window, found again by its file name each time capture starts.
     Window { exe: String, title: String },
+    /// The monitor a game is on, for as long as one is open.
+    Games,
 }
 
 impl Default for Source {

@@ -41,7 +41,7 @@
   </button>
   <div class="meta">
     <span class="when numeric">{time.format(clip.modified)}</span>
-    <span class="kind">{kind}</span>
+    <span class="kind" title={clip.game}>{clip.game ?? kind}</span>
     {#if row}
       <span class="duration numeric">{seconds === undefined ? "" : clock(seconds)}</span>
     {/if}
@@ -101,6 +101,16 @@
     color: var(--dim);
     font-size: var(--step--1);
   }
+  .kind {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .when,
+  .size {
+    flex: none;
+  }
   .size {
     margin-left: auto;
   }
@@ -133,7 +143,7 @@
   .row .meta {
     flex: 1;
     display: grid;
-    grid-template-columns: 4rem 6rem 4rem 1fr;
+    grid-template-columns: 4rem minmax(6rem, 14rem) 4rem 1fr;
     gap: 1rem;
     padding: 0;
   }

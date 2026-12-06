@@ -41,7 +41,10 @@
   const refresh = () => listSources().then((list) => (sources = list));
   $effect(() => void refresh());
 
-  const sourceKey = (source: Source) => (source.kind === "screen" ? `screen:${source.monitor}` : `window:${source.exe}`);
+  function sourceKey(source: Source) {
+    if (source.kind === "games") return "games";
+    return source.kind === "screen" ? `screen:${source.monitor}` : `window:${source.exe}`;
+  }
 
   // One entry per program, plus the saved one even if it isn't open right now.
   const windowChoices = $derived.by(() => {
@@ -52,6 +55,7 @@
   });
 
   function pickSource(key: string) {
+    if (key === "games") return set("source", { kind: "games" });
     const [kind, value] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
     if (kind === "screen") return set("source", { kind: "screen", monitor: Number(value) });
     const choice = windowChoices.find((w) => w.exe === value);
@@ -78,8 +82,10 @@
       <span class="stack">
         Capture
         {#if settings.source.kind === "window"}<small>Only this window and its audio</small>{/if}
+        {#if settings.source.kind === "games"}<small>Only while a game is running</small>{/if}
       </span>
       <select value={sourceKey(settings.source)} disabled={recording} onfocus={refresh} onchange={(e) => pickSource(e.currentTarget.value)}>
+        <option value="games">Games</option>
         <optgroup label="Screens">
           {#each monitorChoices as monitor}
             <option value={"screen:" + monitor.index}>

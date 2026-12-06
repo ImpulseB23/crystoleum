@@ -9,8 +9,11 @@ export interface Hotkeys {
   toggleMic: string;
 }
 
-/** What gets captured: a monitor, or one program's window. */
-export type Source = { kind: "screen"; monitor: number } | { kind: "window"; exe: string; title: string };
+/** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */
+export type Source =
+  | { kind: "screen"; monitor: number }
+  | { kind: "window"; exe: string; title: string }
+  | { kind: "games" };
 
 export interface Sources {
   monitors: { index: number; width: number; height: number; primary: boolean }[];
@@ -52,7 +55,9 @@ export interface Status {
   bufferedBytes: number;
   /** The disk limit, not the chosen length, is deciding how much replay is kept. */
   replayLimited: boolean;
-  /** Program whose window capture is waiting for. */
+  /** The game clips are currently filed under. */
+  game: string | null;
+  /** What capture is waiting for: a program's name, or "a game". */
   waiting: string | null;
   video: { encoder: string; width: number; height: number; fps: number } | null;
   error: string | null;
@@ -90,6 +95,8 @@ export interface Clip {
   name: string;
   path: string;
   kind: ClipKind;
+  /** The game it was filed under. */
+  game: string | null;
   bytes: number;
   modified: number;
 }

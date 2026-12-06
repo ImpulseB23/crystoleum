@@ -3,12 +3,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Session};
+use iterum_engine::{
+    AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Session, WindowInfo,
+};
 use serde::Serialize;
 use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
+use crate::games::Library;
 use crate::settings::{Settings, Source};
 
 /// Owns the capture session and decides when one needs to exist: while instant replay is on, or
@@ -20,11 +23,16 @@ pub struct Capture {
     buffer_dir: PathBuf,
     /// The window being captured, when the source is a window.
     window: Option<isize>,
+    /// The monitor being captured because a game is on it, when the source is games.
+    monitor: Option<u32>,
+    library: Library,
+    /// The game that's open, or the one the captured window belongs to. Clips are filed under it.
+    game: Option<String>,
     /// Where the recording in progress is being written.
     recording_path: Option<PathBuf>,
     mic_muted: Arc<AtomicBool>,
-    /// The program whose window capture is waiting for.
-    waiting: Option<String>,
+    /// What capture is waiting for before it can start.
+    waiting: Option<Missing>,
     /// Why capture isn't running although it should be.
     error: Option<String>,
 }
@@ -43,7 +51,9 @@ pub struct Status {
     pub replay_limited: bool,
     /// What's being produced, while capture runs.
     pub video: Option<Video>,
-    /// Name of the program capture is waiting for, when its window isn't open.
+    /// The game clips are currently filed under.
+    pub game: Option<String>,
+    /// What capture is waiting for: a program's name, or "a game".
     pub waiting: Option<String>,
     pub error: Option<String>,
 }
@@ -70,57 +80,50 @@ struct Target {
     size: (u32, u32),
     /// Process to take audio from, for a window source.
     pid: Option<u32>,
+    game: Option<String>,
 }
 
-/// Size of the picture a source produces: the monitor's, or the window's. Falls back to the
-/// primary monitor while a window isn't open.
-pub fn source_size(source: &Source) -> (u32, u32) {
-    resolve(source)
-        .map(|t| t.size)
-        .unwrap_or_else(|_| primary_size())
+/// What a source needs to be open before it can be captured.
+enum Missing {
+    Game,
+    Program(String),
 }
 
-fn primary_size() -> (u32, u32) {
-    iterum_engine::monitors()
-        .first()
-        .map_or((1920, 1080), |m| (m.width, m.height))
-}
-
-/// Finds the monitor or window a source names. The error is the program being waited for.
-fn resolve(source: &Source) -> Result<Target, String> {
-    match source {
-        Source::Screen { monitor } => {
-            let monitors = iterum_engine::monitors();
-            let found = monitors
-                .iter()
-                .find(|m| m.index == *monitor)
-                .or(monitors.first());
-            let (index, size) = found.map_or((0, (1920, 1080)), |m| (m.index, (m.width, m.height)));
-            Ok(Target {
-                target: CaptureTarget::Monitor(index),
-                size,
-                pid: None,
-            })
-        }
-        Source::Window { exe, title } => {
-            let windows = iterum_engine::windows();
-            let mut matches = windows
-                .iter()
-                .filter(|w| w.exe.eq_ignore_ascii_case(exe) && w.width > 0);
-            // A program can have several windows; prefer the one that was picked.
-            let found = matches
-                .clone()
-                .find(|w| w.title == *title)
-                .or_else(|| matches.next());
-            found
-                .map(|w| Target {
-                    target: CaptureTarget::Window(w.hwnd),
-                    size: (w.width, w.height),
-                    pid: Some(w.pid),
-                })
-                .ok_or_else(|| exe.clone())
+impl Missing {
+    fn label(&self) -> String {
+        match self {
+            Self::Game => "a game".into(),
+            Self::Program(exe) => exe.clone(),
         }
     }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Game => "No game is running".into(),
+            Self::Program(exe) => format!("{exe} isn't running"),
+        }
+    }
+}
+
+/// Index and desktop resolution of a monitor, or of the primary one if that monitor is gone.
+fn monitor(index: u32) -> (u32, (u32, u32)) {
+    let monitors = iterum_engine::monitors();
+    monitors
+        .iter()
+        .find(|m| m.index == index)
+        .or(monitors.first())
+        .map_or((0, (1920, 1080)), |m| (m.index, (m.width, m.height)))
+}
+
+/// A program can have several windows; the one that was picked is preferred.
+fn find_window<'a>(windows: &'a [WindowInfo], exe: &str, title: &str) -> Option<&'a WindowInfo> {
+    let mut matches = windows
+        .iter()
+        .filter(|w| w.exe.eq_ignore_ascii_case(exe) && w.width > 0);
+    matches
+        .clone()
+        .find(|w| w.title == title)
+        .or_else(|| matches.next())
 }
 
 /// Most disk space instant replay may use: a quarter of what's free on the buffer's drive.
@@ -135,6 +138,56 @@ impl Capture {
         Self {
             buffer_dir,
             ..Default::default()
+        }
+    }
+
+    /// Size of the picture a source produces: the monitor's, or the window's. Falls back to the
+    /// primary monitor while a window or game isn't open.
+    pub fn source_size(&self, source: &Source) -> (u32, u32) {
+        match source {
+            Source::Screen { monitor: index } => monitor(*index).1,
+            Source::Games => monitor(self.monitor.unwrap_or(0)).1,
+            Source::Window { exe, title } => {
+                find_window(&iterum_engine::windows(), exe, title)
+                    .map_or_else(|| monitor(0).1, |w| (w.width, w.height))
+            }
+        }
+    }
+
+    /// Finds the monitor or window a source names.
+    fn resolve(&mut self, source: &Source) -> Result<Target, Missing> {
+        let windows = iterum_engine::windows();
+        self.library.refresh(&windows);
+        match source {
+            Source::Screen { monitor: index } => {
+                let (index, size) = monitor(*index);
+                Ok(Target {
+                    target: CaptureTarget::Monitor(index),
+                    size,
+                    pid: None,
+                    game: self.library.running(&windows).map(|game| game.name),
+                })
+            }
+            Source::Games => {
+                let game = self.library.running(&windows).ok_or(Missing::Game)?;
+                let (index, size) = monitor(game.monitor);
+                Ok(Target {
+                    target: CaptureTarget::Monitor(index),
+                    size,
+                    pid: None,
+                    game: Some(game.name),
+                })
+            }
+            Source::Window { exe, title } => {
+                let window = find_window(&windows, exe, title)
+                    .ok_or_else(|| Missing::Program(exe.clone()))?;
+                Ok(Target {
+                    target: CaptureTarget::Window(window.hwnd),
+                    size: (window.width, window.height),
+                    pid: Some(window.pid),
+                    game: self.library.game_of(&window.path).map(str::to_string),
+                })
+            }
         }
     }
 
@@ -160,7 +213,8 @@ impl Capture {
                     fps: info.fps,
                 }
             }),
-            waiting: self.waiting.clone(),
+            game: self.game.clone(),
+            waiting: self.waiting.as_ref().map(Missing::label),
             error: self.error.clone(),
         }
     }
@@ -180,32 +234,63 @@ impl Capture {
         }
     }
 
-    /// Called every couple of seconds: notices a capture that failed, stops capture when its
-    /// window closes and starts it when the window it's waiting for appears. Returns true if
-    /// anything changed.
+    /// Called every couple of seconds: notices a capture that failed, a captured window that
+    /// closed, a window being waited for that opened, and games starting and stopping. Returns
+    /// true if anything changed.
     pub fn tick(&mut self, settings: &Settings) -> bool {
         if self.session.as_ref().is_some_and(|s| !s.is_running()) {
-            self.recording_path = None;
-            self.window = None;
             let session = self.session.take().expect("session was just checked");
+            self.stop();
             self.error = session.stop().err().map(|e| e.message());
             return true;
         }
-        if self
-            .window
-            .is_some_and(|hwnd| !iterum_engine::window_exists(hwnd))
-        {
-            self.stop();
-            if let Source::Window { exe, .. } = &settings.source {
-                self.waiting = Some(exe.clone());
+        match &settings.source {
+            Source::Window { exe, .. } => {
+                if self
+                    .window
+                    .is_some_and(|hwnd| !iterum_engine::window_exists(hwnd))
+                {
+                    self.stop();
+                    self.waiting = Some(Missing::Program(exe.clone()));
+                    return true;
+                }
+                if self.waiting.is_some() && self.session.is_none() && settings.replay_enabled {
+                    self.start_replay(settings);
+                    return self.session.is_some();
+                }
+                false
             }
-            return true;
+            Source::Screen { .. } | Source::Games => self.follow_game(settings),
         }
-        if self.waiting.is_some() && self.session.is_none() && settings.replay_enabled {
-            self.start_replay(settings);
-            return self.session.is_some();
+    }
+
+    /// Keeps track of the game that's open. With games as the source, capture also starts and
+    /// stops with it and follows it to another monitor. A recording is never interrupted.
+    fn follow_game(&mut self, settings: &Settings) -> bool {
+        let windows = iterum_engine::windows();
+        self.library.refresh(&windows);
+        let running = self.library.running(&windows);
+        let name = running.as_ref().map(|game| game.name.clone());
+
+        if settings.source == Source::Games && !self.is_recording() {
+            match (self.session.is_some(), &running) {
+                (true, None) => {
+                    self.stop();
+                    self.waiting = Some(Missing::Game);
+                    return true;
+                }
+                (true, Some(game)) if self.monitor != Some(game.monitor) => {
+                    self.apply(settings);
+                    return true;
+                }
+                (false, Some(_)) if settings.replay_enabled => {
+                    self.start_replay(settings);
+                    return self.session.is_some();
+                }
+                _ => {}
+            }
         }
-        false
+        std::mem::replace(&mut self.game, name) != self.game
     }
 
     /// Applies a new replay length to the running session, keeping what's already buffered.
@@ -217,10 +302,10 @@ impl Capture {
 
     pub fn save_replay(&self, settings: &Settings) -> Result<Saved, String> {
         let session = self.session.as_ref().ok_or_else(|| match &self.waiting {
-            Some(exe) => format!("{exe} isn't running"),
+            Some(missing) => missing.message(),
             None => "Instant replay is off".to_string(),
         })?;
-        let path = output_path(&settings.output_dir, "Replay")?;
+        let path = output_path(&settings.output_dir, self.game.as_deref(), "Replay")?;
         let length = session.save_replay(&path).map_err(|e| e.message())?;
         Ok(Saved {
             path,
@@ -247,12 +332,12 @@ impl Capture {
 
         if self.session.is_none() {
             self.start(settings, Duration::ZERO).map_err(|e| match e {
-                StartError::Waiting(exe) => format!("{exe} isn't running"),
+                StartError::Waiting(missing) => missing.message(),
                 StartError::Failed(message) => message,
             })?;
         }
         let session = self.session.as_ref().expect("session was just started");
-        let path = output_path(&settings.output_dir, "Recording")?;
+        let path = output_path(&settings.output_dir, self.game.as_deref(), "Recording")?;
         // A session that just started needs a moment to produce its first frame.
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -280,6 +365,8 @@ impl Capture {
     pub fn stop(&mut self) {
         self.recording_path = None;
         self.window = None;
+        self.monitor = None;
+        self.game = None;
         if let Some(session) = self.session.take() {
             let _ = session.stop();
         }
@@ -289,13 +376,15 @@ impl Capture {
         let replay = Duration::from_secs(settings.replay_seconds as u64);
         match self.start(settings, replay) {
             Ok(()) => (self.waiting, self.error) = (None, None),
-            Err(StartError::Waiting(exe)) => self.waiting = Some(exe),
+            Err(StartError::Waiting(missing)) => self.waiting = Some(missing),
             Err(StartError::Failed(message)) => self.error = Some(message),
         }
     }
 
     fn start(&mut self, settings: &Settings, replay: Duration) -> Result<(), StartError> {
-        let found = resolve(&settings.source).map_err(StartError::Waiting)?;
+        let found = self
+            .resolve(&settings.source)
+            .map_err(StartError::Waiting)?;
         let video = settings.video(found.size);
 
         let mut audio = Vec::new();
@@ -326,27 +415,37 @@ impl Capture {
         let limit = replay_disk_limit(&self.buffer_dir).map_err(failed)?;
         let session = Session::start(opts, replay, &self.buffer_dir, limit).map_err(failed)?;
         self.session = Some(session);
-        self.window = match found.target {
-            CaptureTarget::Window(hwnd) => Some(hwnd),
-            CaptureTarget::Monitor(_) => None,
+        self.game = found.game;
+        (self.window, self.monitor) = match (found.target, &settings.source) {
+            (CaptureTarget::Window(hwnd), _) => (Some(hwnd), None),
+            (CaptureTarget::Monitor(index), Source::Games) => (None, Some(index)),
+            (CaptureTarget::Monitor(_), _) => (None, None),
         };
         Ok(())
     }
 }
 
 enum StartError {
-    /// The source is a window of a program that isn't open.
-    Waiting(String),
+    /// The source isn't open yet.
+    Waiting(Missing),
     Failed(String),
 }
 
-/// `<dir>/Iterum <kind> 2026-12-06 14.03.22.mp4`, creating the folder if needed.
-fn output_path(dir: &Path, kind: &str) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+/// `<dir>/Iterum <kind> 2026-12-06 14.03.22.mp4`, or `<dir>/<game>/<game> <kind> ...` for a clip
+/// of a game. Creates the folder if needed.
+fn output_path(dir: &Path, game: Option<&str>, kind: &str) -> Result<PathBuf, String> {
+    let dir = game.map_or_else(|| dir.to_owned(), |game| dir.join(game));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
     let t = unsafe { GetLocalTime() };
     let stem = format!(
-        "Iterum {kind} {:04}-{:02}-{:02} {:02}.{:02}.{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        "{} {kind} {:04}-{:02}-{:02} {:02}.{:02}.{:02}",
+        game.unwrap_or("Iterum"),
+        t.wYear,
+        t.wMonth,
+        t.wDay,
+        t.wHour,
+        t.wMinute,
+        t.wSecond
     );
     // Two saves within the same second get a numeric suffix instead of overwriting.
     let mut path = dir.join(format!("{stem}.mp4"));

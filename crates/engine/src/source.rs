@@ -1,17 +1,20 @@
 //! What can be captured: a monitor or a single window.
 
-use windows::core::{BOOL, PWSTR};
+use std::path::PathBuf;
+
+use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW,
+    ENUM_REGISTRY_SETTINGS, HDC, HMONITOR, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+    EnumWindows, GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
     MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
 };
@@ -27,6 +30,8 @@ pub enum CaptureTarget {
 #[derive(Clone, Debug)]
 pub struct MonitorInfo {
     pub index: u32,
+    /// The resolution the desktop is set to, which a fullscreen game at another resolution
+    /// doesn't change.
     pub width: u32,
     pub height: u32,
     pub primary: bool,
@@ -39,81 +44,131 @@ pub struct WindowInfo {
     pub title: String,
     /// File name of the program that owns the window, e.g. `VALORANT.exe`.
     pub exe: String,
+    /// Full path of that program.
+    pub path: PathBuf,
+    /// Index into `monitors()` of the monitor most of the window is on.
+    pub monitor: u32,
+    /// The window the user is working in.
+    pub foreground: bool,
     pub width: u32,
     pub height: u32,
 }
 
 /// Connected monitors, primary first, then left to right.
 pub fn monitors() -> Vec<MonitorInfo> {
-    monitor_handles()
+    monitor_list()
         .into_iter()
         .enumerate()
-        .map(|(index, (_, rect, primary))| MonitorInfo {
+        .map(|(index, monitor)| MonitorInfo {
             index: index as u32,
-            width: (rect.right - rect.left) as u32,
-            height: (rect.bottom - rect.top) as u32,
-            primary,
+            width: monitor.size.0,
+            height: monitor.size.1,
+            primary: monitor.primary,
         })
         .collect()
 }
 
 pub(crate) fn monitor_handle(index: u32) -> Option<HMONITOR> {
-    let handles = monitor_handles();
-    handles
-        .get(index as usize)
-        .or(handles.first())
-        .map(|(handle, _, _)| *handle)
+    monitor(index).map(|m| m.handle)
 }
 
-fn monitor_handles() -> Vec<(HMONITOR, RECT, bool)> {
+pub(crate) fn monitor_size(index: u32) -> Option<(u32, u32)> {
+    monitor(index).map(|m| m.size)
+}
+
+/// The monitor at `index`, or the primary one if that monitor is gone.
+fn monitor(index: u32) -> Option<Monitor> {
+    let mut list = monitor_list();
+    let index = if (index as usize) < list.len() {
+        index as usize
+    } else {
+        0
+    };
+    (!list.is_empty()).then(|| list.swap_remove(index))
+}
+
+struct Monitor {
+    handle: HMONITOR,
+    origin: (i32, i32),
+    primary: bool,
+    size: (u32, u32),
+}
+
+fn monitor_list() -> Vec<Monitor> {
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
         _: *mut RECT,
         list: LPARAM,
     ) -> BOOL {
-        let list = unsafe { &mut *(list.0 as *mut Vec<(HMONITOR, RECT, bool)>) };
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
-            list.push((
-                monitor,
-                info.rcMonitor,
-                info.dwFlags & MONITORINFOF_PRIMARY != 0,
-            ));
+        let list = unsafe { &mut *(list.0 as *mut Vec<Monitor>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast()) }.as_bool() {
+            let rect = info.monitorInfo.rcMonitor;
+            let current = (
+                (rect.right - rect.left) as u32,
+                (rect.bottom - rect.top) as u32,
+            );
+            list.push(Monitor {
+                handle: monitor,
+                origin: (rect.left, rect.top),
+                primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                size: desktop_size(&info.szDevice).unwrap_or(current),
+            });
         }
         true.into()
     }
 
-    let mut list: Vec<(HMONITOR, RECT, bool)> = Vec::new();
+    let mut list: Vec<Monitor> = Vec::new();
     let _ =
         unsafe { EnumDisplayMonitors(None, None, Some(collect), LPARAM(&raw mut list as isize)) };
-    list.sort_by_key(|(_, rect, primary)| (!primary, rect.left, rect.top));
+    list.sort_by_key(|m| (!m.primary, m.origin));
     list
+}
+
+/// The resolution saved for a display, as opposed to the one it's showing right now. A game
+/// that runs fullscreen at its own resolution only changes the latter, so recordings sized by
+/// this keep the desktop's shape and a 4:3 game can be stretched to fill it.
+fn desktop_size(device: &[u16; 32]) -> Option<(u32, u32)> {
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    unsafe { EnumDisplaySettingsW(PCWSTR(device.as_ptr()), ENUM_REGISTRY_SETTINGS, &mut mode) }
+        .as_bool()
+        .then_some((mode.dmPelsWidth, mode.dmPelsHeight))
 }
 
 /// Top-level windows a person would recognise as an app: visible, titled, not tool windows.
 pub fn windows() -> Vec<WindowInfo> {
-    unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
-        let list = unsafe { &mut *(list.0 as *mut Vec<WindowInfo>) };
-        if let Some(info) = unsafe { describe(hwnd) } {
-            list.push(info);
+    struct Scan {
+        monitors: Vec<Monitor>,
+        foreground: HWND,
+        found: Vec<WindowInfo>,
+    }
+    unsafe extern "system" fn collect(hwnd: HWND, scan: LPARAM) -> BOOL {
+        let scan = unsafe { &mut *(scan.0 as *mut Scan) };
+        if let Some(info) = unsafe { describe(hwnd, &scan.monitors, scan.foreground) } {
+            scan.found.push(info);
         }
         true.into()
     }
 
-    let mut list: Vec<WindowInfo> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut list as isize)) };
-    list
+    let mut scan = Scan {
+        monitors: monitor_list(),
+        foreground: unsafe { GetForegroundWindow() },
+        found: Vec::new(),
+    };
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut scan as isize)) };
+    scan.found
 }
 
 pub fn window_exists(hwnd: isize) -> bool {
     unsafe { IsWindow(Some(HWND(hwnd as _))) }.as_bool()
 }
 
-unsafe fn describe(hwnd: HWND) -> Option<WindowInfo> {
+unsafe fn describe(hwnd: HWND, monitors: &[Monitor], foreground: HWND) -> Option<WindowInfo> {
     unsafe {
         if !IsWindowVisible(hwnd).as_bool()
             || GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid())
@@ -155,18 +210,26 @@ unsafe fn describe(hwnd: HWND) -> Option<WindowInfo> {
             (client.right as u32, client.bottom as u32)
         };
 
+        let path = process_path(pid)?;
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         Some(WindowInfo {
             hwnd: hwnd.0 as isize,
             pid,
             title: String::from_utf16_lossy(&title[..length as usize]),
-            exe: process_name(pid)?,
+            exe: path.file_name()?.to_string_lossy().into_owned(),
+            path,
+            monitor: monitors
+                .iter()
+                .position(|m| m.handle == monitor)
+                .unwrap_or(0) as u32,
+            foreground: hwnd == foreground,
             width,
             height,
         })
     }
 }
 
-fn process_name(pid: u32) -> Option<String> {
+fn process_path(pid: u32) -> Option<PathBuf> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut path = [0u16; 1024];
@@ -179,7 +242,6 @@ fn process_name(pid: u32) -> Option<String> {
         );
         let _ = CloseHandle(process);
         result.ok()?;
-        let path = String::from_utf16_lossy(&path[..length as usize]);
-        Some(path.rsplit(['\\', '/']).next()?.to_string())
+        Some(String::from_utf16_lossy(&path[..length as usize]).into())
     }
 }

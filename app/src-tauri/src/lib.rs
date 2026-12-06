@@ -1,6 +1,7 @@
 mod capture;
 mod clipboard;
 mod clips;
+mod games;
 mod media;
 mod settings;
 mod toast;
@@ -101,7 +102,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
-    let screen = capture::source_size(&settings.source);
+    let screen = lock(&state.capture).source_size(&settings.source);
     let video = |quality: Quality| quality.video(screen, &settings.custom);
     Snapshot {
         quality: QualityInfo {
