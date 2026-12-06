@@ -23,7 +23,7 @@ pub use audio::AudioSource;
 pub use encoder::RateControl;
 pub use pipeline::output_size;
 pub use session::Session;
-pub use share::{plan_share, share, ShareOptions, SharePlan};
+pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
 
 #[derive(Clone)]
 pub struct CaptureOptions {

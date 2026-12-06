@@ -1,19 +1,29 @@
-//! cargo run --release --example share -- in.mp4 out.mp4 <megabytes> [last seconds]
+//! cargo run --release --example share -- in.mp4 out.mp4 <original|high|balanced|small|smallest> [last seconds]
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iterum_engine::{ShareOptions, share};
+use iterum_engine::{Compression, ShareOptions, share};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (Some(src), Some(dst), Some(megabytes)) = (args.first(), args.get(1), args.get(2)) else {
-        eprintln!("usage: share in.mp4 out.mp4 <megabytes> [last seconds]");
+    let (Some(src), Some(dst), Some(level)) = (args.first(), args.get(1), args.get(2)) else {
+        eprintln!("usage: share in.mp4 out.mp4 <original|high|balanced|small|smallest> [last seconds]");
         std::process::exit(2);
     };
-    let megabytes: f64 = megabytes.parse().expect("megabytes is a number");
+    let compression = match level.as_str() {
+        "original" => Compression::Original,
+        "high" => Compression::High,
+        "balanced" => Compression::Balanced,
+        "small" => Compression::Small,
+        "smallest" => Compression::Smallest,
+        other => {
+            eprintln!("unknown level {other}");
+            std::process::exit(2);
+        }
+    };
     let opts = ShareOptions {
-        max_bytes: (megabytes * 1e6) as u64,
+        compression,
         last: args.get(3).and_then(|s| s.parse().ok()).map(Duration::from_secs),
     };
 

@@ -16,7 +16,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 use capture::{Capture, Saved, Status};
-use iterum_engine::ShareOptions;
+use iterum_engine::{Compression, ShareOptions};
 use settings::{Quality, Settings, Video};
 use toast::{Toast, Tone};
 
@@ -327,7 +327,7 @@ fn clip_seconds(path: PathBuf) -> Result<f64, String> {
     media::duration(&path).map_err(|e| e.message())
 }
 
-/// What a shared copy of a clip would be: its picture size, frame rate and length.
+/// What a shared copy of a clip would be.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ShareInfo {
@@ -335,7 +335,9 @@ struct ShareInfo {
     height: u32,
     fps: u32,
     seconds: f64,
-    /// The clip already fits, so nothing is re-encoded.
+    /// Expected size; calm footage comes out smaller.
+    bytes: u64,
+    /// Nothing is re-encoded.
     copy: bool,
 }
 
@@ -346,38 +348,63 @@ struct Shared {
     bytes: u64,
 }
 
-fn share_options(megabytes: u32, last_seconds: Option<u32>) -> ShareOptions {
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Level {
+    Original,
+    High,
+    Balanced,
+    Small,
+    Smallest,
+}
+
+fn share_options(level: Level, last_seconds: Option<u32>) -> ShareOptions {
     ShareOptions {
-        max_bytes: megabytes as u64 * 1_000_000,
+        compression: match level {
+            Level::Original => Compression::Original,
+            Level::High => Compression::High,
+            Level::Balanced => Compression::Balanced,
+            Level::Small => Compression::Small,
+            Level::Smallest => Compression::Smallest,
+        },
         last: last_seconds.map(|s| Duration::from_secs(s as u64)),
     }
 }
 
 #[tauri::command(async)]
-fn share_plan(path: PathBuf, megabytes: u32, last_seconds: Option<u32>) -> Result<ShareInfo, String> {
-    let plan = iterum_engine::plan_share(&path, &share_options(megabytes, last_seconds)).map_err(|e| e.message())?;
+fn share_plan(path: PathBuf, level: Level, last_seconds: Option<u32>) -> Result<ShareInfo, String> {
+    let plan = iterum_engine::plan_share(&path, &share_options(level, last_seconds)).map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
         height: plan.height,
         fps: plan.fps,
         seconds: plan.seconds,
+        bytes: plan.bytes,
         copy: plan.copy,
     })
 }
 
-/// Writes a copy of the clip that fits in `megabytes` and puts that file on the clipboard.
+/// Writes a compressed copy of the clip and puts that file on the clipboard.
 #[tauri::command(async)]
 fn share_clip(
     app: AppHandle,
     state: State<'_, App>,
     path: PathBuf,
-    megabytes: u32,
+    level: Level,
     last_seconds: Option<u32>,
 ) -> Result<Shared, String> {
     let dir = lock(&state.settings).output_dir.join("Shared");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let target = dir.join(format!("{stem} ({megabytes} MB).mp4"));
+    let cut = last_seconds.map_or(String::new(), |s| format!(", last {s}s"));
+    let name = match level {
+        Level::Original => "original",
+        Level::High => "high",
+        Level::Balanced => "balanced",
+        Level::Small => "small",
+        Level::Smallest => "smallest",
+    };
+    let target = dir.join(format!("{stem} ({name}{cut}).mp4"));
 
     let mut last_percent = -1;
     let progress = |fraction: f64| {
@@ -388,7 +415,7 @@ fn share_clip(
             let _ = app.emit("share-progress", fraction);
         }
     };
-    let (_, bytes) = iterum_engine::share(&path, &target, &share_options(megabytes, last_seconds), progress)
+    let (_, bytes) = iterum_engine::share(&path, &target, &share_options(level, last_seconds), progress)
         .map_err(|e| e.message())?;
     clipboard::copy_file(&target).map_err(|e| format!("Saved, but couldn't copy it: {}", e.message()))?;
     Ok(Shared { path: target, bytes })

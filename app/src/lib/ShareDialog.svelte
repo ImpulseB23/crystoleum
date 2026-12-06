@@ -1,27 +1,41 @@
 <script lang="ts">
-  import { clock, fileSize, onShareProgress, revealClip, shareClip, sharePlan, type ShareInfo, type Shared } from "./api";
+  import {
+    clock,
+    fileSize,
+    onShareProgress,
+    revealClip,
+    shareClip,
+    sharePlan,
+    type ShareInfo,
+    type ShareLevel,
+    type Shared,
+  } from "./api";
   import { durations, share } from "./clipStore.svelte";
 
-  const SIZE_KEY = "iterum.shareSize";
-  // Upload limits: Discord is 20 MB, 50 MB with Nitro Basic and 500 MB with Nitro.
-  const sizes = [
-    { megabytes: 10, tag: "" },
-    { megabytes: 20, tag: "Discord" },
-    { megabytes: 50, tag: "Nitro Basic" },
-    { megabytes: 500, tag: "Nitro" },
+  const LEVEL_KEY = "iterum.shareLevel";
+  const levels: { value: ShareLevel; label: string }[] = [
+    { value: "original", label: "Original" },
+    { value: "high", label: "High" },
+    { value: "balanced", label: "Balanced" },
+    { value: "small", label: "Small" },
+    { value: "smallest", label: "Smallest" },
   ];
   const cuts = [15, 30, 60];
 
   let dialog: HTMLDialogElement;
-  let megabytes = $state(Number(localStorage.getItem(SIZE_KEY)) || 20);
+  let level = $state<ShareLevel>(
+    levels.find((l) => l.value === localStorage.getItem(LEVEL_KEY))?.value ?? "balanced",
+  );
   let last = $state<number | null>(null);
-  let info = $state<ShareInfo | null>(null);
+  /** What each level would produce for the current length. */
+  let plans = $state<Partial<Record<ShareLevel, ShareInfo>>>({});
   let error = $state<string | null>(null);
   let progress = $state<number | null>(null);
   let done = $state<Shared | null>(null);
 
   const clip = $derived(share.clip);
   const length = $derived(clip ? durations[clip.path] : undefined);
+  const info = $derived(plans[level]);
 
   $effect(() => {
     if (clip) {
@@ -35,18 +49,19 @@
     }
   });
 
-  // Works out what the copy would be whenever the choices change.
   $effect(() => {
     if (!clip) return;
-    const request = { path: clip.path, megabytes, last };
-    info = null;
+    const request = { path: clip.path, last };
+    plans = {};
     error = null;
-    sharePlan(request.path, request.megabytes, request.last).then(
-      (plan) => {
-        if (clip?.path === request.path && megabytes === request.megabytes && last === request.last) info = plan;
-      },
-      (message) => (error = String(message)),
-    );
+    for (const { value } of levels) {
+      sharePlan(request.path, value, request.last).then(
+        (plan) => {
+          if (share.clip?.path === request.path && last === request.last) plans[value] = plan;
+        },
+        (message) => (error = String(message)),
+      );
+    }
   });
 
   $effect(() => {
@@ -56,9 +71,14 @@
     return () => void stop.then((unlisten) => unlisten());
   });
 
-  function pick(size: number) {
-    megabytes = size;
-    localStorage.setItem(SIZE_KEY, String(size));
+  function pick(next: ShareLevel) {
+    level = next;
+    localStorage.setItem(LEVEL_KEY, next);
+    done = null;
+  }
+
+  function cut(seconds: number | null) {
+    last = seconds;
     done = null;
   }
 
@@ -67,7 +87,7 @@
     progress = 0;
     error = null;
     try {
-      done = await shareClip(clip.path, megabytes, last);
+      done = await shareClip(clip.path, level, last);
     } catch (message) {
       error = String(message);
     } finally {
@@ -81,17 +101,13 @@
     <h2 id="share-title">Share</h2>
 
     <div class="field">
-      <span class="label">Size limit</span>
-      <div class="options" role="radiogroup" aria-label="Size limit">
-        {#each sizes as size}
-          <button
-            role="radio"
-            aria-checked={megabytes === size.megabytes}
-            disabled={progress !== null}
-            onclick={() => pick(size.megabytes)}
-          >
-            <span class="numeric">{size.megabytes} MB</span>
-            {#if size.tag}<small>{size.tag}</small>{/if}
+      <span class="label">Compression</span>
+      <div class="options" role="radiogroup" aria-label="Compression">
+        {#each levels as l}
+          {@const plan = plans[l.value]}
+          <button role="radio" aria-checked={level === l.value} disabled={progress !== null} onclick={() => pick(l.value)}>
+            <span>{l.label}</span>
+            <small class="numeric">{plan ? fileSize(plan.bytes) : " "}</small>
           </button>
         {/each}
       </div>
@@ -100,12 +116,12 @@
     <div class="field">
       <span class="label">Length</span>
       <div class="options" role="radiogroup" aria-label="Length">
-        <button role="radio" aria-checked={last === null} disabled={progress !== null} onclick={() => ((last = null), (done = null))}>
+        <button role="radio" aria-checked={last === null} disabled={progress !== null} onclick={() => cut(null)}>
           <span class="numeric">Full{length === undefined ? "" : ` (${clock(length)})`}</span>
         </button>
-        {#each cuts.filter((c) => length !== undefined && c < length - 1) as cut}
-          <button role="radio" aria-checked={last === cut} disabled={progress !== null} onclick={() => ((last = cut), (done = null))}>
-            <span class="numeric">Last {cut} s</span>
+        {#each cuts.filter((c) => length !== undefined && c < length - 1) as seconds}
+          <button role="radio" aria-checked={last === seconds} disabled={progress !== null} onclick={() => cut(seconds)}>
+            <span class="numeric">Last {seconds} s</span>
           </button>
         {/each}
       </div>
@@ -118,8 +134,6 @@
         Copied to clipboard, <span class="numeric">{fileSize(done.bytes)}</span>
       {:else if progress !== null}
         <progress value={progress} max="1"></progress>
-      {:else if info?.copy}
-        Already fits, no re-encode
       {:else if info}
         <span class="numeric">{info.height}p, {info.fps} fps, {clock(info.seconds)}</span>
       {/if}
@@ -139,7 +153,7 @@
 
 <style>
   dialog {
-    width: min(30rem, calc(100vw - 3rem));
+    width: min(34rem, calc(100vw - 3rem));
     padding: 1.5rem;
     border: 1px solid var(--line);
     border-radius: 12px;
@@ -174,7 +188,8 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    padding: 0.5rem 0.7rem;
+    min-width: 0;
+    padding: 0.5rem 0.6rem;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: transparent;
@@ -185,6 +200,7 @@
     background: var(--raised);
   }
   .options small {
+    min-height: 1.2em;
     font-size: var(--step--1);
     color: var(--dim);
   }

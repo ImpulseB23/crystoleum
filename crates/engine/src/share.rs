@@ -1,5 +1,5 @@
-//! Makes a copy of a clip that fits under a size limit, for sending over chat apps. The copy is
-//! re-encoded at whatever resolution and frame rate look best at the bitrate the limit allows.
+//! Makes a smaller copy of a clip for sending to people: cut to its last few seconds and
+//! re-encoded at one of a few compression levels.
 
 use std::path::Path;
 use std::time::Duration;
@@ -29,19 +29,36 @@ use crate::Runtime;
 
 const ANY_STREAM: u32 = 0xFFFF_FFFE;
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
-/// AAC at 128 kbps, or 96 kbps when the budget is tight.
-const AUDIO_BPS: [u32; 2] = [128_000, 96_000];
-/// MP4 structure costs a little on top of the streams.
-const CONTAINER_SHARE: f64 = 0.02;
-/// Below this many bits per pixel per frame, fast gameplay turns to mush, so step down instead.
-const MIN_BITS_PER_PIXEL: f64 = 0.05;
-const MIN_VIDEO_BPS: f64 = 150_000.0;
+const AUDIO_BPS: u32 = 128_000;
 const HEIGHTS: [u32; 4] = [1080, 720, 480, 360];
-const ATTEMPTS: usize = 3;
+
+/// How hard to compress the shared copy, from untouched to as small as still watchable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compression {
+    /// The clip as recorded. Nothing is re-encoded unless it's being cut.
+    Original,
+    High,
+    Balanced,
+    Small,
+    Smallest,
+}
+
+impl Compression {
+    /// Tallest picture, highest frame rate and bits per pixel per frame this level allows.
+    fn limits(self) -> (u32, u32, f64) {
+        match self {
+            Self::Original => (u32::MAX, u32::MAX, f64::MAX),
+            Self::High => (u32::MAX, 60, 0.090),
+            Self::Balanced => (1080, 60, 0.065),
+            Self::Small => (720, 30, 0.060),
+            Self::Smallest => (480, 30, 0.055),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ShareOptions {
-    pub max_bytes: u64,
+    pub compression: Compression,
     /// Keep only this much from the end of the clip.
     pub last: Option<Duration>,
 }
@@ -55,7 +72,9 @@ pub struct SharePlan {
     pub seconds: f64,
     pub video_bps: u32,
     pub audio_bps: u32,
-    /// The clip already fits, so it's copied without re-encoding.
+    /// Size the copy is expected to come out at. Calm footage ends up smaller.
+    pub bytes: u64,
+    /// Nothing needs re-encoding, so the file is copied as it is.
     pub copy: bool,
 }
 
@@ -75,8 +94,8 @@ pub fn plan_share(src: &Path, opts: &ShareOptions) -> Result<SharePlan> {
     plan(&source, opts)
 }
 
-/// Writes a copy of `src` to `dst` that is no larger than `opts.max_bytes`. `progress` is called
-/// with a fraction from 0 to 1. Returns the plan used and the size of the file written.
+/// Writes a copy of `src` to `dst`, compressed and cut as `opts` says. `progress` is called with
+/// a fraction from 0 to 1. Returns the plan used and the size of the file written.
 pub fn share(
     src: &Path,
     dst: &Path,
@@ -85,98 +104,59 @@ pub fn share(
 ) -> Result<(SharePlan, u64)> {
     let _runtime = Runtime::start()?;
     let source = probe(&open(src, None)?.0, src)?;
-    let mut plan = plan(&source, opts)?;
+    let plan = plan(&source, opts)?;
     if plan.copy {
         std::fs::copy(src, dst).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
-        progress(1.0);
-        return Ok((plan, source.bytes));
+    } else {
+        let start = ((source.seconds - plan.seconds).max(0.0) * 1e7) as i64;
+        transcode(src, dst, &plan, start, source.has_audio, &mut progress)?;
     }
-
-    let start = ((source.seconds - plan.seconds).max(0.0) * 1e7) as i64;
-    for attempt in 0..ATTEMPTS {
-        transcode(src, dst, &plan, start, source.has_audio, |done| {
-            progress((attempt as f64 + done) / ATTEMPTS as f64)
-        })?;
-        let bytes = std::fs::metadata(dst)
-            .map_err(|e| Error::new(E_FAIL, e.to_string()))?
-            .len();
-        if bytes <= opts.max_bytes {
-            progress(1.0);
-            return Ok((plan, bytes));
-        }
-        // Encoders overshoot their target on hard content; aim lower by as much as it missed.
-        let ratio = opts.max_bytes as f64 / bytes as f64;
-        plan.video_bps = (plan.video_bps as f64 * ratio * 0.95) as u32;
-    }
-    let _ = std::fs::remove_file(dst);
-    Err(Error::new(
-        E_FAIL,
-        "couldn't get the clip under the size limit",
-    ))
+    progress(1.0);
+    let bytes = std::fs::metadata(dst)
+        .map_err(|e| Error::new(E_FAIL, e.to_string()))?
+        .len();
+    Ok((plan, bytes))
 }
 
 fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
-    let seconds = opts.last.map_or(source.seconds, |last| {
-        last.as_secs_f64().min(source.seconds)
-    });
+    let seconds = opts
+        .last
+        .map_or(source.seconds, |last| last.as_secs_f64().min(source.seconds));
     if seconds <= 0.0 {
         return Err(Error::new(E_FAIL, "the clip is empty"));
     }
     let trimmed = seconds < source.seconds - 0.05;
-    if !trimmed && source.bytes <= opts.max_bytes {
-        return Ok(SharePlan {
-            width: source.width,
-            height: source.height,
-            fps: source.fps,
-            seconds,
-            video_bps: 0,
-            audio_bps: 0,
-            copy: true,
-        });
-    }
+    let (max_height, max_fps, bits_per_pixel) = opts.compression.limits();
 
-    let budget = opts.max_bytes as f64 * 8.0 / seconds * (1.0 - CONTAINER_SHARE);
-    let (video_bps, audio_bps) = AUDIO_BPS
-        .iter()
-        .map(|audio| {
-            (
-                budget - if source.has_audio { *audio as f64 } else { 0.0 },
-                *audio,
-            )
-        })
-        .find(|(video, _)| *video >= MIN_VIDEO_BPS)
-        .ok_or_else(|| Error::new(E_FAIL, "the clip is too long for this size limit"))?;
-    // No point spending more than the original did.
-    let original_bps = source.bytes as f64 * 8.0 / source.seconds;
-    let video_bps = video_bps.min(original_bps);
+    // Step down to the level's picture size and frame rate; never up.
+    let height = std::iter::once(source.height)
+        .chain(HEIGHTS)
+        .find(|h| *h <= max_height.min(source.height))
+        .unwrap_or(source.height);
+    let fps = if source.fps > max_fps { max_fps } else { source.fps };
+    let width = ((source.width as u64 * height as u64 / source.height as u64) as u32 + 1) & !1;
+    let height = height & !1;
 
-    // The sharpest size and smoothest rate the bitrate can carry, preferring resolution.
-    let heights =
-        std::iter::once(source.height).chain(HEIGHTS.into_iter().filter(|h| *h < source.height));
-    let rates = [source.fps, 30];
-    let rates = &rates[if source.fps > 30 { 0 } else { 1 }..];
-    let candidates: Vec<(u32, u32)> = heights
-        .flat_map(|h| rates.iter().map(move |fps| (h, *fps)))
-        .collect();
-    let width_at = |height: u32| {
-        ((source.width as u64 * height as u64 / source.height as u64) as u32 + 1) & !1
-    };
-    let (height, fps) = candidates
-        .iter()
-        .copied()
-        .find(|(h, fps)| {
-            video_bps / (width_at(*h) as f64 * *h as f64 * *fps as f64) >= MIN_BITS_PER_PIXEL
-        })
-        .unwrap_or(*candidates.last().expect("there is always the source size"));
+    let audio_bps = if source.has_audio { AUDIO_BPS } else { 0 };
+    let original_bps = (source.bytes as f64 * 8.0 / source.seconds - audio_bps as f64).max(100_000.0);
+    // Never more than the original spent: that would only make the file bigger.
+    let video_bps = (bits_per_pixel * width as f64 * height as f64 * fps as f64).min(original_bps);
+    let unchanged = (width, height, fps) == (source.width & !1, source.height & !1, source.fps);
+    let copy = !trimmed && unchanged && video_bps >= original_bps;
 
     Ok(SharePlan {
-        width: width_at(height),
-        height: height & !1,
+        width,
+        height,
         fps,
         seconds,
         video_bps: video_bps as u32,
         audio_bps,
-        copy: false,
+        bytes: if copy {
+            source.bytes
+        } else {
+            ((video_bps + audio_bps as f64) * seconds / 8.0) as u64
+        },
+        copy,
     })
 }
 
@@ -401,66 +381,63 @@ mod tests {
 
     const MB: u64 = 1_000_000;
 
-    fn source(seconds: f64, bytes: u64) -> Source {
-        Source {
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            seconds,
-            bytes,
-            has_audio: true,
-        }
+    /// A minute of 1440p60 at about 30 Mbps.
+    fn source() -> Source {
+        Source { width: 2560, height: 1440, fps: 60, seconds: 60.0, bytes: 225 * MB, has_audio: true }
     }
 
-    fn options(megabytes: u64, last: Option<u64>) -> ShareOptions {
-        ShareOptions {
-            max_bytes: megabytes * MB,
-            last: last.map(Duration::from_secs),
-        }
+    fn at(compression: Compression, last: Option<u64>) -> SharePlan {
+        let opts = ShareOptions { compression, last: last.map(Duration::from_secs) };
+        plan(&source(), &opts).unwrap()
     }
 
     #[test]
-    fn a_clip_that_fits_is_copied() {
-        let p = plan(&source(10.0, 8 * MB), &options(10, None)).unwrap();
+    fn original_is_a_plain_copy() {
+        let p = at(Compression::Original, None);
         assert!(p.copy);
+        assert_eq!(p.bytes, 225 * MB);
     }
 
     #[test]
-    fn trimming_always_re_encodes() {
-        let p = plan(&source(60.0, 8 * MB), &options(10, Some(15))).unwrap();
+    fn cutting_the_original_re_encodes_at_its_own_bitrate() {
+        let p = at(Compression::Original, Some(15));
         assert!(!p.copy);
-        assert_eq!(p.seconds, 15.0);
-        // Never more than the original's own bitrate.
-        assert!(p.video_bps as f64 <= 8.0 * MB as f64 * 8.0 / 60.0);
+        assert_eq!((p.height, p.fps, p.seconds), (1440, 60, 15.0));
+        assert!((p.bytes as f64 - 225.0 * MB as f64 / 4.0).abs() < MB as f64);
     }
 
     #[test]
-    fn stays_under_budget() {
-        for (seconds, megabytes) in [(10.0, 10), (30.0, 10), (60.0, 20), (120.0, 50)] {
-            let p = plan(&source(seconds, 500 * MB), &options(megabytes, None)).unwrap();
-            let total = (p.video_bps + p.audio_bps) as f64 * seconds / 8.0;
-            assert!(
-                total <= megabytes as f64 * MB as f64,
-                "{seconds}s in {megabytes} MB"
-            );
-        }
+    fn each_level_is_smaller_than_the_one_before() {
+        let levels = [
+            Compression::Original,
+            Compression::High,
+            Compression::Balanced,
+            Compression::Small,
+            Compression::Smallest,
+        ];
+        let sizes: Vec<u64> = levels.iter().map(|l| at(*l, None).bytes).collect();
+        assert!(sizes.windows(2).all(|w| w[1] < w[0]), "{sizes:?}");
     }
 
     #[test]
-    fn steps_down_as_the_budget_shrinks() {
-        let at = |seconds: f64, megabytes: u64| {
-            let p = plan(&source(seconds, 500 * MB), &options(megabytes, None)).unwrap();
+    fn levels_step_the_picture_down() {
+        let spec = |c| {
+            let p = at(c, None);
             (p.height, p.fps)
         };
-        // 10 s in 20 MB is almost 16 Mbps: full size.
-        assert_eq!(at(10.0, 20), (1080, 60));
-        assert_eq!(at(30.0, 20), (1080, 30));
-        assert_eq!(at(60.0, 20), (720, 30));
-        assert_eq!(at(120.0, 10), (360, 30));
+        assert_eq!(spec(Compression::High), (1440, 60));
+        assert_eq!(spec(Compression::Balanced), (1080, 60));
+        assert_eq!(spec(Compression::Small), (720, 30));
+        assert_eq!(spec(Compression::Smallest), (480, 30));
     }
 
     #[test]
-    fn too_long_for_the_limit() {
-        assert!(plan(&source(3600.0, 5000 * MB), &options(10, None)).is_err());
+    fn never_scales_up_or_spends_more_than_the_original() {
+        let small = Source { width: 1280, height: 720, fps: 30, seconds: 10.0, bytes: MB, has_audio: false };
+        let opts = ShareOptions { compression: Compression::High, last: None };
+        let p = plan(&small, &opts).unwrap();
+        assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
+        // Already below what High would spend, so it's left alone.
+        assert!(p.copy);
     }
 }

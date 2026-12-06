@@ -92,7 +92,9 @@ export interface ShareInfo {
   height: number;
   fps: number;
   seconds: number;
-  /** The clip already fits, so nothing is re-encoded. */
+  /** Expected size; calm footage comes out smaller. */
+  bytes: number;
+  /** Nothing is re-encoded. */
   copy: boolean;
 }
 
@@ -101,10 +103,12 @@ export interface Shared {
   bytes: number;
 }
 
-export const sharePlan = (path: string, megabytes: number, lastSeconds: number | null) =>
-  invoke<ShareInfo>("share_plan", { path, megabytes, lastSeconds });
-export const shareClip = (path: string, megabytes: number, lastSeconds: number | null) =>
-  invoke<Shared>("share_clip", { path, megabytes, lastSeconds });
+export type ShareLevel = "original" | "high" | "balanced" | "small" | "smallest";
+
+export const sharePlan = (path: string, level: ShareLevel, lastSeconds: number | null) =>
+  invoke<ShareInfo>("share_plan", { path, level, lastSeconds });
+export const shareClip = (path: string, level: ShareLevel, lastSeconds: number | null) =>
+  invoke<Shared>("share_clip", { path, level, lastSeconds });
 export const onShareProgress = (handler: (fraction: number) => void) =>
   listen<number>("share-progress", (event) => handler(event.payload));
 export const clipSeconds = (path: string) => invoke<number>("clip_seconds", { path });

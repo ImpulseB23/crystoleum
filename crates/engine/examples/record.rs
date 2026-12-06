@@ -1,6 +1,6 @@
 //! cargo run --release --example record -- out.mp4 [seconds] [--letterbox]
 //!     [--qp 0-51] [--max mbps] [--cbr mbps] [--app pid]... [--no-mic] [--separate]
-//!     [--height lines]
+//!     [--height lines] [--fps n]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +43,7 @@ fn main() {
     }
 
     let opts = CaptureOptions {
-        fps: 60,
+        fps: flag("--fps").unwrap_or(60),
         height: flag("--height"),
         rate,
         stretch,
