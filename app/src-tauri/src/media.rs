@@ -18,8 +18,8 @@ use windows::Win32::UI::Shell::{
     IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
 };
 
-const THUMB_WIDTH: i32 = 480;
-const THUMB_HEIGHT: i32 = 270;
+const THUMB_WIDTH: i32 = 640;
+const THUMB_HEIGHT: i32 = 360;
 
 /// Worker threads never initialize COM themselves; they join this process-wide apartment.
 fn ensure_com() -> Result<()> {

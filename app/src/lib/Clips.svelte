@@ -1,6 +1,8 @@
 <script lang="ts">
   import ClipCard from "./ClipCard.svelte";
+  import ClipTable from "./ClipTable.svelte";
   import { fileSize, openFolder, type Clip } from "./api";
+  import { isRecording, savedView, saveView, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -12,7 +14,18 @@
   type Filter = "all" | "replays" | "recordings";
   let filter = $state<Filter>("all");
 
-  const isRecording = (clip: Clip) => clip.name.includes("Recording");
+  let view = $state<ClipView>(savedView());
+  const views: { value: ClipView; label: string }[] = [
+    { value: "large", label: "Large" },
+    { value: "small", label: "Small" },
+    { value: "list", label: "List" },
+    { value: "details", label: "Details" },
+  ];
+
+  function show(next: ClipView) {
+    view = next;
+    saveView(next);
+  }
   const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   const counts = $derived({
@@ -58,21 +71,31 @@
         </button>
       {/each}
     </div>
-    <button class="folder-link" onclick={openFolder} title={folder}>
-      <span class="numeric">{fileSize(total)}</span> on disk, open folder
-    </button>
-  </header>
-
-  {#each groups as [label, items]}
-    <h2>{label}</h2>
-    <div class="grid">
-      {#each items as clip (clip.path)}
-        <ClipCard {clip} />
+    <div class="views" role="radiogroup" aria-label="View">
+      {#each views as v}
+        <button role="radio" aria-checked={view === v.value} onclick={() => show(v.value)}>{v.label}</button>
       {/each}
     </div>
-  {:else}
+  </header>
+
+  {#if shown.length === 0}
     <p class="none">No {filter} yet.</p>
-  {/each}
+  {:else if view === "details"}
+    <ClipTable clips={shown} />
+  {:else}
+    {#each groups as [label, items]}
+      <h2>{label}</h2>
+      <div class:large={view === "large"} class:small={view === "small"}>
+        {#each items as clip (clip.path)}
+          <ClipCard {clip} row={view === "list"} />
+        {/each}
+      </div>
+    {/each}
+  {/if}
+
+  <button class="folder-link" onclick={openFolder} title={folder}>
+    <span class="numeric">{fileSize(total)}</span> in {folder}, open folder
+  </button>
 {/if}
 
 <style>
@@ -105,7 +128,33 @@
     opacity: 0.7;
   }
 
+  .views {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .views button {
+    padding: 0.3rem 0.7rem;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: var(--step--1);
+  }
+  .views button + button {
+    border-left: 1px solid var(--line);
+  }
+  .views button[aria-checked="true"] {
+    background: var(--raised);
+    color: var(--bone);
+  }
+
   .folder-link {
+    display: block;
+    margin-top: 1.75rem;
+    padding: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
     border: 0;
     background: transparent;
     color: var(--dim);
@@ -125,10 +174,16 @@
     margin-top: 0;
   }
 
-  .grid {
+  .large,
+  .small {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
     gap: 1.1rem 0.9rem;
+  }
+  .large {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  }
+  .small {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   }
 
   .none {

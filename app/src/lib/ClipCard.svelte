@@ -1,44 +1,49 @@
 <script lang="ts">
-  import { clipSeconds, clipThumbnail, clock, fileSize, openClip, revealClip, type Clip } from "./api";
+  import { clipThumbnail, clock, fileSize, openClip, revealClip, type Clip } from "./api";
+  import { durations, kindOf, loadDuration, whenVisible } from "./clipStore.svelte";
 
-  let { clip }: { clip: Clip } = $props();
+  interface Props {
+    clip: Clip;
+    /** A row with a small picture instead of a card. */
+    row?: boolean;
+  }
+  let { clip, row = false }: Props = $props();
 
-  let card: HTMLElement;
+  let element: HTMLElement;
   let thumbnail = $state<string | null>(null);
-  let seconds = $state<number | null>(null);
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-  const kind = $derived(clip.name.includes("Recording") ? "Recording" : "Replay");
+  const kind = $derived(kindOf(clip));
+  const seconds = $derived(durations[clip.path]);
 
-  // Thumbnails are only fetched for cards that scroll into view.
   $effect(() => {
     const current = clip;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        observer.disconnect();
-        clipThumbnail(current).then((url) => (thumbnail = url), () => {});
-        clipSeconds(current.path).then((s) => (seconds = s), () => {});
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(card);
-    return () => observer.disconnect();
+    return whenVisible(element, () => {
+      clipThumbnail(current).then((url) => (thumbnail = url), () => {});
+      loadDuration(current);
+    });
   });
 </script>
 
-<article bind:this={card}>
-  <button class="frame" onclick={() => openClip(clip.path)} aria-label="Play {kind.toLowerCase()} from {time.format(clip.modified)}">
+<article bind:this={element} class:row>
+  <button
+    class="frame"
+    onclick={() => openClip(clip.path)}
+    aria-label="Play {kind.toLowerCase()} from {time.format(clip.modified)}"
+  >
     {#if thumbnail}
       <img src={thumbnail} alt="" draggable="false" />
     {/if}
-    {#if seconds !== null}
+    {#if seconds !== undefined && !row}
       <span class="length numeric">{clock(seconds)}</span>
     {/if}
   </button>
   <div class="meta">
     <span class="when numeric">{time.format(clip.modified)}</span>
     <span class="kind" class:recording={kind === "Recording"}>{kind}</span>
+    {#if row}
+      <span class="duration numeric">{seconds === undefined ? "" : clock(seconds)}</span>
+    {/if}
     <span class="size numeric">{fileSize(clip.bytes)}</span>
   </div>
   <button class="reveal" onclick={() => revealClip(clip.path)}>Show in folder</button>
@@ -90,7 +95,8 @@
     font-weight: 600;
   }
   .kind,
-  .size {
+  .size,
+  .duration {
     color: var(--dim);
     font-size: var(--step--1);
   }
@@ -115,5 +121,37 @@
   article:hover .reveal,
   .reveal:focus-visible {
     opacity: 1;
+  }
+
+  /* List layout: one line per clip. */
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .row .frame {
+    flex: none;
+    width: 72px;
+    border-radius: 4px;
+  }
+  .row .meta {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 4rem 6rem 4rem 1fr;
+    gap: 1rem;
+    padding: 0;
+  }
+  .row .size {
+    margin: 0;
+  }
+  .row .reveal {
+    position: static;
+    background: transparent;
+    color: var(--dim);
+  }
+  .row .reveal:hover {
+    color: var(--bone);
   }
 </style>
