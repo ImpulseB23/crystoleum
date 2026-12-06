@@ -115,7 +115,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let result: Result<(String, Tone, Option<Saved>), String> = match action {
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
             (
-                format!("Saved the last {}", clock(saved.seconds)),
+                format!("Replay saved, {}", clock(saved.seconds)),
                 Tone::Info,
                 Some(saved),
             )
@@ -128,7 +128,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                     Tone::Info,
                     Some(saved),
                 ),
-                None => ("Recording".to_string(), Tone::Alert, None),
+                None => ("Recording started".to_string(), Tone::Alert, None),
             }),
         Action::ToggleMic => {
             let muted = lock(&state.capture).toggle_mic();
@@ -383,7 +383,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &MenuItem::with_id(app, "open", "Open Iterum", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "save", "Save replay", true, None::<&str>)?,
-            &MenuItem::with_id(app, "record", "Start or stop recording", true, None::<&str>)?,
+            &MenuItem::with_id(app, "record", "Toggle recording", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],

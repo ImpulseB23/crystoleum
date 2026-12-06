@@ -29,6 +29,8 @@ export interface Status {
   recording: boolean;
   micMuted: boolean;
   bufferedSeconds: number;
+  /** Size of the file that saving the replay right now would write. */
+  bufferedBytes: number;
   video: { encoder: string; width: number; height: number; fps: number } | null;
   error: string | null;
 }
@@ -125,4 +127,11 @@ export function span(seconds: number): string {
 export function fileSize(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
+}
+
+/** Largest file a video bitrate cap allows over `seconds`, with 160 kbps of audio. */
+export function megabytes(mbps: number, seconds: number): string {
+  const mb = ((mbps + 0.16) * seconds) / 8;
+  if (mb >= 1000) return `${(mb / 1000).toFixed(1)} GB`;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }

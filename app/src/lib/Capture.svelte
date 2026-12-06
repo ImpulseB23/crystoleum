@@ -1,0 +1,278 @@
+<script lang="ts">
+  import { megabytes, replayLengths, span, type Quality, type QualityInfo, type Settings } from "./api";
+
+  interface Props {
+    settings: Settings;
+    quality: QualityInfo;
+    recording: boolean;
+    onchange: (settings: Settings) => void;
+  }
+  let { settings, quality, recording, onchange }: Props = $props();
+
+  const choices: { value: Quality; label: string }[] = [
+    { value: "low", label: "Low" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" },
+    { value: "ultra", label: "Ultra" },
+    { value: "custom", label: "Custom" },
+  ];
+  // Only sizes smaller than the screen; recording never scales up.
+  const resolutions = $derived([2160, 1440, 1080, 720, 480].filter((lines) => lines < quality.screenHeight));
+
+  // The slider moves freely and only applies when released, since applying restarts capture.
+  let bitrate = $derived(settings.custom.bitrateMbps);
+
+  function set<K extends keyof Settings>(key: K, value: Settings[K]) {
+    onchange({ ...settings, [key]: value });
+  }
+
+  function setCustom(key: keyof Settings["custom"], value: number) {
+    onchange({ ...settings, custom: { ...settings.custom, [key]: value } });
+  }
+</script>
+
+<div class="panel">
+  {#if recording}
+    <p class="notice">Locked while recording.</p>
+  {/if}
+
+  <section>
+    <h2>Instant replay</h2>
+    <label class="row">
+      <span>Enabled</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.replayEnabled}
+        disabled={recording}
+        onchange={(e) => set("replayEnabled", e.currentTarget.checked)}
+      />
+    </label>
+    <label class="row">
+      <span>Length</span>
+      <select
+        value={settings.replaySeconds}
+        disabled={!settings.replayEnabled}
+        onchange={(e) => set("replaySeconds", Number(e.currentTarget.value))}
+      >
+        {#each replayLengths as seconds}
+          <option value={seconds}>{span(seconds)}</option>
+        {/each}
+      </select>
+    </label>
+  </section>
+
+  <section>
+    <h2>Quality</h2>
+    <div class="presets" role="radiogroup" aria-label="Quality">
+      {#each choices as choice}
+        {@const video = quality[choice.value]}
+        <button
+          role="radio"
+          aria-checked={settings.quality === choice.value}
+          disabled={recording}
+          onclick={() => set("quality", choice.value)}
+        >
+          <span class="name">{choice.label}</span>
+          <span class="spec numeric">{video.height}p, {video.fps} fps</span>
+          <span class="spec numeric">{megabytes(video.mbps, 60)}/min</span>
+        </button>
+      {/each}
+    </div>
+    {#if settings.quality === "custom"}
+      <label class="row">
+        <span>Resolution</span>
+        <select
+          value={settings.custom.resolution}
+          disabled={recording}
+          onchange={(e) => setCustom("resolution", Number(e.currentTarget.value))}
+        >
+          <option value={0}>Native ({quality.screenHeight}p)</option>
+          {#each resolutions as lines}
+            <option value={lines}>{lines}p</option>
+          {/each}
+        </select>
+      </label>
+      <div class="row">
+        <span>Frame rate</span>
+        <div class="choice" role="radiogroup" aria-label="Frame rate">
+          {#each [30, 60, 120] as fps}
+            <button
+              class="numeric"
+              role="radio"
+              aria-checked={settings.custom.fps === fps}
+              disabled={recording}
+              onclick={() => setCustom("fps", fps)}
+            >
+              {fps}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <label class="row">
+        <span>Bitrate</span>
+        <span class="slider">
+          <input
+            type="range"
+            min="1"
+            max="150"
+            step="1"
+            value={bitrate}
+            disabled={recording}
+            oninput={(e) => (bitrate = Number(e.currentTarget.value))}
+            onchange={() => setCustom("bitrateMbps", bitrate)}
+          />
+          <output class="numeric">{bitrate} Mbps</output>
+        </span>
+      </label>
+    {/if}
+    <dl class="sizes">
+      <div>
+        <dt>Bitrate</dt>
+        <dd class="numeric">{quality.current.mbps} Mbps max</dd>
+      </div>
+      <div>
+        <dt>10 seconds</dt>
+        <dd class="numeric">{megabytes(quality.current.mbps, 10)} max</dd>
+      </div>
+      <div>
+        <dt>1 minute</dt>
+        <dd class="numeric">{megabytes(quality.current.mbps, 60)} max</dd>
+      </div>
+      {#if settings.replayEnabled}
+        <div>
+          <dt>Replay ({span(settings.replaySeconds)})</dt>
+          <dd class="numeric">{megabytes(quality.current.mbps, settings.replaySeconds)} max</dd>
+        </div>
+      {/if}
+    </dl>
+  </section>
+
+  <section>
+    <h2>Video</h2>
+    <label class="row">
+      <span>Stretched resolution</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.stretch}
+        disabled={recording}
+        onchange={(e) => set("stretch", e.currentTarget.checked)}
+      />
+    </label>
+    <label class="row">
+      <span>Cursor</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.cursor}
+        disabled={recording}
+        onchange={(e) => set("cursor", e.currentTarget.checked)}
+      />
+    </label>
+  </section>
+
+  <section>
+    <h2>Audio</h2>
+    <label class="row">
+      <span>Desktop audio</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.systemAudio}
+        disabled={recording}
+        onchange={(e) => set("systemAudio", e.currentTarget.checked)}
+      />
+    </label>
+    <label class="row">
+      <span>Microphone</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.microphone}
+        disabled={recording}
+        onchange={(e) => set("microphone", e.currentTarget.checked)}
+      />
+    </label>
+    <label class="row">
+      <span>Separate audio tracks <small>For editing</small></span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.separateTracks}
+        disabled={recording}
+        onchange={(e) => set("separateTracks", e.currentTarget.checked)}
+      />
+    </label>
+  </section>
+</div>
+
+<style>
+  .presets {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.5rem;
+    padding: 0.6rem 0 0.9rem;
+  }
+  .presets button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.05rem;
+    min-width: 0;
+    padding: 0.65rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .presets button:hover:not(:disabled) {
+    border-color: var(--dim);
+  }
+  .presets button[aria-checked="true"] {
+    border-color: var(--amber);
+    background: var(--surface);
+  }
+  .presets .name {
+    font-weight: 600;
+  }
+  .presets .spec {
+    font-size: var(--step--1);
+    color: var(--dim);
+  }
+
+  .sizes {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.9rem 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .sizes dt {
+    font-size: var(--step--1);
+    color: var(--dim);
+  }
+  .sizes dd {
+    margin: 0;
+    font-size: var(--step-1);
+    font-weight: 600;
+  }
+
+  .slider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex: none;
+  }
+  .slider input {
+    width: 11rem;
+    accent-color: var(--amber);
+  }
+  .slider output {
+    min-width: 5rem;
+    text-align: right;
+  }
+</style>

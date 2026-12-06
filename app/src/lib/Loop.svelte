@@ -1,17 +1,19 @@
 <script lang="ts">
-  import { clock, replayLengths, span } from "./api";
+  import { clock, fileSize, replayLengths, span } from "./api";
 
   interface Props {
     seconds: number;
     /** How much is held right now; grows to `seconds` after capture starts. */
     buffered: number;
+    /** Size of what's held, in bytes. */
+    bytes: number;
     capturing: boolean;
     busy: boolean;
     onsave: () => void;
     /** Called when the knob settles on a new replay length. */
     onlength: (seconds: number) => Promise<void>;
   }
-  let { seconds, buffered, capturing, busy, onsave, onlength }: Props = $props();
+  let { seconds, buffered, bytes, capturing, busy, onsave, onlength }: Props = $props();
 
   // The knob sweeps three quarters of a circle, open at the bottom, like a volume dial.
   const CENTER = 160;
@@ -161,16 +163,14 @@
 
   <button class="save" disabled={!capturing || busy || preview !== null} onclick={onsave}>
     {#if !capturing}
-      <span class="verb">Instant replay is off</span>
+      <span class="verb">Replay off</span>
     {:else if preview !== null}
-      <span class="verb">Keep the last</span>
+      <span class="verb">Replay length</span>
       <span class="length numeric">{clock(preview)}</span>
     {:else}
-      <span class="verb">Save the last</span>
+      <span class="verb">Save replay</span>
       <span class="length numeric">{clock(held)}</span>
-      {#if held < seconds - 1}
-        <span class="of numeric">filling to {clock(seconds)}</span>
-      {/if}
+      <span class="of numeric">{fileSize(bytes)}</span>
     {/if}
   </button>
 </div>

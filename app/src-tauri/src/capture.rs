@@ -29,6 +29,8 @@ pub struct Status {
     pub mic_muted: bool,
     /// How much instant replay currently holds.
     pub buffered_seconds: f64,
+    /// Size of the file that saving the replay right now would write.
+    pub buffered_bytes: u64,
     /// What's being produced, while capture runs.
     pub video: Option<Video>,
     pub error: Option<String>,
@@ -52,14 +54,17 @@ pub struct Saved {
 
 impl Capture {
     pub fn status(&self) -> Status {
+        let buffered = self
+            .session
+            .as_ref()
+            .map(Session::buffered)
+            .unwrap_or_default();
         Status {
             capturing: self.session.is_some(),
             recording: self.session.as_ref().is_some_and(Session::is_recording),
             mic_muted: self.mic_muted.load(Ordering::Relaxed),
-            buffered_seconds: self
-                .session
-                .as_ref()
-                .map_or(0.0, |s| s.buffered().as_secs_f64()),
+            buffered_seconds: buffered.0.as_secs_f64(),
+            buffered_bytes: buffered.1,
             video: self.session.as_ref().map(|s| {
                 let info = s.info();
                 Video {

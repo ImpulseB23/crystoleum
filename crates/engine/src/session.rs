@@ -180,9 +180,12 @@ impl Session {
         &self.info
     }
 
-    /// How much is currently held for instant replay.
-    pub fn buffered(&self) -> Duration {
-        lock(&self.state).ring.span().map_or(Duration::ZERO, |(start, end)| ticks(end - start))
+    /// Length and size in bytes of what's currently held for instant replay, which is what
+    /// saving right now would write.
+    pub fn buffered(&self) -> (Duration, u64) {
+        let state = lock(&self.state);
+        let length = state.ring.span().map_or(Duration::ZERO, |(start, end)| ticks(end - start));
+        (length, state.ring.bytes())
     }
 
     /// Changes how much is kept for instant replay without interrupting capture. A longer
@@ -315,6 +318,11 @@ impl Ring {
                 track.pop_front();
             }
         }
+    }
+
+    fn bytes(&self) -> u64 {
+        let audio = self.audio.iter().flatten();
+        self.video.iter().chain(audio).map(|p| p.data.len() as u64).sum()
     }
 
     /// Start and end time of the buffered video.

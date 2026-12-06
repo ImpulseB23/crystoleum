@@ -101,27 +101,47 @@ impl Default for Hotkeys {
     }
 }
 
+/// Common output heights. Presets step down this ladder from the screen's own height.
+const LADDER: [u32; 5] = [2160, 1440, 1080, 720, 480];
+
 impl Quality {
     /// Resolution, frame rate and bitrate cap of this choice on a `screen`-sized monitor.
+    ///
+    /// Presets are relative to the screen so that each one looks about equally sharp on any
+    /// monitor: Ultra records at the screen's resolution, High and Medium one step below it and
+    /// Low two steps below.
     pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
-        // (lines or 0 for the screen's own, fps, quantizer floor, Mbps at 1440p60)
-        let (lines, fps, qp, mbps_1440p60) = match self {
-            Self::Low => (720, 30, 26, 20),
-            Self::Medium => (1080, 30, 24, 28),
-            Self::High => (1080, 60, 22, 35),
-            Self::Ultra => (0, 60, 18, 50),
-            Self::Custom => (custom.resolution, custom.fps, 20, 0),
+        // (steps down the ladder, fps, quantizer floor, Mbps at 1440p60)
+        let (steps, fps, qp, mbps_1440p60) = match self {
+            Self::Low => (2, 30, 28, 14.0),
+            Self::Medium => (1, 30, 26, 16.0),
+            Self::High => (1, 60, 24, 18.0),
+            Self::Ultra => (0, 60, 20, 40.0),
+            Self::Custom => {
+                let lines = (custom.resolution != 0).then_some(custom.resolution);
+                let (width, height) = iterum_engine::output_size(screen, lines);
+                return Video {
+                    width,
+                    height,
+                    fps: custom.fps,
+                    mbps: custom.bitrate_mbps,
+                    qp: 22,
+                };
+            }
         };
-        let (width, height) = iterum_engine::output_size(screen, (lines != 0).then_some(lines));
-        let mbps = if self == Self::Custom {
-            custom.bitrate_mbps
-        } else {
-            // Preset caps are tuned at 1440p60 and scale with pixels per second.
-            let scale = (width as f64 * height as f64 * fps as f64) / (2560.0 * 1440.0 * 60.0);
-            (mbps_1440p60 as f64 * scale.clamp(0.25, 4.0))
-                .round()
-                .max(1.0) as u32
-        };
+        let mut below = LADDER.iter().filter(|lines| **lines < screen.1);
+        // A screen too small to step down that far stays at the lowest step it has.
+        let lines = below
+            .clone()
+            .nth(steps.max(1) - 1)
+            .or(below.next_back())
+            .filter(|_| steps > 0);
+        let (width, height) = iterum_engine::output_size(screen, lines.copied());
+
+        // Bitrate needs grow slower than pixel count, roughly to the power of 0.75.
+        let pixels_per_second = width as f64 * height as f64 * fps as f64;
+        let scale = (pixels_per_second / (2560.0 * 1440.0 * 60.0)).powf(0.75);
+        let mbps = (mbps_1440p60 * scale).round().max(1.0) as u32;
         Video {
             width,
             height,
@@ -240,23 +260,38 @@ mod tests {
         );
     }
 
-    #[test]
-    fn presets_on_a_1440p_screen() {
-        let custom = Custom::default();
-        let v = |q: Quality| {
-            let v = q.video(QHD, &custom);
-            (v.width, v.height, v.fps, v.mbps)
-        };
-        assert_eq!(v(Quality::Low), (1280, 720, 30, 5));
-        assert_eq!(v(Quality::Medium), (1920, 1080, 30, 8));
-        assert_eq!(v(Quality::High), (1920, 1080, 60, 20));
-        assert_eq!(v(Quality::Ultra), (2560, 1440, 60, 50));
+    fn spec(quality: Quality, screen: (u32, u32)) -> (u32, u32, u32) {
+        let v = quality.video(screen, &Custom::default());
+        (v.height, v.fps, v.mbps)
     }
 
     #[test]
-    fn medium_never_scales_up() {
-        let v = Quality::Medium.video((1280, 720), &Custom::default());
-        assert_eq!((v.width, v.height), (1280, 720));
+    fn presets_on_a_1440p_screen() {
+        assert_eq!(spec(Quality::Low, QHD), (720, 30, 3));
+        assert_eq!(spec(Quality::Medium, QHD), (1080, 30, 6));
+        assert_eq!(spec(Quality::High, QHD), (1080, 60, 12));
+        assert_eq!(spec(Quality::Ultra, QHD), (1440, 60, 40));
+    }
+
+    #[test]
+    fn presets_step_down_from_a_1080p_screen() {
+        let screen = (1920, 1080);
+        assert_eq!(spec(Quality::Low, screen), (480, 30, 2));
+        assert_eq!(spec(Quality::Medium, screen), (720, 30, 3));
+        assert_eq!(spec(Quality::High, screen), (720, 60, 6));
+        assert_eq!(spec(Quality::Ultra, screen), (1080, 60, 26));
+    }
+
+    #[test]
+    fn presets_on_4k_and_tiny_screens() {
+        assert_eq!(spec(Quality::Low, (3840, 2160)).0, 1080);
+        assert_eq!(spec(Quality::High, (3840, 2160)).0, 1440);
+        assert_eq!(spec(Quality::Ultra, (3840, 2160)).0, 2160);
+        // Nothing on the ladder below 480 lines: every preset records at the screen's size.
+        assert_eq!(spec(Quality::Low, (640, 480)).0, 480);
+        // Only one step below 720 lines, so Low stops there.
+        assert_eq!(spec(Quality::Low, (1280, 720)).0, 480);
+        assert_eq!(spec(Quality::Medium, (1280, 720)).0, 480);
     }
 
     #[test]
@@ -271,7 +306,7 @@ mod tests {
         assert_eq!(
             v.rate(),
             RateControl::Quality {
-                qp: 20,
+                qp: 22,
                 max_bitrate: 12_000_000
             }
         );

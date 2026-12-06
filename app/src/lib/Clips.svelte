@@ -55,12 +55,8 @@
 
 {#if clips.length === 0}
   <div class="empty">
-    <p class="lead">Nothing saved yet.</p>
-    <p>
-      {#if saveKey}Press <kbd>{saveKey}</kbd> in a game to keep what just happened.{:else}Use the
-        button on the left to keep what just happened.{/if}
-      Clips land in <span class="folder">{folder}</span>.
-    </p>
+    <p class="lead">No clips yet</p>
+    {#if saveKey}<p><kbd>{saveKey}</kbd> saves a replay.</p>{/if}
   </div>
 {:else}
   <header>
@@ -94,7 +90,7 @@
   {/if}
 
   <button class="folder-link" onclick={openFolder} title={folder}>
-    <span class="numeric">{fileSize(total)}</span> in {folder}, open folder
+    {folder} <span class="numeric">({fileSize(total)})</span>
   </button>
 {/if}
 
@@ -207,9 +203,5 @@
     border-radius: 4px;
     font: inherit;
     color: var(--bone);
-  }
-  .folder {
-    color: var(--bone);
-    overflow-wrap: anywhere;
   }
 </style>

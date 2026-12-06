@@ -87,7 +87,7 @@
           <button onclick={() => openClip(clip.path)} title="Play {clip.name}">{clip.name}</button>
         </td>
         <td class="numeric">{date.format(clip.modified)}</td>
-        <td class:recording={kindOf(clip) === "Recording"}>{kindOf(clip)}</td>
+        <td>{kindOf(clip)}</td>
         <td class="numeric right">{durations[clip.path] === undefined ? "" : clock(durations[clip.path])}</td>
         <td class="numeric right">{fileSize(clip.bytes)}</td>
         <td class="right"><button class="reveal" onclick={() => revealClip(clip.path)}>Show in folder</button></td>
@@ -143,9 +143,6 @@
   }
   .right {
     text-align: right;
-  }
-  .recording {
-    color: var(--coral);
   }
 
   /* Takes whatever width the other columns leave, and truncates within it. */

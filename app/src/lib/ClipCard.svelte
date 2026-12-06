@@ -40,7 +40,7 @@
   </button>
   <div class="meta">
     <span class="when numeric">{time.format(clip.modified)}</span>
-    <span class="kind" class:recording={kind === "Recording"}>{kind}</span>
+    <span class="kind">{kind}</span>
     {#if row}
       <span class="duration numeric">{seconds === undefined ? "" : clock(seconds)}</span>
     {/if}
@@ -99,9 +99,6 @@
   .duration {
     color: var(--dim);
     font-size: var(--step--1);
-  }
-  .kind.recording {
-    color: var(--coral);
   }
   .size {
     margin-left: auto;

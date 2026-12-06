@@ -3,10 +3,12 @@
   import "../app.css";
   import Clips from "$lib/Clips.svelte";
   import Loop from "$lib/Loop.svelte";
+  import Capture from "$lib/Capture.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
   import {
     clock,
     getState,
+    megabytes,
     listClips,
     onFailed,
     onSaved,
@@ -22,7 +24,7 @@
 
   let app = $state<AppState | null>(null);
   let clips = $state<Clip[]>([]);
-  let view = $state<"clips" | "settings">("clips");
+  let view = $state<"clips" | "capture" | "settings">("clips");
   let busy = $state(false);
   let message = $state<{ text: string; failed: boolean } | null>(null);
   let recordingSince = $state<number | null>(null);
@@ -35,10 +37,10 @@
   const sound = $derived.by(() => {
     if (!app) return "";
     const { systemAudio, microphone } = app.settings;
-    if (systemAudio && microphone) return app.status.micMuted ? "Everything you hear, mic muted" : "Everything you hear and your mic";
-    if (systemAudio) return "Everything you hear";
-    if (microphone) return app.status.micMuted ? "Mic only, muted" : "Your mic only";
-    return "None";
+    const mic = app.status.micMuted ? "Microphone (muted)" : "Microphone";
+    if (systemAudio && microphone) return `Desktop, ${mic}`;
+    if (systemAudio) return "Desktop";
+    return microphone ? mic : "Off";
   });
 
   function say(text: string, failed = false) {
@@ -105,12 +107,12 @@
       <Loop
         seconds={settings.replaySeconds}
         buffered={status.bufferedSeconds}
+        bytes={status.bufferedBytes}
         capturing={status.capturing && settings.replayEnabled}
         {busy}
         onsave={() => run(saveReplay)}
         onlength={(replaySeconds) => change({ ...settings, replaySeconds })}
       />
-      <p class="hint">Turn the ring to change how much is kept.</p>
 
       <div class="controls">
         <button class="record" class:on={status.recording} disabled={busy} onclick={() => run(toggleRecording)}>
@@ -124,18 +126,18 @@
         </button>
         {#if settings.microphone}
           <button class="mic" aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
-            {status.micMuted ? "Microphone muted" : "Microphone on"}
+            {status.micMuted ? "Unmute microphone" : "Mute microphone"}
           </button>
         {/if}
       </div>
 
       {#if status.video}
         <dl class="facts">
-          <dt>Picture</dt>
+          <dt>Video</dt>
           <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
           <dt>Quality</dt>
-          <dd class="numeric">{qualityName}, up to {app.quality.current.mbps} Mbps</dd>
-          <dt>Sound</dt>
+          <dd class="numeric">{qualityName}, {megabytes(app.quality.current.mbps, 60)}/min max</dd>
+          <dt>Audio</dt>
           <dd>{sound}</dd>
           <dt>Encoder</dt>
           <dd>{status.video.encoder.replace(/ MFT$/, "")}</dd>
@@ -146,9 +148,7 @@
         {#if message}
           {message.text}
         {:else if status.error}
-          Capture couldn't start: {status.error}
-        {:else if status.capturing}
-          Running quietly. Close this window any time.
+          Capture failed: {status.error}
         {/if}
       </p>
     </aside>
@@ -156,6 +156,7 @@
     <section class="content">
       <nav aria-label="Sections">
         <button aria-current={view === "clips"} onclick={() => (view = "clips")}>Clips</button>
+        <button aria-current={view === "capture"} onclick={() => (view = "capture")}>Capture</button>
         <button aria-current={view === "settings"} onclick={() => (view = "settings")}>
           Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{/if}
         </button>
@@ -163,14 +164,10 @@
       <div class="scroll">
         {#if view === "clips"}
           <Clips {clips} folder={settings.outputDir} saveKey={settings.hotkeys.saveReplay} />
+        {:else if view === "capture"}
+          <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
         {:else}
-          <SettingsPanel
-            {settings}
-            quality={app.quality}
-            recording={status.recording}
-            hotkeyErrors={app.hotkeyErrors}
-            onchange={change}
-          />
+          <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} />
         {/if}
       </div>
     </section>
@@ -198,13 +195,6 @@
     font-weight: 700;
     font-variation-settings: "wdth" 80;
     letter-spacing: 0.01em;
-  }
-
-  .hint {
-    margin-top: -0.9rem;
-    text-align: center;
-    font-size: var(--step--1);
-    color: var(--dim);
   }
 
   .controls {
