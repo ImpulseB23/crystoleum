@@ -1,0 +1,294 @@
+use std::mem::ManuallyDrop;
+
+use windows::core::{Error, Interface, Result, GUID, PWSTR};
+use windows::Win32::Media::MediaFoundation::{
+    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
+    CODECAPI_AVEncMPVGOPSize, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFMediaType,
+    IMFSample, IMFTransform, METransformDrainComplete, METransformHaveOutput, METransformNeedInput,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+    MFNominalRange_16_235, MFTEnumEx, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264,
+    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
+    MFVideoTransferMatrix_BT709, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NONE,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
+    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE,
+    MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::{VARIANT, VT_UI4};
+
+use crate::d3d::Gpu;
+
+pub struct EncoderConfig {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate: u32,
+}
+
+pub enum Event {
+    NeedInput,
+    HaveOutput,
+    DrainComplete,
+}
+
+/// Hardware H.264 encoder MFT driven through the async MFT event model.
+pub struct Encoder {
+    activate: IMFActivate,
+    mft: IMFTransform,
+    events: IMFMediaEventGenerator,
+    provides_samples: bool,
+    output_size: u32,
+    pub name: String,
+}
+
+impl Encoder {
+    /// Picks the first hardware encoder on the same adapter as `gpu` that accepts the config.
+    pub fn new(gpu: &Gpu, cfg: &EncoderConfig) -> Result<Self> {
+        let mut last_err = None;
+        for activate in hardware_encoders()? {
+            if let Ok(luid) = unsafe { activate.GetUINT64(&MFT_ENUM_ADAPTER_LUID) }
+                && luid != gpu.adapter_luid
+            {
+                continue;
+            }
+            match Self::open(&activate, gpu, cfg) {
+                Ok(enc) => return Ok(enc),
+                Err(e) => {
+                    let _ = unsafe { activate.ShutdownObject() };
+                    last_err = Some(e);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            Error::new(
+                windows::Win32::Foundation::E_FAIL,
+                "no hardware H.264 encoder",
+            )
+        }))
+    }
+
+    fn open(activate: &IMFActivate, gpu: &Gpu, cfg: &EncoderConfig) -> Result<Self> {
+        let name = friendly_name(activate).unwrap_or_else(|| "unknown encoder".into());
+        let mft: IMFTransform = unsafe { activate.ActivateObject()? };
+
+        let attrs = unsafe { mft.GetAttributes()? };
+        let is_async = unsafe { attrs.GetUINT32(&MF_TRANSFORM_ASYNC) }.unwrap_or(0) != 0;
+        let d3d_aware = unsafe { attrs.GetUINT32(&MF_SA_D3D11_AWARE) }.unwrap_or(0) != 0;
+        if !is_async || !d3d_aware {
+            return Err(Error::new(
+                windows::Win32::Foundation::E_NOTIMPL,
+                "encoder is not async + D3D11 aware",
+            ));
+        }
+        unsafe {
+            attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+            mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.manager.as_raw() as usize)?;
+        }
+
+        // Rate control has to be set before the media types.
+        let codec = mft.cast::<ICodecAPI>()?;
+        set_u32(
+            &codec,
+            &CODECAPI_AVEncCommonRateControlMode,
+            eAVEncCommonRateControlMode_CBR.0 as u32,
+        )?;
+        set_u32(&codec, &CODECAPI_AVEncCommonMeanBitRate, cfg.bitrate)?;
+        // A keyframe every second lets the replay buffer cut clips on one-second boundaries.
+        set_u32(&codec, &CODECAPI_AVEncMPVGOPSize, cfg.fps)?;
+        // No B-frames: decode order equals presentation order, which keeps buffer trimming simple.
+        // Encoders that don't expose this setting (NVIDIA's MFT) don't emit B-frames through MF.
+        if unsafe { codec.IsSupported(&CODECAPI_AVEncMPVDefaultBPictureCount) }.is_ok() {
+            set_u32(&codec, &CODECAPI_AVEncMPVDefaultBPictureCount, 0)?;
+        }
+
+        unsafe {
+            let output = MFCreateMediaType()?;
+            output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            output.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, cfg.bitrate)?;
+            output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            set_video_format(&output, cfg)?;
+            mft.SetOutputType(0, &output, 0)?;
+
+            let input = find_input_type(&mft, &MFVideoFormat_NV12)?;
+            set_video_format(&input, cfg)?;
+            mft.SetInputType(0, &input, 0)?;
+        }
+
+        let info = unsafe { mft.GetOutputStreamInfo(0)? };
+        let events = mft.cast::<IMFMediaEventGenerator>()?;
+        unsafe {
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        }
+
+        Ok(Self {
+            activate: activate.clone(),
+            mft,
+            events,
+            provides_samples: info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0,
+            output_size: info.cbSize,
+            name,
+        })
+    }
+
+    /// Blocks until the encoder asks for input or has output ready.
+    pub fn next_event(&self) -> Result<Option<Event>> {
+        let event = unsafe { self.events.GetEvent(MF_EVENT_FLAG_NONE)? };
+        let kind = unsafe { event.GetType()? } as i32;
+        Ok(match kind {
+            k if k == METransformNeedInput.0 => Some(Event::NeedInput),
+            k if k == METransformHaveOutput.0 => Some(Event::HaveOutput),
+            k if k == METransformDrainComplete.0 => Some(Event::DrainComplete),
+            _ => None,
+        })
+    }
+
+    pub fn push(&self, sample: &IMFSample) -> Result<()> {
+        unsafe { self.mft.ProcessInput(0, sample, 0) }
+    }
+
+    pub fn pull(&self) -> Result<Option<IMFSample>> {
+        let preallocated = if self.provides_samples {
+            None
+        } else {
+            let sample = unsafe { MFCreateSample()? };
+            unsafe { sample.AddBuffer(&MFCreateMemoryBuffer(self.output_size)?)? };
+            Some(sample)
+        };
+        let mut buffers = [MFT_OUTPUT_DATA_BUFFER {
+            dwStreamID: 0,
+            pSample: ManuallyDrop::new(preallocated),
+            dwStatus: 0,
+            pEvents: ManuallyDrop::new(None),
+        }];
+        let mut status = 0;
+        let result = unsafe { self.mft.ProcessOutput(0, &mut buffers, &mut status) };
+        let sample = unsafe { ManuallyDrop::take(&mut buffers[0].pSample) };
+        drop(unsafe { ManuallyDrop::take(&mut buffers[0].pEvents) });
+
+        match result {
+            Ok(()) => Ok(sample),
+            Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(None),
+            Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                let output = unsafe { self.mft.GetOutputAvailableType(0, 0)? };
+                unsafe { self.mft.SetOutputType(0, &output, 0)? };
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn output_type(&self) -> Result<IMFMediaType> {
+        unsafe { self.mft.GetOutputCurrentType(0) }
+    }
+
+    pub fn drain(&self) -> Result<()> {
+        unsafe {
+            self.mft
+                .ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
+            self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)
+        }
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // Hardware MFTs hold driver resources until the activation object is shut down.
+        let _ = unsafe { self.activate.ShutdownObject() };
+    }
+}
+
+fn hardware_encoders() -> Result<Vec<IMFActivate>> {
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_NV12,
+    };
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_H264,
+    };
+    let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count = 0u32;
+    unsafe {
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            Some(&input),
+            Some(&output),
+            &mut list,
+            &mut count,
+        )?;
+        if list.is_null() {
+            return Ok(Vec::new());
+        }
+        let activates = std::slice::from_raw_parts_mut(list, count as usize)
+            .iter_mut()
+            .filter_map(Option::take)
+            .collect();
+        CoTaskMemFree(Some(list as *const _));
+        Ok(activates)
+    }
+}
+
+fn friendly_name(activate: &IMFActivate) -> Option<String> {
+    let mut name = PWSTR::null();
+    let mut len = 0;
+    unsafe {
+        activate
+            .GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut name, &mut len)
+            .ok()?;
+        let s = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        s
+    }
+}
+
+fn find_input_type(mft: &IMFTransform, subtype: &GUID) -> Result<IMFMediaType> {
+    // Runs until a match or MF_E_NO_MORE_TYPES ends it as an error.
+    let mut i = 0;
+    loop {
+        let t = unsafe { mft.GetInputAvailableType(0, i)? };
+        if unsafe { t.GetGUID(&MF_MT_SUBTYPE)? } == *subtype {
+            return Ok(t);
+        }
+        i += 1;
+    }
+}
+
+fn set_video_format(t: &IMFMediaType, cfg: &EncoderConfig) -> Result<()> {
+    unsafe {
+        t.SetUINT64(&MF_MT_FRAME_SIZE, pack(cfg.width, cfg.height))?;
+        t.SetUINT64(&MF_MT_FRAME_RATE, pack(cfg.fps, 1))?;
+        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        // Must match what the converter writes: BT.709, limited range.
+        t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+        t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+        t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+        t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+    }
+    Ok(())
+}
+
+/// MFSetAttributeSize / MFSetAttributeRatio are header-only helpers; this is their packing.
+pub fn pack(hi: u32, lo: u32) -> u64 {
+    ((hi as u64) << 32) | lo as u64
+}
+
+fn set_u32(codec: &ICodecAPI, api: &GUID, value: u32) -> Result<()> {
+    let mut v = VARIANT::default();
+    unsafe {
+        let inner = &mut *v.Anonymous.Anonymous;
+        inner.vt = VT_UI4;
+        inner.Anonymous.ulVal = value;
+        codec.SetValue(api, &v)
+    }
+}
