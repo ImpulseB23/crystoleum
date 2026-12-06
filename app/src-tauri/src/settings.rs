@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub source: Source,
     pub replay_enabled: bool,
     pub replay_seconds: u32,
     pub quality: Quality,
@@ -20,6 +21,26 @@ pub struct Settings {
     pub separate_tracks: bool,
     pub output_dir: PathBuf,
     pub hotkeys: Hotkeys,
+    /// The first-run notice has been dismissed.
+    pub welcomed: bool,
+    /// The "still running in the tray" notice has been shown once.
+    pub tray_notice_shown: bool,
+}
+
+/// What gets captured.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Source {
+    /// A whole monitor; 0 is the primary one.
+    Screen { monitor: u32 },
+    /// One program's window, found again by its file name each time capture starts.
+    Window { exe: String, title: String },
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Self::Screen { monitor: 0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +87,7 @@ pub struct Hotkeys {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            source: Source::default(),
             replay_enabled: true,
             replay_seconds: 120,
             quality: Quality::High,
@@ -77,6 +99,8 @@ impl Default for Settings {
             separate_tracks: false,
             output_dir: PathBuf::new(),
             hotkeys: Hotkeys::default(),
+            welcomed: false,
+            tray_notice_shown: false,
         }
     }
 }
@@ -210,7 +234,7 @@ impl Settings {
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                (s.replay_enabled, s.quality),
+                (s.replay_enabled, s.quality, s.source.clone()),
                 // Custom values only matter while Custom is selected.
                 (s.quality == Quality::Custom).then_some(s.custom),
                 (

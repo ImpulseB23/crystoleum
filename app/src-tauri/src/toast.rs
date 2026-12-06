@@ -4,6 +4,7 @@
 //! nothing while hidden. Nothing is injected into the game. The window is excluded from screen
 //! capture so it never ends up in a recording.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 
@@ -17,14 +18,17 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics, KillTimer,
-    PostMessageW, RegisterClassW, SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity,
-    SetWindowPos, ShowWindow, HWND_TOPMOST, LWA_ALPHA, MSG, SM_CXSCREEN, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SW_HIDE, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_PAINT, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics,
+    IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetLayeredWindowAttributes, SetTimer,
+    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, HWND_TOPMOST, LWA_ALPHA, MSG, SM_CXSCREEN,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_PAINT, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 const SHOW: u32 = WM_APP;
+const REFRESH: u32 = WM_APP + 1;
+const INDICATOR_SIZE: i32 = 26;
 const HEIGHT: i32 = 44;
 const MARGIN: i32 = 24;
 const PADDING: i32 = 16;
@@ -50,6 +54,9 @@ struct Content {
 }
 
 static CONTENT: Mutex<Option<Content>> = Mutex::new(None);
+static RECORDING: AtomicBool = AtomicBool::new(false);
+/// The window is currently showing the recording dot rather than a message.
+static INDICATOR: AtomicBool = AtomicBool::new(false);
 
 /// Handle to the toast window, which lives on its own thread.
 #[derive(Clone, Copy)]
@@ -75,6 +82,12 @@ impl Toast {
         rx.recv()
             .expect("toast thread reports its window")
             .map(Self)
+    }
+
+    /// While recording, a small red dot stays in the corner between messages.
+    pub fn set_recording(self, recording: bool) {
+        RECORDING.store(recording, Ordering::Relaxed);
+        let _ = unsafe { PostMessageW(Some(HWND(self.0 as _)), REFRESH, WPARAM(0), LPARAM(0)) };
     }
 
     pub fn show(self, text: &str, tone: Tone) {
@@ -148,6 +161,7 @@ unsafe extern "system" fn window_proc(
     unsafe {
         match msg {
             SHOW => {
+                INDICATOR.store(false, Ordering::Relaxed);
                 let width = measure(hwnd);
                 let x = GetSystemMetrics(SM_CXSCREEN) - width - MARGIN;
                 // The window owns the region after this call.
@@ -178,7 +192,14 @@ unsafe extern "system" fn window_proc(
             }
             WM_TIMER => {
                 let _ = KillTimer(Some(hwnd), 1);
-                let _ = ShowWindow(hwnd, SW_HIDE);
+                settle(hwnd);
+                LRESULT(0)
+            }
+            REFRESH => {
+                // Only the idle state changes here; a message on screen runs out its own timer.
+                if INDICATOR.load(Ordering::Relaxed) || !IsWindowVisible(hwnd).as_bool() {
+                    settle(hwnd);
+                }
                 LRESULT(0)
             }
             WM_PAINT => {
@@ -187,6 +208,41 @@ unsafe extern "system" fn window_proc(
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
+    }
+}
+
+/// What the window shows between messages: a small red dot while recording, nothing otherwise.
+unsafe fn settle(hwnd: HWND) {
+    unsafe {
+        let recording = RECORDING.load(Ordering::Relaxed);
+        INDICATOR.store(recording, Ordering::Relaxed);
+        if !recording {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            return;
+        }
+        let x = GetSystemMetrics(SM_CXSCREEN) - INDICATOR_SIZE - MARGIN;
+        SetWindowRgn(
+            hwnd,
+            Some(CreateRoundRectRgn(
+                0,
+                0,
+                INDICATOR_SIZE + 1,
+                INDICATOR_SIZE + 1,
+                INDICATOR_SIZE,
+                INDICATOR_SIZE,
+            )),
+            true,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            MARGIN,
+            INDICATOR_SIZE,
+            INDICATOR_SIZE,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = InvalidateRect(Some(hwnd), None, true);
     }
 }
 
@@ -228,7 +284,14 @@ unsafe fn paint(hwnd: HWND) {
         FillRect(hdc, &bounds, background);
         let _ = DeleteObject(background.into());
 
-        if let Some(content) = CONTENT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        if INDICATOR.load(Ordering::Relaxed) {
+            let dot = CreateSolidBrush(CORAL);
+            let previous = SelectObject(hdc, dot.into());
+            let inset = (INDICATOR_SIZE - DOT) / 2;
+            let _ = Ellipse(hdc, inset, inset, inset + DOT, inset + DOT);
+            SelectObject(hdc, previous);
+            let _ = DeleteObject(dot.into());
+        } else if let Some(content) = CONTENT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let dot = CreateSolidBrush(if content.tone == Tone::Alert {
                 CORAL
             } else {

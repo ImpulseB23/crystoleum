@@ -16,7 +16,9 @@
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
-    "@tauri-apps/api": "^2"
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-autostart": "^2.7.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.10",

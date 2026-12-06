@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, RateControl, Session};
+use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, CaptureTarget, RateControl, Session};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F10};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -25,6 +25,7 @@ fn main() {
     std::fs::create_dir_all(&dir).expect("create clips dir");
 
     let opts = CaptureOptions {
+        target: CaptureTarget::Monitor(0),
         fps: 60,
         height: None,
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
@@ -34,7 +35,7 @@ fn main() {
         audio_layout: AudioLayout::Mixed,
         mic_muted: Default::default(),
     };
-    let replay = Session::start(opts, Duration::from_secs(seconds as u64)).unwrap_or_else(|e| {
+    let replay = Session::start(opts, Duration::from_secs(seconds as u64), 1 << 30).unwrap_or_else(|e| {
         eprintln!("replay failed to start: {e}");
         std::process::exit(1);
     });

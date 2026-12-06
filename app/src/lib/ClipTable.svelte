@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { clock, fileSize, openClip, revealClip, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, share, whenVisible } from "./clipStore.svelte";
+  import ClipActions from "./ClipActions.svelte";
+  import { clock, fileSize, openClip, type Clip } from "./api";
+  import { durations, kindOf, loadDuration, whenVisible } from "./clipStore.svelte";
 
   let { clips }: { clips: Clip[] } = $props();
 
@@ -90,10 +91,7 @@
         <td>{kindOf(clip)}</td>
         <td class="numeric right">{durations[clip.path] === undefined ? "" : clock(durations[clip.path])}</td>
         <td class="numeric right">{fileSize(clip.bytes)}</td>
-        <td class="right actions">
-          <button class="reveal" onclick={() => (share.clip = clip)}>Share</button>
-          <button class="reveal" onclick={() => revealClip(clip.path)}>Show in folder</button>
-        </td>
+        <td class="tools"><ClipActions {clip} /></td>
       </tr>
     {/each}
   </tbody>
@@ -169,22 +167,9 @@
     color: var(--amber);
   }
 
-  .reveal + .reveal {
-    margin-left: 0.75rem;
-  }
-  .reveal {
+  .tools {
     padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--dim);
-    visibility: hidden;
-  }
-  tr:hover .reveal,
-  .reveal:focus-visible {
-    visibility: visible;
-  }
-  .reveal:hover {
-    color: var(--bone);
+    white-space: nowrap;
   }
 
   .hidden {

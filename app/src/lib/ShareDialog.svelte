@@ -145,7 +145,8 @@
       {/if}
       <button onclick={() => dialog.close()}>{done ? "Done" : "Cancel"}</button>
       {#if !done}
-        <button class="primary" disabled={!info || progress !== null} onclick={run}>Copy to clipboard</button>
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="primary" disabled={!info || progress !== null} onclick={run} autofocus>Copy to clipboard</button>
       {/if}
     </div>
   {/if}

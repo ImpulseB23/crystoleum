@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use iterum_engine::{
-    record_primary_monitor, AudioLayout, AudioSource, CaptureOptions, RateControl,
+    record_primary_monitor, AudioLayout, AudioSource, CaptureOptions, CaptureTarget, RateControl,
 };
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
@@ -43,6 +43,7 @@ fn main() {
     }
 
     let opts = CaptureOptions {
+        target: CaptureTarget::Monitor(0),
         fps: flag("--fps").unwrap_or(60),
         height: flag("--height"),
         rate,

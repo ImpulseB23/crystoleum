@@ -13,7 +13,7 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 use crate::audio::{AudioFormat, AudioSource, AudioTrack};
-use crate::capture::MonitorCapture;
+use crate::capture::ScreenCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
 use crate::encoder::{self, Encoder, EncoderConfig, Event};
@@ -96,7 +96,7 @@ pub struct Pipeline {
     audio: Vec<AudioTrack>,
     audio_notes: Vec<String>,
     epoch: Epoch,
-    capture: MonitorCapture,
+    capture: ScreenCapture,
     converter: Converter,
     encoder: Encoder,
     allocator: IMFVideoSampleAllocatorEx,
@@ -108,7 +108,7 @@ pub struct Pipeline {
 impl Pipeline {
     pub fn new(opts: &CaptureOptions) -> Result<Self> {
         let gpu = Gpu::new()?;
-        let capture = MonitorCapture::primary(&gpu.winrt, opts.cursor, opts.fps)?;
+        let capture = ScreenCapture::new(&gpu.winrt, opts.target, opts.cursor, opts.fps)?;
 
         // Output size is fixed for the whole session; if a game changes the resolution, the
         // converter scales the new frames to it.

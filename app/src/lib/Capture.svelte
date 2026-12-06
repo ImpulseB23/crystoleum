@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { megabytes, replayLengths, span, type Quality, type QualityInfo, type Settings } from "./api";
+  import {
+    listSources,
+    megabytes,
+    span,
+    type Quality,
+    type QualityInfo,
+    type Settings,
+    type Source,
+    type Sources,
+  } from "./api";
 
   interface Props {
     settings: Settings;
@@ -22,6 +31,33 @@
   // The slider moves freely and only applies when released, since applying restarts capture.
   let bitrate = $derived(settings.custom.bitrateMbps);
 
+  let sources = $state<Sources>({ monitors: [], windows: [] });
+  // Until the list has loaded, the current screen stands in so the picker isn't empty.
+  const monitorChoices = $derived(
+    sources.monitors.length
+      ? sources.monitors
+      : [{ index: 0, width: quality.screenWidth, height: quality.screenHeight, primary: true }],
+  );
+  const refresh = () => listSources().then((list) => (sources = list));
+  $effect(() => void refresh());
+
+  const sourceKey = (source: Source) => (source.kind === "screen" ? `screen:${source.monitor}` : `window:${source.exe}`);
+
+  // One entry per program, plus the saved one even if it isn't open right now.
+  const windowChoices = $derived.by(() => {
+    const seen = new Map<string, { exe: string; title: string }>();
+    if (settings.source.kind === "window") seen.set(settings.source.exe.toLowerCase(), settings.source);
+    for (const w of sources.windows) if (!seen.has(w.exe.toLowerCase())) seen.set(w.exe.toLowerCase(), w);
+    return [...seen.values()];
+  });
+
+  function pickSource(key: string) {
+    const [kind, value] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    if (kind === "screen") return set("source", { kind: "screen", monitor: Number(value) });
+    const choice = windowChoices.find((w) => w.exe === value);
+    if (choice) set("source", { kind: "window", exe: choice.exe, title: choice.title });
+  }
+
   function set<K extends keyof Settings>(key: K, value: Settings[K]) {
     onchange({ ...settings, [key]: value });
   }
@@ -37,6 +73,30 @@
   {/if}
 
   <section>
+    <h2>Source</h2>
+    <label class="row">
+      <span class="stack">
+        Capture
+        {#if settings.source.kind === "window"}<small>Only this window and its audio</small>{/if}
+      </span>
+      <select value={sourceKey(settings.source)} disabled={recording} onfocus={refresh} onchange={(e) => pickSource(e.currentTarget.value)}>
+        <optgroup label="Screens">
+          {#each monitorChoices as monitor}
+            <option value={"screen:" + monitor.index}>
+              {monitorChoices.length > 1 ? `Screen ${monitor.index + 1}` : "Screen"} ({monitor.width} × {monitor.height})
+            </option>
+          {/each}
+        </optgroup>
+        <optgroup label="Windows">
+          {#each windowChoices as choice}
+            <option value={"window:" + choice.exe}>{choice.title} ({choice.exe})</option>
+          {/each}
+        </optgroup>
+      </select>
+    </label>
+  </section>
+
+  <section>
     <h2>Instant replay</h2>
     <label class="row">
       <span>Enabled</span>
@@ -47,18 +107,6 @@
         disabled={recording}
         onchange={(e) => set("replayEnabled", e.currentTarget.checked)}
       />
-    </label>
-    <label class="row">
-      <span>Length</span>
-      <select
-        value={settings.replaySeconds}
-        disabled={!settings.replayEnabled}
-        onchange={(e) => set("replaySeconds", Number(e.currentTarget.value))}
-      >
-        {#each replayLengths as seconds}
-          <option value={seconds}>{span(seconds)}</option>
-        {/each}
-      </select>
     </label>
   </section>
 
@@ -211,6 +259,9 @@
 </div>
 
 <style>
+  select {
+    max-width: 22rem;
+  }
   .presets {
     display: grid;
     grid-template-columns: repeat(5, 1fr);

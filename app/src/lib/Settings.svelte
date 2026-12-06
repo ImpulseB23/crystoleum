@@ -1,87 +1,99 @@
 <script lang="ts">
+  import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
+  import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
-  import type { Settings } from "./api";
+  import type { Action, HotkeyError, Settings } from "./api";
 
   interface Props {
     settings: Settings;
-    hotkeyErrors: string[];
+    hotkeyErrors: HotkeyError[];
     onchange: (settings: Settings) => void;
   }
   let { settings, hotkeyErrors, onchange }: Props = $props();
 
+  const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
+    { action: "saveReplay", key: "saveReplay", label: "Save replay" },
+    { action: "toggleRecording", key: "toggleRecording", label: "Toggle recording" },
+    { action: "toggleMic", key: "toggleMic", label: "Toggle microphone" },
+  ];
+
+  let autostart = $state(false);
+  $effect(() => {
+    isEnabled().then((enabled) => (autostart = enabled));
+  });
+
+  async function setAutostart(enabled: boolean) {
+    await (enabled ? enable() : disable());
+    autostart = await isEnabled();
+  }
+
+  async function browse() {
+    const folder = await open({ directory: true, defaultPath: settings.outputDir });
+    if (typeof folder === "string") onchange({ ...settings, outputDir: folder });
+  }
+
   function setHotkey(key: keyof Settings["hotkeys"], value: string) {
     onchange({ ...settings, hotkeys: { ...settings.hotkeys, [key]: value } });
   }
-
-  // Editable copy that snaps back whenever the saved folder changes.
-  let folder = $derived(settings.outputDir);
 </script>
 
 <div class="panel">
   <section>
-    <h2>Shortcuts</h2>
-    {#each hotkeyErrors as error}
-      <p class="notice">{error}</p>
-    {/each}
-    <div class="row">
-      <span>Save replay</span>
-      <HotkeyInput
-        label="Save replay"
-        value={settings.hotkeys.saveReplay}
-        onchange={(v) => setHotkey("saveReplay", v)}
+    <h2>General</h2>
+    <label class="row">
+      <span>Start with Windows</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={autostart}
+        onchange={(e) => setAutostart(e.currentTarget.checked)}
       />
-    </div>
+    </label>
     <div class="row">
-      <span>Toggle recording</span>
-      <HotkeyInput
-        label="Toggle recording"
-        value={settings.hotkeys.toggleRecording}
-        onchange={(v) => setHotkey("toggleRecording", v)}
-      />
-    </div>
-    <div class="row">
-      <span>Toggle microphone</span>
-      <HotkeyInput
-        label="Toggle microphone"
-        value={settings.hotkeys.toggleMic}
-        onchange={(v) => setHotkey("toggleMic", v)}
-      />
+      <span class="stack">
+        Output folder
+        <small class="path">{settings.outputDir}</small>
+      </span>
+      <button class="plain" onclick={browse}>Browse</button>
     </div>
   </section>
 
   <section>
-    <h2>Output folder</h2>
-    <form
-      class="row"
-      onsubmit={(e) => {
-        e.preventDefault();
-        if (folder.trim()) onchange({ ...settings, outputDir: folder.trim() });
-      }}
-    >
-      <input class="path" type="text" aria-label="Output folder" bind:value={folder} spellcheck="false" />
-      <button class="plain" type="submit" disabled={folder.trim() === settings.outputDir}>Apply</button>
-    </form>
+    <h2>Shortcuts</h2>
+    {#each shortcuts as shortcut}
+      {@const error = hotkeyErrors.find((e) => e.action === shortcut.action)}
+      <div class="row">
+        <span class="stack">
+          {shortcut.label}
+          {#if error}<small class="problem">{error.message}</small>{/if}
+        </span>
+        <HotkeyInput
+          label={shortcut.label}
+          value={settings.hotkeys[shortcut.key]}
+          onchange={(v) => setHotkey(shortcut.key, v)}
+        />
+      </div>
+    {/each}
   </section>
 </div>
 
 <style>
   .path {
-    flex: 1;
-    padding: 0.4rem 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--ink);
+    overflow-wrap: anywhere;
     user-select: text;
     -webkit-user-select: text;
   }
+  .problem {
+    color: var(--coral);
+  }
   .plain {
+    flex: none;
     padding: 0.4rem 0.9rem;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: transparent;
   }
-  .plain:disabled {
-    color: var(--dim);
-    cursor: default;
+  .plain:hover {
+    border-color: var(--dim);
   }
 </style>

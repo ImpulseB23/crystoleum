@@ -36,18 +36,39 @@
   }
 </script>
 
-<button
-  class="hotkey numeric"
-  class:listening
-  aria-label="{label} shortcut, {value || 'not set'}. Press to change."
-  onclick={() => (listening = true)}
-  onkeydown={listening ? capture : undefined}
-  onblur={() => (listening = false)}
->
-  {listening ? "Press keys…" : value || "Not set"}
-</button>
+<span class="field">
+  <button
+    class="hotkey numeric"
+    class:listening
+    aria-label="{label} shortcut, {value || 'not set'}. Press to change."
+    onclick={() => (listening = true)}
+    onkeydown={listening ? capture : undefined}
+    onblur={() => (listening = false)}
+  >
+    {listening ? "Press keys" : value || "Not set"}
+  </button>
+  {#if value}
+    <button class="clear" aria-label="Clear {label} shortcut" onclick={() => onchange("")}>Clear</button>
+  {/if}
+</span>
 
 <style>
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: none;
+  }
+  .clear {
+    padding: 0.2rem 0.3rem;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: var(--step--1);
+  }
+  .clear:hover {
+    color: var(--bone);
+  }
   .hotkey {
     min-width: 9.5rem;
     padding: 0.4rem 0.75rem;

@@ -1,36 +1,37 @@
 mod capture;
 mod clipboard;
+mod clips;
 mod media;
 mod settings;
 mod toast;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-use tauri_plugin_opener::OpenerExt;
 
 use capture::{Capture, Saved, Status};
-use iterum_engine::{Compression, ShareOptions};
 use settings::{Quality, Settings, Video};
 use toast::{Toast, Tone};
 
-struct App {
-    settings: Mutex<Settings>,
+pub(crate) struct App {
+    pub(crate) settings: Mutex<Settings>,
     settings_path: PathBuf,
     capture: Mutex<Capture>,
     /// Hotkeys that couldn't be registered, usually because another app owns them.
-    hotkey_errors: Mutex<Vec<String>>,
+    hotkey_errors: Mutex<Vec<HotkeyError>>,
     /// Absent if the toast window couldn't be created; actions still work without it.
     toast: Option<Toast>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 enum Action {
     SaveReplay,
     ToggleRecording,
@@ -39,14 +40,22 @@ enum Action {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct HotkeyError {
+    action: Action,
+    keys: String,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Snapshot {
     settings: Settings,
     status: Status,
     quality: QualityInfo,
-    hotkey_errors: Vec<String>,
+    hotkey_errors: Vec<HotkeyError>,
 }
 
-/// What each quality choice comes to on this screen, so the UI can show it.
+/// What each quality choice comes to for the current source, so the UI can show it.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct QualityInfo {
@@ -61,24 +70,38 @@ struct QualityInfo {
     current: Video,
 }
 
+/// Monitors and windows that can be picked as the source.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Clip {
-    name: String,
-    path: PathBuf,
-    bytes: u64,
-    /// Milliseconds since the Unix epoch.
-    modified: u64,
+struct Sources {
+    monitors: Vec<MonitorChoice>,
+    windows: Vec<WindowChoice>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitorChoice {
+    index: u32,
+    width: u32,
+    height: u32,
+    primary: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowChoice {
+    exe: String,
+    title: String,
+}
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
-    let screen = screen(app);
+    let screen = capture::source_size(&settings.source);
     let video = |quality: Quality| quality.video(screen, &settings.custom);
     Snapshot {
         quality: QualityInfo {
@@ -101,12 +124,10 @@ fn notify(app: &AppHandle) {
     let _ = app.emit("state", snapshot(app));
 }
 
-/// Size of the primary monitor in pixels, used to scale the bitrate cap.
-fn screen(app: &AppHandle) -> (u32, u32) {
-    app.primary_monitor()
-        .ok()
-        .flatten()
-        .map_or((1920, 1080), |m| (m.size().width, m.size().height))
+fn toast(app: &AppHandle, text: &str, tone: Tone) {
+    if let Some(toast) = app.state::<App>().toast {
+        toast.show(text, tone);
+    }
 }
 
 /// Runs a hotkey, tray or UI action and confirms it on screen. Blocking: call from a worker
@@ -123,7 +144,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             )
         }),
         Action::ToggleRecording => lock(&state.capture)
-            .toggle_recording(&settings, screen(app))
+            .toggle_recording(&settings)
             .map(|saved| match saved {
                 Some(saved) => (
                     format!("Recording saved, {}", clock(saved.seconds)),
@@ -142,21 +163,20 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             Ok((text.to_string(), Tone::Info, None))
         }
     };
+    if let Some(toast) = state.toast {
+        toast.set_recording(lock(&state.capture).is_recording());
+    }
     notify(app);
     match result {
         Ok((text, tone, saved)) => {
-            if let Some(toast) = state.toast {
-                toast.show(&text, tone);
-            }
+            toast(app, &text, tone);
             if let Some(saved) = saved {
                 let _ = app.emit("saved", saved);
             }
             Ok(())
         }
         Err(message) => {
-            if let Some(toast) = state.toast {
-                toast.show(&message, Tone::Alert);
-            }
+            toast(app, &message, Tone::Alert);
             let _ = app.emit("failed", &message);
             Err(message)
         }
@@ -198,13 +218,16 @@ fn register_hotkeys(app: &AppHandle) {
                     .map_err(|e| e.to_string())
             });
         // The plugin only reports failures as text.
-        match registered {
-            Ok(()) => {}
-            Err(e) if e.to_lowercase().contains("already registered") => {
-                errors.push(format!("{keys} is already used by another app"))
-            }
-            Err(_) => errors.push(format!("{keys} can't be used as a shortcut")),
-        }
+        let message = match registered {
+            Ok(()) => continue,
+            Err(e) if e.to_lowercase().contains("already registered") => "In use by another app",
+            Err(_) => "Not a usable shortcut",
+        };
+        errors.push(HotkeyError {
+            action,
+            keys,
+            message: message.to_string(),
+        });
     }
     *lock(&state.hotkey_errors) = errors;
 }
@@ -229,6 +252,19 @@ fn show_window(app: &AppHandle) {
         // The window is destroyed when closed so the webview costs nothing in the background.
         let _ = WebviewWindowBuilder::from_config(app, config).and_then(|builder| builder.build());
     }
+}
+
+/// The first time the window is closed, says that the app is still there.
+fn window_closed(app: &AppHandle) {
+    let state = app.state::<App>();
+    let mut settings = lock(&state.settings);
+    if settings.tray_notice_shown {
+        return;
+    }
+    settings.tray_notice_shown = true;
+    let _ = settings.save(&state.settings_path);
+    drop(settings);
+    toast(app, "Iterum is still running in the tray", Tone::Info);
 }
 
 fn quit(app: &AppHandle) {
@@ -257,7 +293,7 @@ fn set_settings(
     *lock(&state.settings) = new.clone();
 
     if old.capture_differs(&new) {
-        lock(&state.capture).apply(&new, screen(&app));
+        lock(&state.capture).apply(&new);
     } else if old.replay_seconds != new.replay_seconds {
         lock(&state.capture).set_replay_length(&new);
     }
@@ -284,164 +320,46 @@ fn toggle_mic(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn list_clips(state: State<'_, App>) -> Vec<Clip> {
-    let dir = lock(&state.settings).output_dir.clone();
-    let mut clips: Vec<Clip> = std::fs::read_dir(dir)
+fn list_sources() -> Sources {
+    let mut windows: Vec<WindowChoice> = iterum_engine::windows()
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
-        })
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-            Some(Clip {
-                name: entry.path().file_stem()?.to_string_lossy().into_owned(),
-                path: entry.path(),
-                bytes: meta.len(),
-                modified: modified.as_millis() as u64,
-            })
+        .map(|w| WindowChoice {
+            exe: w.exe,
+            title: w.title,
         })
         .collect();
-    clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
-    clips
-}
-
-/// JPEG bytes of a clip's thumbnail.
-#[tauri::command(async)]
-fn clip_thumbnail(app: AppHandle, path: PathBuf) -> Result<tauri::ipc::Response, String> {
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("thumbnails");
-    media::thumbnail(&path, &cache).map(tauri::ipc::Response::new)
-}
-
-#[tauri::command(async)]
-fn clip_seconds(path: PathBuf) -> Result<f64, String> {
-    media::duration(&path).map_err(|e| e.message())
-}
-
-/// What a shared copy of a clip would be.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ShareInfo {
-    width: u32,
-    height: u32,
-    fps: u32,
-    seconds: f64,
-    /// Expected size; calm footage comes out smaller.
-    bytes: u64,
-    /// Nothing is re-encoded.
-    copy: bool,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Shared {
-    path: PathBuf,
-    bytes: u64,
-}
-
-#[derive(Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Level {
-    Original,
-    High,
-    Balanced,
-    Small,
-    Smallest,
-}
-
-fn share_options(level: Level, last_seconds: Option<u32>) -> ShareOptions {
-    ShareOptions {
-        compression: match level {
-            Level::Original => Compression::Original,
-            Level::High => Compression::High,
-            Level::Balanced => Compression::Balanced,
-            Level::Small => Compression::Small,
-            Level::Smallest => Compression::Smallest,
-        },
-        last: last_seconds.map(|s| Duration::from_secs(s as u64)),
+    windows.sort_by_key(|w| w.exe.to_lowercase());
+    Sources {
+        monitors: iterum_engine::monitors()
+            .into_iter()
+            .map(|m| MonitorChoice {
+                index: m.index,
+                width: m.width,
+                height: m.height,
+                primary: m.primary,
+            })
+            .collect(),
+        windows,
     }
 }
 
-#[tauri::command(async)]
-fn share_plan(path: PathBuf, level: Level, last_seconds: Option<u32>) -> Result<ShareInfo, String> {
-    let plan = iterum_engine::plan_share(&path, &share_options(level, last_seconds)).map_err(|e| e.message())?;
-    Ok(ShareInfo {
-        width: plan.width,
-        height: plan.height,
-        fps: plan.fps,
-        seconds: plan.seconds,
-        bytes: plan.bytes,
-        copy: plan.copy,
-    })
-}
-
-/// Writes a compressed copy of the clip and puts that file on the clipboard.
-#[tauri::command(async)]
-fn share_clip(
-    app: AppHandle,
-    state: State<'_, App>,
-    path: PathBuf,
-    level: Level,
-    last_seconds: Option<u32>,
-) -> Result<Shared, String> {
-    let dir = lock(&state.settings).output_dir.join("Shared");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let cut = last_seconds.map_or(String::new(), |s| format!(", last {s}s"));
-    let name = match level {
-        Level::Original => "original",
-        Level::High => "high",
-        Level::Balanced => "balanced",
-        Level::Small => "small",
-        Level::Smallest => "smallest",
-    };
-    let target = dir.join(format!("{stem} ({name}{cut}).mp4"));
-
-    let mut last_percent = -1;
-    let progress = |fraction: f64| {
-        // One event per percent is plenty for a progress bar.
-        let percent = (fraction * 100.0) as i32;
-        if percent != last_percent {
-            last_percent = percent;
-            let _ = app.emit("share-progress", fraction);
-        }
-    };
-    let (_, bytes) = iterum_engine::share(&path, &target, &share_options(level, last_seconds), progress)
-        .map_err(|e| e.message())?;
-    clipboard::copy_file(&target).map_err(|e| format!("Saved, but couldn't copy it: {}", e.message()))?;
-    Ok(Shared { path: target, bytes })
-}
-
-#[tauri::command]
-fn open_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
-    app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn open_folder(app: AppHandle, state: State<'_, App>) -> Result<(), String> {
-    let dir = lock(&state.settings).output_dir.clone();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    app.opener()
-        .open_path(dir.to_string_lossy(), None::<&str>)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn reveal_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
-    app.opener()
-        .reveal_item_in_dir(path)
-        .map_err(|e| e.to_string())
+/// Follows the window a window source points at: capture stops when it closes and starts again
+/// when it's back.
+fn watch_source(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("iterum-watch".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let state = app.state::<App>();
+            let settings = lock(&state.settings).clone();
+            if lock(&state.capture).tick(&settings) {
+                if let Some(toast) = state.toast {
+                    toast.set_recording(lock(&state.capture).is_recording());
+                }
+                notify(&app);
+            }
+        })
+        .expect("spawn watch thread");
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -461,15 +379,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let startup_action = cli_action(&args);
 
     // Starting capture takes a few hundred milliseconds; don't hold up the window for it.
-    let screen = screen(&handle);
     tauri::async_runtime::spawn_blocking({
         let handle = handle.clone();
         move || {
-            lock(&handle.state::<App>().capture).apply(&settings, screen);
+            lock(&handle.state::<App>().capture).apply(&settings);
             notify(&handle);
             if let Some(action) = startup_action {
                 let _ = perform(&handle, action);
             }
+            watch_source(handle);
         }
     });
 
@@ -532,33 +450,44 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        // Started with Windows, it goes straight to the tray.
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .invoke_handler(tauri::generate_handler![
             get_state,
             set_settings,
             save_replay,
             toggle_recording,
             toggle_mic,
-            list_clips,
-            clip_thumbnail,
-            clip_seconds,
-            share_plan,
-            share_clip,
-            open_clip,
-            reveal_clip,
-            open_folder,
+            list_sources,
+            clips::list_clips,
+            clips::clip_thumbnail,
+            clips::clip_seconds,
+            clips::share_plan,
+            clips::share_clip,
+            clips::open_clip,
+            clips::reveal_clip,
+            clips::open_folder,
+            clips::delete_clip,
+            clips::rename_clip,
         ])
         .setup(setup)
         .build(tauri::generate_context!())
         .expect("failed to start Iterum")
-        .run(|app, event| {
+        .run(|app, event| match event {
             // Closing the last window leaves the app in the tray; only Quit ends it.
-            if let RunEvent::ExitRequested {
+            RunEvent::ExitRequested {
                 code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
-            } else if let RunEvent::Exit = event {
-                lock(&app.state::<App>().capture).stop();
-            }
+            } => api.prevent_exit(),
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } if label == "main" => window_closed(app),
+            RunEvent::Exit => lock(&app.state::<App>().capture).stop(),
+            _ => {}
         });
 }

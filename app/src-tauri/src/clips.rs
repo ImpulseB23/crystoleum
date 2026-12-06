@@ -1,0 +1,283 @@
+//! Commands for the saved clips: listing, thumbnails, sharing, renaming and deleting.
+
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use iterum_engine::{Compression, ShareOptions};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use windows::core::PCWSTR;
+use windows::Win32::UI::Shell::{
+    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+    SHFILEOPSTRUCTW,
+};
+
+use crate::{clipboard, lock, media, App};
+
+const SHARED_DIR: &str = "Shared";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Clip {
+    name: String,
+    path: PathBuf,
+    kind: Kind,
+    bytes: u64,
+    /// Milliseconds since the Unix epoch.
+    modified: u64,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Replay,
+    Recording,
+    /// A compressed copy made with Share.
+    Shared,
+}
+
+fn clips_in(dir: &Path, shared: bool) -> impl Iterator<Item = Clip> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+        })
+        .filter_map(move |entry| {
+            let meta = entry.metadata().ok()?;
+            let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+            let name = entry.path().file_stem()?.to_string_lossy().into_owned();
+            let kind = match () {
+                () if shared => Kind::Shared,
+                () if name.contains("Recording") => Kind::Recording,
+                () => Kind::Replay,
+            };
+            Some(Clip {
+                name,
+                path: entry.path(),
+                kind,
+                bytes: meta.len(),
+                modified: modified.as_millis() as u64,
+            })
+        })
+}
+
+#[tauri::command(async)]
+pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
+    let dir = lock(&state.settings).output_dir.clone();
+    let mut clips: Vec<Clip> = clips_in(&dir, false)
+        .chain(clips_in(&dir.join(SHARED_DIR), true))
+        .collect();
+    clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
+    clips
+}
+
+/// JPEG bytes of a clip's thumbnail.
+#[tauri::command(async)]
+pub fn clip_thumbnail(app: AppHandle, path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("thumbnails");
+    media::thumbnail(&path, &cache).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+pub fn clip_seconds(path: PathBuf) -> Result<f64, String> {
+    media::duration(&path).map_err(|e| e.message())
+}
+
+/// What a shared copy of a clip would be.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareInfo {
+    width: u32,
+    height: u32,
+    fps: u32,
+    seconds: f64,
+    /// Expected size; calm footage comes out smaller.
+    bytes: u64,
+    /// Nothing is re-encoded.
+    copy: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shared {
+    path: PathBuf,
+    bytes: u64,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Original,
+    High,
+    Balanced,
+    Small,
+    Smallest,
+}
+
+impl Level {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::High => "high",
+            Self::Balanced => "balanced",
+            Self::Small => "small",
+            Self::Smallest => "smallest",
+        }
+    }
+}
+
+fn share_options(level: Level, last_seconds: Option<u32>) -> ShareOptions {
+    ShareOptions {
+        compression: match level {
+            Level::Original => Compression::Original,
+            Level::High => Compression::High,
+            Level::Balanced => Compression::Balanced,
+            Level::Small => Compression::Small,
+            Level::Smallest => Compression::Smallest,
+        },
+        last: last_seconds.map(|s| Duration::from_secs(s as u64)),
+    }
+}
+
+#[tauri::command(async)]
+pub fn share_plan(
+    path: PathBuf,
+    level: Level,
+    last_seconds: Option<u32>,
+) -> Result<ShareInfo, String> {
+    let plan = iterum_engine::plan_share(&path, &share_options(level, last_seconds))
+        .map_err(|e| e.message())?;
+    Ok(ShareInfo {
+        width: plan.width,
+        height: plan.height,
+        fps: plan.fps,
+        seconds: plan.seconds,
+        bytes: plan.bytes,
+        copy: plan.copy,
+    })
+}
+
+/// Writes a compressed copy of the clip and puts that file on the clipboard.
+#[tauri::command(async)]
+pub fn share_clip(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+    level: Level,
+    last_seconds: Option<u32>,
+) -> Result<Shared, String> {
+    let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let cut = last_seconds.map_or(String::new(), |s| format!(", last {s}s"));
+    let target = dir.join(format!("{stem} ({}{cut}).mp4", level.name()));
+
+    let mut last_percent = -1;
+    let progress = |fraction: f64| {
+        // One event per percent is plenty for a progress bar.
+        let percent = (fraction * 100.0) as i32;
+        if percent != last_percent {
+            last_percent = percent;
+            let _ = app.emit("share-progress", fraction);
+        }
+    };
+    let (_, bytes) = iterum_engine::share(
+        &path,
+        &target,
+        &share_options(level, last_seconds),
+        progress,
+    )
+    .map_err(|e| e.message())?;
+    clipboard::copy_file(&target)
+        .map_err(|e| format!("Saved, but couldn't copy it: {}", e.message()))?;
+    Ok(Shared {
+        path: target,
+        bytes,
+    })
+}
+
+#[tauri::command]
+pub fn open_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_folder(app: AppHandle, state: State<'_, App>) -> Result<(), String> {
+    let dir = lock(&state.settings).output_dir.clone();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn reveal_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|e| e.to_string())
+}
+
+/// True for files this app wrote: an mp4 in the output folder or its Shared folder. Keeps the
+/// delete and rename commands from being pointed at anything else.
+fn is_clip(state: &State<'_, App>, path: &Path) -> bool {
+    let dir = lock(&state.settings).output_dir.clone();
+    let parent = path.parent();
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+        && (parent == Some(dir.as_path()) || parent == Some(dir.join(SHARED_DIR).as_path()))
+}
+
+/// Moves a clip to the Recycle Bin.
+#[tauri::command(async)]
+pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    // The path list is double-null-terminated.
+    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    match unsafe { SHFileOperationW(&mut operation) } {
+        0 => Ok(()),
+        code => Err(format!("Couldn't delete it (error {code})")),
+    }
+}
+
+/// Renames a clip, keeping it in its folder. Returns the new path.
+#[tauri::command(async)]
+pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result<PathBuf, String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let name = name.trim().trim_end_matches('.');
+    let invalid = |c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c);
+    if name.is_empty() || name.chars().any(invalid) {
+        return Err(r#"A name can't be empty or contain < > : " / \ | ? *"#.into());
+    }
+    let target = path.with_file_name(format!("{name}.mp4"));
+    if target == path {
+        return Ok(path);
+    }
+    if target.exists() {
+        return Err("A clip with that name already exists".into());
+    }
+    std::fs::rename(&path, &target).map_err(|e| e.to_string())?;
+    Ok(target)
+}

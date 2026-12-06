@@ -1,9 +1,10 @@
 <script lang="ts">
   import ClipCard from "./ClipCard.svelte";
   import ClipTable from "./ClipTable.svelte";
+  import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import { fileSize, openFolder, type Clip } from "./api";
-  import { isRecording, savedView, saveView, type ClipView } from "./clipStore.svelte";
+  import { savedView, saveView, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -12,7 +13,7 @@
   }
   let { clips, folder, saveKey }: Props = $props();
 
-  type Filter = "all" | "replays" | "recordings";
+  type Filter = "all" | "replays" | "recordings" | "shared";
   let filter = $state<Filter>("all");
 
   let view = $state<ClipView>(savedView());
@@ -29,14 +30,14 @@
   }
   const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 
-  const counts = $derived({
-    all: clips.length,
-    replays: clips.filter((c) => !isRecording(c)).length,
-    recordings: clips.filter(isRecording).length,
+  // Shared copies are duplicates of clips already listed, so All leaves them out.
+  const sets = $derived({
+    all: clips.filter((c) => c.kind !== "shared"),
+    replays: clips.filter((c) => c.kind === "replay"),
+    recordings: clips.filter((c) => c.kind === "recording"),
+    shared: clips.filter((c) => c.kind === "shared"),
   });
-  const shown = $derived(
-    filter === "all" ? clips : clips.filter((c) => isRecording(c) === (filter === "recordings")),
-  );
+  const shown = $derived(sets[filter]);
   const groups = $derived.by(() => {
     const byDay = new Map<string, Clip[]>();
     for (const clip of shown) {
@@ -51,10 +52,12 @@
     { value: "all", label: "All" },
     { value: "replays", label: "Replays" },
     { value: "recordings", label: "Recordings" },
+    { value: "shared", label: "Shared" },
   ];
 </script>
 
 <ShareDialog />
+<RenameDialog />
 
 {#if clips.length === 0}
   <div class="empty">
@@ -66,7 +69,7 @@
     <div class="filters" role="radiogroup" aria-label="Show">
       {#each filters as f}
         <button role="radio" aria-checked={filter === f.value} onclick={() => (filter = f.value)}>
-          {f.label} <span class="count numeric">{counts[f.value]}</span>
+          {f.label} <span class="count numeric">{sets[f.value].length}</span>
         </button>
       {/each}
     </div>
@@ -78,7 +81,7 @@
   </header>
 
   {#if shown.length === 0}
-    <p class="none">No {filter} yet.</p>
+    <p class="none">Nothing here yet</p>
   {:else if view === "details"}
     <ClipTable clips={shown} />
   {:else}
@@ -100,9 +103,10 @@
 <style>
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.6rem 1rem;
     margin-bottom: 1.25rem;
   }
 
@@ -111,6 +115,7 @@
     gap: 0.4rem;
   }
   .filters button {
+    white-space: nowrap;
     padding: 0.3rem 0.75rem;
     border: 1px solid var(--line);
     border-radius: 999px;
@@ -128,6 +133,7 @@
   }
 
   .views {
+    flex: none;
     display: flex;
     border: 1px solid var(--line);
     border-radius: 6px;

@@ -1,4 +1,6 @@
-use windows::core::{factory, Interface, Result, HSTRING};
+use windows::core::{factory, Error, Interface, Result, HSTRING};
+
+use crate::source::{self, CaptureTarget};
 use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::TimeSpan;
 use windows::Graphics::Capture::{
@@ -9,9 +11,8 @@ use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
@@ -32,19 +33,25 @@ impl Drop for Frame {
     }
 }
 
-/// Pull-based monitor capture: the encoder clock asks for the newest frame on every tick.
-pub struct MonitorCapture {
+/// Pull-based capture of a monitor or window: the encoder clock asks for the newest frame on
+/// every tick.
+pub struct ScreenCapture {
     device: IDirect3DDevice,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
 }
 
-impl MonitorCapture {
-    pub fn primary(device: &IDirect3DDevice, cursor: bool, fps: u32) -> Result<Self> {
-        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+impl ScreenCapture {
+    pub fn new(device: &IDirect3DDevice, target: CaptureTarget, cursor: bool, fps: u32) -> Result<Self> {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
+        let item: GraphicsCaptureItem = match target {
+            CaptureTarget::Monitor(index) => {
+                let monitor = source::monitor_handle(index).ok_or_else(|| Error::new(E_FAIL, "no monitor"))?;
+                unsafe { interop.CreateForMonitor(monitor)? }
+            }
+            CaptureTarget::Window(hwnd) => unsafe { interop.CreateForWindow(HWND(hwnd as _))? },
+        };
         let size = item.Size()?;
 
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, BUFFERS, size)?;
@@ -112,7 +119,7 @@ impl MonitorCapture {
     }
 }
 
-impl Drop for MonitorCapture {
+impl Drop for ScreenCapture {
     fn drop(&mut self) {
         let _ = self.session.Close();
         let _ = self.pool.Close();

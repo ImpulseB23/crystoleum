@@ -9,7 +9,24 @@ export interface Hotkeys {
   toggleMic: string;
 }
 
+/** What gets captured: a monitor, or one program's window. */
+export type Source = { kind: "screen"; monitor: number } | { kind: "window"; exe: string; title: string };
+
+export interface Sources {
+  monitors: { index: number; width: number; height: number; primary: boolean }[];
+  windows: { exe: string; title: string }[];
+}
+
+export type Action = "saveReplay" | "toggleRecording" | "toggleMic";
+
+export interface HotkeyError {
+  action: Action;
+  keys: string;
+  message: string;
+}
+
 export interface Settings {
+  source: Source;
   replayEnabled: boolean;
   replaySeconds: number;
   quality: Quality;
@@ -22,6 +39,8 @@ export interface Settings {
   separateTracks: boolean;
   outputDir: string;
   hotkeys: Hotkeys;
+  welcomed: boolean;
+  trayNoticeShown: boolean;
 }
 
 export interface Status {
@@ -31,6 +50,10 @@ export interface Status {
   bufferedSeconds: number;
   /** Size of the file that saving the replay right now would write. */
   bufferedBytes: number;
+  /** The memory limit, not the chosen length, is deciding how much replay is kept. */
+  replayLimited: boolean;
+  /** Program whose window capture is waiting for. */
+  waiting: string | null;
   video: { encoder: string; width: number; height: number; fps: number } | null;
   error: string | null;
 }
@@ -58,12 +81,15 @@ export interface AppState {
   settings: Settings;
   status: Status;
   quality: QualityInfo;
-  hotkeyErrors: string[];
+  hotkeyErrors: HotkeyError[];
 }
+
+export type ClipKind = "replay" | "recording" | "shared";
 
 export interface Clip {
   name: string;
   path: string;
+  kind: ClipKind;
   bytes: number;
   modified: number;
 }
@@ -85,6 +111,9 @@ export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
 export const openFolder = () => invoke<void>("open_folder");
+export const listSources = () => invoke<Sources>("list_sources");
+export const deleteClip = (path: string) => invoke<void>("delete_clip", { path });
+export const renameClip = (path: string, name: string) => invoke<string>("rename_clip", { path, name });
 
 /** What a shared copy of a clip would be. */
 export interface ShareInfo {

@@ -46,5 +46,11 @@ export function whenVisible(node: HTMLElement, load: () => void) {
   return () => observer.disconnect();
 }
 
-export const isRecording = (clip: Clip) => clip.name.includes("Recording");
-export const kindOf = (clip: Clip) => (isRecording(clip) ? "Recording" : "Replay");
+const kinds = { replay: "Replay", recording: "Recording", shared: "Shared" } as const;
+export const kindOf = (clip: Clip) => kinds[clip.kind];
+
+/** `version` is bumped whenever a clip is renamed or deleted, so lists reload. */
+export const library = $state<{ version: number; failure: string | null }>({ version: 0, failure: null });
+
+/** The clip the rename dialog is open for. */
+export const rename = $state<{ clip: Clip | null }>({ clip: null });

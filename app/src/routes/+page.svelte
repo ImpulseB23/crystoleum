@@ -10,6 +10,7 @@
     getState,
     megabytes,
     listClips,
+    span,
     onFailed,
     onSaved,
     onState,
@@ -21,6 +22,7 @@
     type Clip,
     type Settings,
   } from "$lib/api";
+  import { library } from "$lib/clipStore.svelte";
 
   let app = $state<AppState | null>(null);
   let clips = $state<Clip[]>([]);
@@ -41,6 +43,21 @@
     if (systemAudio && microphone) return `Desktop, ${mic}`;
     if (systemAudio) return "Desktop";
     return microphone ? mic : "Off";
+  });
+
+  // A shortcut is only advertised if it actually registered.
+  const saveKeyError = $derived(app?.hotkeyErrors.find((e) => e.action === "saveReplay"));
+  const saveKey = $derived(app && !saveKeyError ? app.settings.hotkeys.saveReplay : "");
+
+  // Reload after a clip is renamed or deleted.
+  $effect(() => {
+    if (library.version > 0) listClips().then((list) => (clips = list));
+  });
+  $effect(() => {
+    if (library.failure) {
+      say(library.failure, true);
+      library.failure = null;
+    }
   });
 
   function say(text: string, failed = false) {
@@ -100,6 +117,21 @@
 
 {#if app}
   {@const { settings, status } = app}
+  {#if !settings.welcomed}
+    <div class="welcome" role="dialog" aria-labelledby="welcome-title">
+      <div>
+        <h2 id="welcome-title">Instant replay is on</h2>
+        <p>
+          Iterum keeps the last {span(settings.replaySeconds)} of your screen in memory. Nothing is saved
+          until you save a replay.
+        </p>
+        <div class="choices">
+          <button onclick={() => change({ ...settings, welcomed: true, replayEnabled: false })}>Turn off</button>
+          <button class="primary" onclick={() => change({ ...settings, welcomed: true })}>OK</button>
+        </div>
+      </div>
+    </div>
+  {/if}
   <main>
     <aside>
       <h1>Iterum</h1>
@@ -109,6 +141,8 @@
         buffered={status.bufferedSeconds}
         bytes={status.bufferedBytes}
         capturing={status.capturing && settings.replayEnabled}
+        waiting={status.waiting}
+        limited={status.replayLimited}
         {busy}
         onsave={() => run(saveReplay)}
         onlength={(replaySeconds) => change({ ...settings, replaySeconds })}
@@ -144,11 +178,15 @@
         </dl>
       {/if}
 
-      <p class="status" class:failed={message?.failed || status.error} role="status">
+      <p class="status" class:failed={message?.failed || status.error || saveKeyError} role="status">
         {#if message}
           {message.text}
         {:else if status.error}
           Capture failed: {status.error}
+        {:else if saveKeyError}
+          <button class="link" onclick={() => (view = "settings")}>
+            {saveKeyError.keys}: {saveKeyError.message.toLowerCase()}
+          </button>
         {/if}
       </p>
     </aside>
@@ -163,7 +201,7 @@
       </nav>
       <div class="scroll">
         {#if view === "clips"}
-          <Clips {clips} folder={settings.outputDir} saveKey={settings.hotkeys.saveReplay} />
+          <Clips {clips} folder={settings.outputDir} {saveKey} />
         {:else if view === "capture"}
           <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
         {:else}
@@ -252,6 +290,58 @@
   }
   dd {
     margin: 0;
+  }
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .welcome {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    place-items: center;
+    background: rgb(13 10 16 / 0.7);
+  }
+  .welcome > div {
+    width: min(26rem, calc(100vw - 3rem));
+    padding: 1.5rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  .welcome h2 {
+    margin-bottom: 0.5rem;
+    font-size: var(--step-2);
+    font-weight: 600;
+  }
+  .welcome p {
+    color: var(--dim);
+  }
+  .choices {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1.25rem;
+  }
+  .choices button {
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+  }
+  .choices .primary {
+    border-color: var(--amber);
+    background: var(--amber);
+    color: var(--ink);
+    font-weight: 600;
   }
 
   .status {

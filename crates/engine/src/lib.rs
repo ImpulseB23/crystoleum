@@ -7,6 +7,7 @@ mod mux;
 mod pipeline;
 mod session;
 mod share;
+mod source;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -23,10 +24,12 @@ pub use audio::AudioSource;
 pub use encoder::RateControl;
 pub use pipeline::output_size;
 pub use session::Session;
+pub use source::{monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
 pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
 
 #[derive(Clone)]
 pub struct CaptureOptions {
+    pub target: CaptureTarget,
     pub fps: u32,
     /// Output height in lines; the width follows the monitor's aspect ratio. `None` or anything
     /// taller than the monitor records at native resolution.

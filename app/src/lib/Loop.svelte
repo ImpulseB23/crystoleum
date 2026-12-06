@@ -8,12 +8,16 @@
     /** Size of what's held, in bytes. */
     bytes: number;
     capturing: boolean;
+    /** Program whose window capture is waiting for, if any. */
+    waiting: string | null;
+    /** The memory limit is holding the replay below its set length. */
+    limited: boolean;
     busy: boolean;
     onsave: () => void;
     /** Called when the knob settles on a new replay length. */
     onlength: (seconds: number) => Promise<void>;
   }
-  let { seconds, buffered, bytes, capturing, busy, onsave, onlength }: Props = $props();
+  let { seconds, buffered, bytes, capturing, waiting, limited, busy, onsave, onlength }: Props = $props();
 
   // The knob sweeps three quarters of a circle, open at the bottom, like a volume dial.
   const CENTER = 160;
@@ -159,10 +163,14 @@
     <circle class="handle" cx={handle.x} cy={handle.y} r="9" />
     <text class="end" x={point(START).x - 4} y="300" text-anchor="middle">15s</text>
     <text class="end" x={point(START + SWEEP).x + 4} y="300" text-anchor="middle">20m</text>
+    <text class="end" x="160" y="300" text-anchor="middle">Replay length</text>
   </svg>
 
   <button class="save" disabled={!capturing || busy || preview !== null} onclick={onsave}>
-    {#if !capturing}
+    {#if waiting}
+      <span class="verb">Waiting for</span>
+      <span class="program">{waiting}</span>
+    {:else if !capturing}
       <span class="verb">Replay off</span>
     {:else if preview !== null}
       <span class="verb">Replay length</span>
@@ -170,7 +178,7 @@
     {:else}
       <span class="verb">Save replay</span>
       <span class="length numeric">{clock(held)}</span>
-      <span class="of numeric">{fileSize(bytes)}</span>
+      <span class="of numeric">{fileSize(bytes)}{limited ? ", memory limit" : ""}</span>
     {/if}
   </button>
 </div>
@@ -291,6 +299,14 @@
     font-variation-settings: "wdth" 82;
     line-height: 1;
     letter-spacing: -0.02em;
+  }
+  .program {
+    max-width: 80%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--step-1);
+    font-weight: 600;
   }
   .of {
     margin-top: 0.3rem;
