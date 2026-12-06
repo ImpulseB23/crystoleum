@@ -185,6 +185,12 @@ impl Session {
         lock(&self.state).ring.span().map_or(Duration::ZERO, |(start, end)| ticks(end - start))
     }
 
+    /// Changes how much is kept for instant replay without interrupting capture. A longer
+    /// length fills up from what's already held; a shorter one drops the oldest part.
+    pub fn set_replay_length(&self, replay: Duration) {
+        lock(&self.state).ring.set_length(replay);
+    }
+
     pub fn is_recording(&self) -> bool {
         lock(&self.state).recording.is_some()
     }
@@ -264,6 +270,11 @@ impl Ring {
         }
     }
 
+    fn set_length(&mut self, length: Duration) {
+        self.length = (length.as_nanos() / 100) as i64;
+        self.trim();
+    }
+
     fn push(&mut self, packet: Packet) {
         let Track::Audio(track) = packet.track else {
             return self.push_video(packet);
@@ -275,8 +286,16 @@ impl Ring {
     }
 
     fn push_video(&mut self, packet: Packet) {
-        let end = packet.time + packet.duration;
         self.video.push_back(packet);
+        self.trim();
+    }
+
+    /// Drops everything older than the configured length, on a keyframe boundary.
+    fn trim(&mut self) {
+        let Some(last) = self.video.back() else {
+            return;
+        };
+        let end = last.time + last.duration;
         // Drop the oldest GOP whenever the next one alone still covers the full length.
         while let Some(next) = self
             .video
@@ -443,6 +462,24 @@ mod tests {
         assert_eq!(clip.packets[0].track, Track::Video);
         assert!(clip.packets.windows(2).all(|w| w[0].time <= w[1].time));
         assert!(clip.packets.iter().all(|p| p.time >= clip.base));
+    }
+
+    #[test]
+    fn length_can_change_while_running() {
+        let mut ring = Ring::new(Duration::from_secs(5));
+        for i in 0..80 {
+            ring.push(video(i));
+        }
+        assert_eq!(span(&ring), (3 * SEC, 8 * SEC));
+        // Shorter: trimmed at once, still on a keyframe.
+        ring.set_length(Duration::from_secs(2));
+        assert_eq!(span(&ring), (6 * SEC, 8 * SEC));
+        // Longer: nothing is lost, it just keeps more from here on.
+        ring.set_length(Duration::from_secs(10));
+        for i in 80..200 {
+            ring.push(video(i));
+        }
+        assert_eq!(span(&ring), (10 * SEC, 20 * SEC));
     }
 
     #[test]

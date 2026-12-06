@@ -1,6 +1,6 @@
 <script lang="ts">
   import HotkeyInput from "./HotkeyInput.svelte";
-  import { span, type Quality, type QualityInfo, type Settings } from "./api";
+  import { replayLengths, span, type Quality, type QualityInfo, type Settings } from "./api";
 
   interface Props {
     settings: Settings;
@@ -11,8 +11,8 @@
   }
   let { settings, quality, recording, hotkeyErrors, onchange }: Props = $props();
 
-  const lengths = [15, 30, 60, 120, 300, 600, 1200];
   const choices: { value: Quality; label: string }[] = [
+    { value: "low", label: "Low" },
     { value: "medium", label: "Medium" },
     { value: "high", label: "High" },
     { value: "ultra", label: "Ultra" },
@@ -50,7 +50,7 @@
     <label class="row">
       <span>
         Keep the last few minutes ready to save
-        <small>Changing video or audio settings empties what's been kept so far.</small>
+        <small>Changing quality or audio settings empties what's been kept so far.</small>
       </span>
       <input
         type="checkbox"
@@ -67,7 +67,7 @@
         disabled={recording || !settings.replayEnabled}
         onchange={(e) => set("replaySeconds", Number(e.currentTarget.value))}
       >
-        {#each lengths as seconds}
+        {#each replayLengths as seconds}
           <option value={seconds}>{span(seconds)}</option>
         {/each}
       </select>
@@ -283,7 +283,7 @@
 
   .presets {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 0.6rem;
     padding: 0.6rem 0 0.9rem;
     border-bottom: 1px solid var(--line);

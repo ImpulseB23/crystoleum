@@ -50,6 +50,7 @@ struct Snapshot {
 struct QualityInfo {
     screen_width: u32,
     screen_height: u32,
+    low: Video,
     medium: Video,
     high: Video,
     ultra: Video,
@@ -81,6 +82,7 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         quality: QualityInfo {
             screen_width: screen.0,
             screen_height: screen.1,
+            low: video(Quality::Low),
             medium: video(Quality::Medium),
             high: video(Quality::High),
             ultra: video(Quality::Ultra),
@@ -254,6 +256,8 @@ fn set_settings(
 
     if old.capture_differs(&new) {
         lock(&state.capture).apply(&new, screen(&app));
+    } else if old.replay_seconds != new.replay_seconds {
+        lock(&state.capture).set_replay_length(&new);
     }
     if old.hotkeys != new.hotkeys {
         register_hotkeys(&app);

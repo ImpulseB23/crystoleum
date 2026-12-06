@@ -90,6 +90,13 @@ impl Capture {
         }
     }
 
+    /// Applies a new replay length to the running session, keeping what's already buffered.
+    pub fn set_replay_length(&self, settings: &Settings) {
+        if let Some(session) = self.session.as_ref().filter(|_| settings.replay_enabled) {
+            session.set_replay_length(Duration::from_secs(settings.replay_seconds as u64));
+        }
+    }
+
     pub fn save_replay(&self, settings: &Settings) -> Result<Saved, String> {
         let session = self.session.as_ref().ok_or("Instant replay is off")?;
         let path = output_path(&settings.output_dir, "Replay")?;

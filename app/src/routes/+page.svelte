@@ -106,10 +106,11 @@
         seconds={settings.replaySeconds}
         buffered={status.bufferedSeconds}
         capturing={status.capturing && settings.replayEnabled}
-        recording={status.recording}
         {busy}
         onsave={() => run(saveReplay)}
+        onlength={(replaySeconds) => change({ ...settings, replaySeconds })}
       />
+      <p class="hint">Turn the ring to change how much is kept.</p>
 
       <div class="controls">
         <button class="record" class:on={status.recording} disabled={busy} onclick={() => run(toggleRecording)}>
@@ -197,6 +198,13 @@
     font-weight: 700;
     font-variation-settings: "wdth" 80;
     letter-spacing: 0.01em;
+  }
+
+  .hint {
+    margin-top: -0.9rem;
+    text-align: center;
+    font-size: var(--step--1);
+    color: var(--dim);
   }
 
   .controls {

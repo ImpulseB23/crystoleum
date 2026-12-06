@@ -1,61 +1,176 @@
 <script lang="ts">
-  import { clock } from "./api";
+  import { clock, replayLengths, span } from "./api";
 
   interface Props {
     seconds: number;
     /** How much is held right now; grows to `seconds` after capture starts. */
     buffered: number;
     capturing: boolean;
-    recording: boolean;
     busy: boolean;
     onsave: () => void;
+    /** Called when the knob settles on a new replay length. */
+    onlength: (seconds: number) => Promise<void>;
   }
-  let { seconds, buffered, capturing, recording, busy, onsave }: Props = $props();
+  let { seconds, buffered, capturing, busy, onsave, onlength }: Props = $props();
 
+  // The knob sweeps three quarters of a circle, open at the bottom, like a volume dial.
+  const CENTER = 160;
+  const RADIUS = 146;
+  const START = 135;
+  const SWEEP = 270;
+  const stops = replayLengths;
+
+  /** Length under the pointer while turning, before it's applied. */
+  let preview = $state<number | null>(null);
+  let dragging = $state(false);
+  let settle: ReturnType<typeof setTimeout> | undefined;
+
+  const selected = $derived(preview ?? seconds);
+  const index = $derived(nearest(selected));
   const held = $derived(Math.min(buffered, seconds));
 
-  // One tick per ten seconds of buffer, capped so long buffers stay readable.
-  const ticks = $derived(Math.min(72, Math.max(6, Math.round(seconds / 10))));
-  const marks = $derived(
-    Array.from({ length: ticks }, (_, i) => {
-      const angle = (i / ticks) * Math.PI * 2 - Math.PI / 2;
-      const major = i % 6 === 0;
-      const inner = major ? 132 : 138;
-      return {
-        x1: 160 + Math.cos(angle) * inner,
-        y1: 160 + Math.sin(angle) * inner,
-        x2: 160 + Math.cos(angle) * 148,
-        y2: 160 + Math.sin(angle) * 148,
-        major,
-        // Ticks light up clockwise as the buffer fills.
-        held: i < Math.round((held / seconds) * ticks),
-      };
-    }),
+  function nearest(length: number): number {
+    let best = 0;
+    for (let i = 1; i < stops.length; i++) {
+      if (Math.abs(stops[i] - length) < Math.abs(stops[best] - length)) best = i;
+    }
+    return best;
+  }
+
+  const angleOf = (i: number) => START + (SWEEP * i) / (stops.length - 1);
+
+  function point(degrees: number, radius = RADIUS) {
+    const radians = (degrees * Math.PI) / 180;
+    return { x: CENTER + Math.cos(radians) * radius, y: CENTER + Math.sin(radians) * radius };
+  }
+
+  function arc(from: number, to: number): string {
+    const a = point(from);
+    const b = point(to);
+    return `M ${a.x} ${a.y} A ${RADIUS} ${RADIUS} 0 ${to - from > 180 ? 1 : 0} 1 ${b.x} ${b.y}`;
+  }
+
+  const handle = $derived(point(angleOf(index)));
+  const ticks = $derived(
+    stops.map((_, i) => ({
+      outer: point(angleOf(i), RADIUS - 8),
+      inner: point(angleOf(i), RADIUS - 16),
+      lit: i <= index,
+    })),
   );
+  // The bright arc is what's buffered, as a share of the selected length.
+  const filled = $derived(START + (angleOf(index) - START) * (preview === null ? held / seconds : 0));
+
+  function indexAt(event: PointerEvent, element: Element): number {
+    const box = element.getBoundingClientRect();
+    const dx = event.clientX - (box.left + box.width / 2);
+    const dy = event.clientY - (box.top + box.height / 2);
+    let turn = ((Math.atan2(dy, dx) * 180) / Math.PI - START + 360) % 360;
+    // In the gap at the bottom, stick to whichever end is closer.
+    if (turn > SWEEP) turn = turn < SWEEP + (360 - SWEEP) / 2 ? SWEEP : 0;
+    return Math.round((turn / SWEEP) * (stops.length - 1));
+  }
+
+  async function apply() {
+    clearTimeout(settle);
+    const next = preview;
+    if (next !== null && next !== seconds) await onlength(next);
+    preview = null;
+  }
+
+  function down(event: PointerEvent) {
+    // The save button in the middle keeps its own clicks.
+    if (!capturing || (event.target as Element).closest("button")) return;
+    const dial = event.currentTarget as HTMLElement;
+    dial.setPointerCapture(event.pointerId);
+    dragging = true;
+    preview = stops[indexAt(event, dial)];
+  }
+
+  function move(event: PointerEvent) {
+    if (dragging) preview = stops[indexAt(event, event.currentTarget as HTMLElement)];
+  }
+
+  function up() {
+    if (!dragging) return;
+    dragging = false;
+    apply();
+  }
+
+  /** One stop up or down, applied once the turning pauses. */
+  function nudge(steps: number) {
+    if (!capturing) return;
+    preview = stops[Math.max(0, Math.min(stops.length - 1, index + steps))];
+    clearTimeout(settle);
+    settle = setTimeout(apply, 350);
+  }
+
+  function wheel(event: WheelEvent) {
+    event.preventDefault();
+    nudge(event.deltaY < 0 ? 1 : -1);
+  }
+
+  function key(event: KeyboardEvent) {
+    const steps: Record<string, number> = {
+      ArrowUp: 1,
+      ArrowRight: 1,
+      ArrowDown: -1,
+      ArrowLeft: -1,
+      Home: -stops.length,
+      End: stops.length,
+    };
+    if (event.key in steps && event.target === event.currentTarget) {
+      event.preventDefault();
+      nudge(steps[event.key]);
+    }
+  }
 </script>
 
-<div class="loop" class:off={!capturing} class:recording>
+<div
+  class="loop"
+  class:off={!capturing}
+  class:dragging
+  role="slider"
+  tabindex={capturing ? 0 : -1}
+  aria-label="Replay length"
+  aria-valuemin={0}
+  aria-valuemax={stops.length - 1}
+  aria-valuenow={index}
+  aria-valuetext={span(selected)}
+  aria-disabled={!capturing}
+  onpointerdown={down}
+  onpointermove={move}
+  onpointerup={up}
+  onpointercancel={up}
+  onwheel={wheel}
+  onkeydown={key}
+>
   <svg viewBox="0 0 320 320" aria-hidden="true">
-    <circle class="track" cx="160" cy="160" r="148" />
-    {#each marks as m}
-      <line class:major={m.major} class:held={m.held} x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} />
-    {/each}
-    {#if capturing}
-      <g class="head">
-        <circle cx="160" cy="12" r="5" />
-      </g>
+    <path class="track" d={arc(START, START + SWEEP)} />
+    <path class="chosen" d={arc(START, angleOf(index) + 0.01)} />
+    {#if filled > START + 0.5}
+      <path class="filled" d={arc(START, filled)} />
     {/if}
+    {#each ticks as t}
+      <line class:lit={t.lit} x1={t.inner.x} y1={t.inner.y} x2={t.outer.x} y2={t.outer.y} />
+    {/each}
+    <circle class="handle" cx={handle.x} cy={handle.y} r="9" />
+    <text class="end" x={point(START).x - 4} y="300" text-anchor="middle">15s</text>
+    <text class="end" x={point(START + SWEEP).x + 4} y="300" text-anchor="middle">20m</text>
   </svg>
 
-  <button class="save" disabled={!capturing || busy} onclick={onsave}>
-    {#if capturing}
+  <button class="save" disabled={!capturing || busy || preview !== null} onclick={onsave}>
+    {#if !capturing}
+      <span class="verb">Instant replay is off</span>
+    {:else if preview !== null}
+      <span class="verb">Keep the last</span>
+      <span class="length numeric">{clock(preview)}</span>
+    {:else}
       <span class="verb">Save the last</span>
       <span class="length numeric">{clock(held)}</span>
       {#if held < seconds - 1}
         <span class="of numeric">filling to {clock(seconds)}</span>
       {/if}
-    {:else}
-      <span class="verb">Instant replay is off</span>
     {/if}
   </button>
 </div>
@@ -66,6 +181,15 @@
     width: min(100%, 300px);
     aspect-ratio: 1;
     margin: 0 auto;
+    border-radius: 50%;
+    cursor: grab;
+    touch-action: none;
+  }
+  .loop.dragging {
+    cursor: grabbing;
+  }
+  .loop.off {
+    cursor: default;
   }
 
   svg {
@@ -75,47 +199,63 @@
     height: 100%;
   }
 
-  .track {
+  path {
     fill: none;
+    stroke-linecap: round;
+  }
+  .track {
     stroke: var(--line);
-    stroke-width: 1;
+    stroke-width: 4;
+  }
+  .chosen {
+    stroke: var(--amber);
+    stroke-width: 4;
+    opacity: 0.3;
+  }
+  .filled {
+    stroke: var(--amber);
+    stroke-width: 4;
   }
 
   line {
     stroke: var(--dim);
     stroke-width: 2;
     stroke-linecap: round;
-    opacity: 0.3;
-    transition:
-      stroke 300ms,
-      opacity 300ms;
+    opacity: 0.35;
   }
-  line.held {
+  line.lit {
     stroke: var(--amber);
-    opacity: 0.55;
-  }
-  line.held.major {
-    opacity: 1;
+    opacity: 0.9;
   }
 
-  .head {
+  .handle {
+    fill: var(--surface);
+    stroke: var(--amber);
+    stroke-width: 3;
+  }
+  .loop:hover .handle,
+  .dragging .handle {
     fill: var(--amber);
-    transform-origin: 160px 160px;
-    animation: orbit 12s linear infinite;
-  }
-  .recording .head {
-    fill: var(--coral);
   }
 
-  .of {
-    margin-top: 0.3rem;
-    font-size: var(--step--1);
-    color: var(--dim);
+  .end {
+    fill: var(--dim);
+    font-size: 11px;
+  }
+
+  .off .chosen,
+  .off .filled,
+  .off .handle {
+    display: none;
+  }
+  .off line.lit {
+    stroke: var(--dim);
+    opacity: 0.35;
   }
 
   .save {
     position: absolute;
-    inset: 13%;
+    inset: 16%;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -123,7 +263,7 @@
     gap: 2px;
     border: 1px solid var(--line);
     border-radius: 50%;
-    background: var(--surface);
+    background: var(--ink);
     transition:
       background 120ms,
       transform 120ms;
@@ -135,7 +275,9 @@
     transform: scale(0.98);
   }
   .save:disabled {
-    cursor: default;
+    cursor: inherit;
+  }
+  .off .save {
     color: var(--dim);
   }
 
@@ -150,15 +292,9 @@
     line-height: 1;
     letter-spacing: -0.02em;
   }
-
-  @keyframes orbit {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .head {
-      animation: none;
-    }
+  .of {
+    margin-top: 0.3rem;
+    font-size: var(--step--1);
+    color: var(--dim);
   }
 </style>

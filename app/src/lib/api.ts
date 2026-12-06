@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type Quality = "medium" | "high" | "ultra" | "custom";
+export type Quality = "low" | "medium" | "high" | "ultra" | "custom";
 
 export interface Hotkeys {
   saveReplay: string;
@@ -44,6 +44,7 @@ export interface Video {
 export interface QualityInfo {
   screenWidth: number;
   screenHeight: number;
+  low: Video;
   medium: Video;
   high: Video;
   ultra: Video;
@@ -69,6 +70,9 @@ export interface Saved {
   path: string;
   seconds: number;
 }
+
+/** Replay lengths the knob and the settings list offer, in seconds. */
+export const replayLengths = [15, 30, 60, 120, 180, 300, 600, 900, 1200];
 
 export const getState = () => invoke<AppState>("get_state");
 export const setSettings = (settings: Settings) => invoke<AppState>("set_settings", { settings });

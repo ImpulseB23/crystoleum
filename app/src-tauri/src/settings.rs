@@ -25,6 +25,7 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
+    Low,
     Medium,
     High,
     Ultra,
@@ -105,8 +106,9 @@ impl Quality {
     pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
         // (lines or 0 for the screen's own, fps, quantizer floor, Mbps at 1440p60)
         let (lines, fps, qp, mbps_1440p60) = match self {
-            Self::Medium => (1080, 60, 26, 20),
-            Self::High => (0, 60, 22, 35),
+            Self::Low => (720, 30, 26, 20),
+            Self::Medium => (1080, 30, 24, 28),
+            Self::High => (1080, 60, 22, 35),
             Self::Ultra => (0, 60, 18, 50),
             Self::Custom => (custom.resolution, custom.fps, 20, 0),
         };
@@ -182,7 +184,7 @@ impl Settings {
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                (s.replay_enabled, s.replay_seconds, s.quality),
+                (s.replay_enabled, s.quality),
                 // Custom values only matter while Custom is selected.
                 (s.quality == Quality::Custom).then_some(s.custom),
                 (
@@ -245,8 +247,9 @@ mod tests {
             let v = q.video(QHD, &custom);
             (v.width, v.height, v.fps, v.mbps)
         };
-        assert_eq!(v(Quality::Medium), (1920, 1080, 60, 11));
-        assert_eq!(v(Quality::High), (2560, 1440, 60, 35));
+        assert_eq!(v(Quality::Low), (1280, 720, 30, 5));
+        assert_eq!(v(Quality::Medium), (1920, 1080, 30, 8));
+        assert_eq!(v(Quality::High), (1920, 1080, 60, 20));
         assert_eq!(v(Quality::Ultra), (2560, 1440, 60, 50));
     }
 
@@ -282,6 +285,8 @@ mod tests {
         b.output_dir = "D:/clips".into();
         // Custom values don't matter while a preset is selected.
         b.custom.bitrate_mbps = 80;
+        // The replay length is applied to the running session.
+        b.replay_seconds = 600;
         assert!(!a.capture_differs(&b));
         b.quality = Quality::Custom;
         assert!(a.capture_differs(&b));
