@@ -41,6 +41,7 @@ enum Action {
     ToggleRecording,
     ToggleMic,
     ToggleDesktopAudio,
+    Screenshot,
 }
 
 #[derive(Clone, Serialize)]
@@ -172,6 +173,16 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             };
             Ok((text.to_string(), Tone::Info, None))
         }
+        Action::Screenshot => {
+            // Only finding the target needs the capture lock; taking the picture doesn't.
+            let target = lock(&state.capture).screenshot_target(&settings);
+            target.and_then(|(target, path)| {
+                iterum_engine::screenshot(target, settings.cursor, &path)
+                    .map_err(|e| e.message())?;
+                let _ = app.emit("screenshot", &path);
+                Ok(("Screenshot saved".to_string(), Tone::Info, None))
+            })
+        }
         Action::ToggleDesktopAudio => {
             let muted = lock(&state.capture).toggle_desktop_audio();
             let text = if muted {
@@ -219,6 +230,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.save_replay, Action::SaveReplay),
         (hotkeys.toggle_recording, Action::ToggleRecording),
         (hotkeys.toggle_mic, Action::ToggleMic),
+        (hotkeys.screenshot, Action::Screenshot),
     ] {
         if keys.trim().is_empty() {
             continue;
@@ -258,6 +270,7 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--save-replay" => Some(Action::SaveReplay),
         "--toggle-recording" => Some(Action::ToggleRecording),
         "--toggle-mic" => Some(Action::ToggleMic),
+        "--screenshot" => Some(Action::Screenshot),
         "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
         _ => None,
     })
@@ -349,6 +362,11 @@ fn toggle_recording(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 fn toggle_mic(app: AppHandle) -> Result<(), String> {
     perform(&app, Action::ToggleMic)
+}
+
+#[tauri::command(async)]
+fn take_screenshot(app: AppHandle) -> Result<(), String> {
+    perform(&app, Action::Screenshot)
 }
 
 #[tauri::command(async)]
@@ -510,6 +528,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "save", "Save replay", true, None::<&str>)?,
             &MenuItem::with_id(app, "record", "Toggle recording", true, None::<&str>)?,
+            &MenuItem::with_id(app, "screenshot", "Take screenshot", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
@@ -525,6 +544,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 "quit" => return quit(app),
                 "save" => Action::SaveReplay,
                 "record" => Action::ToggleRecording,
+                "screenshot" => Action::Screenshot,
                 _ => return,
             };
             let app = app.clone();
@@ -575,6 +595,7 @@ pub fn run() {
             toggle_recording,
             toggle_mic,
             toggle_desktop_audio,
+            take_screenshot,
             list_sources,
             list_microphones,
             list_games,
@@ -591,6 +612,7 @@ pub fn run() {
             clips::open_folder,
             clips::delete_clip,
             clips::rename_clip,
+            clips::copy_clip,
         ])
         .setup(setup)
         .build(tauri::generate_context!())

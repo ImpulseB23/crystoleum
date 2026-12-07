@@ -137,6 +137,7 @@ pub struct Hotkeys {
     pub save_replay: String,
     pub toggle_recording: String,
     pub toggle_mic: String,
+    pub screenshot: String,
 }
 
 impl Default for Settings {
@@ -179,6 +180,7 @@ impl Default for Hotkeys {
             save_replay: "Ctrl+Alt+F10".into(),
             toggle_recording: "Ctrl+Alt+F9".into(),
             toggle_mic: "Ctrl+Alt+F8".into(),
+            screenshot: "Ctrl+Alt+F7".into(),
         }
     }
 }

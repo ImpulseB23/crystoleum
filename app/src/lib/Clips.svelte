@@ -25,7 +25,7 @@
     if (open && !clips.some((c) => c.path === open.path)) player.clip = null;
   });
 
-  type Filter = "all" | "replays" | "recordings" | "shared";
+  type Filter = "all" | "replays" | "recordings" | "screenshots" | "shared";
   let filter = $state<Filter>("all");
 
   let view = $state<ClipView>(savedView());
@@ -55,6 +55,7 @@
     all: ofGame.filter((c) => c.kind !== "shared"),
     replays: ofGame.filter((c) => c.kind === "replay"),
     recordings: ofGame.filter((c) => c.kind === "recording"),
+    screenshots: ofGame.filter((c) => c.kind === "screenshot"),
     shared: ofGame.filter((c) => c.kind === "shared"),
   });
   const shown = $derived(sets[filter]);
@@ -72,6 +73,7 @@
     { value: "all", label: "All" },
     { value: "replays", label: "Replays" },
     { value: "recordings", label: "Recordings" },
+    { value: "screenshots", label: "Screenshots" },
     { value: "shared", label: "Shared" },
   ];
 </script>

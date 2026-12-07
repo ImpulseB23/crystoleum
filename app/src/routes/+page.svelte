@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import FilmIcon from "@lucide/svelte/icons/film";
   import GamepadIcon from "@lucide/svelte/icons/gamepad-2";
+  import CameraIcon from "@lucide/svelte/icons/camera";
   import DriveIcon from "@lucide/svelte/icons/hard-drive";
   import MicIcon from "@lucide/svelte/icons/mic";
   import MicOffIcon from "@lucide/svelte/icons/mic-off";
@@ -28,9 +29,11 @@
     span,
     onFailed,
     onSaved,
+    onScreenshot,
     onState,
     saveReplay,
     setSettings,
+    takeScreenshot,
     toggleDesktopAudio,
     toggleMic,
     toggleRecording,
@@ -97,6 +100,12 @@
       library.failure = null;
     }
   });
+  $effect(() => {
+    if (library.notice) {
+      say(library.notice);
+      library.notice = null;
+    }
+  });
 
   function say(text: string, failed = false) {
     message = { text, failed };
@@ -143,6 +152,10 @@
       onSaved(async (saved) => {
         saves++;
         say(`Saved ${clock(saved.seconds)}`);
+        clips = await listClips();
+      }),
+      onScreenshot(async () => {
+        say("Screenshot saved");
         clips = await listClips();
       }),
       onFailed((text) => say(text, true)),
@@ -196,6 +209,9 @@
           {:else}
             Start recording
           {/if}
+        </button>
+        <button class="shot" aria-label="Take screenshot" title="Take screenshot" disabled={busy} onclick={() => run(takeScreenshot)}>
+          <CameraIcon size={18} />
         </button>
       </div>
 

@@ -36,8 +36,15 @@ pub struct Clip {
 enum Kind {
     Replay,
     Recording,
+    Screenshot,
     /// A compressed copy made with Share.
     Shared,
+}
+
+/// Clips are MP4 videos and PNG screenshots.
+fn is_media(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("png"))
 }
 
 fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Item = Clip> + use<> {
@@ -45,18 +52,16 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
-        })
+        .filter(|entry| is_media(&entry.path()))
         .filter_map(move |entry| {
             let meta = entry.metadata().ok()?;
             let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
             let name = entry.path().file_stem()?.to_string_lossy().into_owned();
             let kind = match () {
                 () if shared => Kind::Shared,
+                () if entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => {
+                    Kind::Screenshot
+                }
                 () if name.contains("Recording") => Kind::Recording,
                 () => Kind::Replay,
             };
@@ -279,13 +284,12 @@ pub fn reveal_clip(app: AppHandle, path: PathBuf) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// True for files this app wrote: an mp4 in the output folder or one of the folders in it.
+/// True for files this app wrote: a video or screenshot in the output folder or one of the folders in it.
 /// Keeps the delete and rename commands from being pointed at anything else.
 fn is_clip(state: &State<'_, App>, path: &Path) -> bool {
     let dir = lock(&state.settings).output_dir.clone();
     let parent = path.parent();
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+    is_media(path)
         && (parent == Some(dir.as_path()) || parent.and_then(Path::parent) == Some(dir.as_path()))
 }
 
@@ -309,6 +313,15 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     }
 }
 
+/// Puts a clip on the clipboard as a file, ready to paste into a chat or a folder.
+#[tauri::command(async)]
+pub fn copy_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    clipboard::copy_file(&path).map_err(|e| e.message())
+}
+
 /// Renames a clip, keeping it in its folder. Returns the new path.
 #[tauri::command(async)]
 pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result<PathBuf, String> {
@@ -320,7 +333,8 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
     if name.is_empty() || name.chars().any(invalid) {
         return Err(r#"A name can't be empty or contain < > : " / \ | ? *"#.into());
     }
-    let target = path.with_file_name(format!("{name}.mp4"));
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    let target = path.with_file_name(format!("{name}.{extension}"));
     if target == path {
         return Ok(path);
     }

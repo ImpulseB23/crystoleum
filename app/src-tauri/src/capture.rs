@@ -438,7 +438,7 @@ impl Capture {
                 Some(missing) => missing.message(),
                 None => "Instant replay is off".to_string(),
             })?;
-        let path = output_path(&settings.output_dir, self.game.as_deref(), "Replay")?;
+        let path = output_path(&settings.output_dir, self.game.as_deref(), "Replay", "mp4")?;
         let length = session.save_replay(&path).map_err(|e| e.message())?;
         Ok(Saved {
             path,
@@ -477,7 +477,7 @@ impl Capture {
             })?;
         }
         let session = self.session.as_ref().expect("session was just started");
-        let path = output_path(&settings.output_dir, self.game.as_deref(), "Recording")?;
+        let path = output_path(&settings.output_dir, self.game.as_deref(), "Recording", "mp4")?;
         // A session that just started needs a moment to produce its first frame.
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -494,6 +494,24 @@ impl Capture {
         }
         self.recording_path = Some(path);
         Ok(None)
+    }
+
+    /// What a screenshot should show and where it goes: the source's monitor or window at this
+    /// moment, filed under the game that's open.
+    pub fn screenshot_target(
+        &mut self,
+        settings: &Settings,
+    ) -> Result<(CaptureTarget, PathBuf), String> {
+        let found = self
+            .resolve(&settings.source)
+            .map_err(|missing| missing.message())?;
+        let path = output_path(
+            &settings.output_dir,
+            found.game.as_deref(),
+            "Screenshot",
+            "png",
+        )?;
+        Ok((found.target, path))
     }
 
     /// Flips the microphone mute and returns whether it's now muted.
@@ -596,7 +614,12 @@ enum StartError {
 
 /// `<dir>/Iterum <kind> 2026-12-06 14.03.22.mp4`, or `<dir>/<game>/<game> <kind> ...` for a clip
 /// of a game. Creates the folder if needed.
-fn output_path(dir: &Path, game: Option<&str>, kind: &str) -> Result<PathBuf, String> {
+fn output_path(
+    dir: &Path,
+    game: Option<&str>,
+    kind: &str,
+    extension: &str,
+) -> Result<PathBuf, String> {
     let dir = game.map_or_else(|| dir.to_owned(), |game| dir.join(game));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
     let t = unsafe { GetLocalTime() };
@@ -611,10 +634,10 @@ fn output_path(dir: &Path, game: Option<&str>, kind: &str) -> Result<PathBuf, St
         t.wSecond
     );
     // Two saves within the same second get a numeric suffix instead of overwriting.
-    let mut path = dir.join(format!("{stem}.mp4"));
+    let mut path = dir.join(format!("{stem}.{extension}"));
     let mut n = 2;
     while path.exists() {
-        path = dir.join(format!("{stem} ({n}).mp4"));
+        path = dir.join(format!("{stem} ({n}).{extension}"));
         n += 1;
     }
     Ok(path)

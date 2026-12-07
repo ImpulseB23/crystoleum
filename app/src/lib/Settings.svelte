@@ -16,6 +16,7 @@
     { action: "saveReplay", key: "saveReplay", label: "Save replay" },
     { action: "toggleRecording", key: "toggleRecording", label: "Toggle recording" },
     { action: "toggleMic", key: "toggleMic", label: "Toggle microphone" },
+    { action: "screenshot", key: "screenshot", label: "Take screenshot" },
   ];
 
   let autostart = $state(false);

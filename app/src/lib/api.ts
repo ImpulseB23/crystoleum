@@ -7,6 +7,7 @@ export interface Hotkeys {
   saveReplay: string;
   toggleRecording: string;
   toggleMic: string;
+  screenshot: string;
 }
 
 /** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */
@@ -20,7 +21,7 @@ export interface Sources {
   windows: { exe: string; title: string }[];
 }
 
-export type Action = "saveReplay" | "toggleRecording" | "toggleMic" | "toggleDesktopAudio";
+export type Action = "saveReplay" | "toggleRecording" | "toggleMic" | "toggleDesktopAudio" | "screenshot";
 
 export interface HotkeyError {
   action: Action;
@@ -116,7 +117,7 @@ export interface AppState {
   diskFree: number | null;
 }
 
-export type ClipKind = "replay" | "recording" | "shared";
+export type ClipKind = "replay" | "recording" | "screenshot" | "shared";
 
 export interface Clip {
   name: string;
@@ -142,6 +143,9 @@ export const saveReplay = () => invoke<void>("save_replay");
 export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
+export const takeScreenshot = () => invoke<void>("take_screenshot");
+/** Puts a clip on the clipboard as a file. */
+export const copyClip = (path: string) => invoke<void>("copy_clip", { path });
 export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
@@ -211,6 +215,8 @@ export const onState = (handler: (state: AppState) => void) =>
   listen<AppState>("state", (event) => handler(event.payload));
 export const onSaved = (handler: (saved: Saved) => void) =>
   listen<Saved>("saved", (event) => handler(event.payload));
+export const onScreenshot = (handler: (path: string) => void) =>
+  listen<string>("screenshot", (event) => handler(event.payload));
 export const onFailed = (handler: (message: string) => void) =>
   listen<string>("failed", (event) => handler(event.payload));
 

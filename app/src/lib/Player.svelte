@@ -1,5 +1,6 @@
 <script lang="ts">
   import BackIcon from "@lucide/svelte/icons/arrow-left";
+  import CopyIcon from "@lucide/svelte/icons/copy";
   import FolderIcon from "@lucide/svelte/icons/folder-open";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
@@ -8,7 +9,17 @@
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
-  import { clipUrl, clock, deleteClip, fileSize, onShareProgress, revealClip, trimClip, type Clip } from "./api";
+  import {
+    clipUrl,
+    clock,
+    copyClip,
+    deleteClip,
+    fileSize,
+    onShareProgress,
+    revealClip,
+    trimClip,
+    type Clip,
+  } from "./api";
   import { kindOf, library, openShare, player } from "./clipStore.svelte";
 
   let { clip }: { clip: Clip } = $props();
@@ -32,6 +43,7 @@
   let note = $state<{ text: string; failed: boolean } | null>(null);
 
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const still = $derived(clip.kind === "screenshot");
   const trimmed = $derived(duration > 0 && (start > 0.05 || end < duration - 0.05));
   const percent = (seconds: number) => `${duration ? (seconds / duration) * 100 : 0}%`;
 
@@ -109,10 +121,11 @@
   function key(event: KeyboardEvent) {
     // Buttons and sliders keep their own keys.
     if ((event.target as Element).closest("button, input, dialog")) return;
-    if (event.key === " ") toggle();
+    if (event.key === "Escape") player.clip = null;
+    else if (still) return;
+    else if (event.key === " ") toggle();
     else if (event.key === "ArrowLeft") seek(time - 5);
     else if (event.key === "ArrowRight") seek(time + 5);
-    else if (event.key === "Escape") player.clip = null;
     else return;
     event.preventDefault();
   }
@@ -129,6 +142,15 @@
       note = { text: String(error), failed: true };
     } finally {
       saving = null;
+    }
+  }
+
+  async function copy() {
+    try {
+      await copyClip(clip.path);
+      note = { text: "Copied to clipboard", failed: false };
+    } catch (error) {
+      note = { text: String(error), failed: true };
     }
   }
 
@@ -163,6 +185,13 @@
     </div>
   </header>
 
+  {#if still}
+    <img src={clipUrl(clip)} alt={clip.name} draggable="false" />
+    <div class="bar">
+      <span class="note" class:failed={note?.failed} role="status">{note?.text ?? ""}</span>
+      <button class="action primary" onclick={copy}><CopyIcon size={16} />Copy</button>
+    </div>
+  {:else}
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
     bind:this={video}
@@ -233,6 +262,7 @@
       <ShareIcon size={16} />Share
     </button>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -289,13 +319,16 @@
     color: var(--bone);
   }
 
-  video {
+  video,
+  img {
     flex: 1;
     min-height: 0;
     width: 100%;
     border-radius: 10px;
     background: #000;
     object-fit: contain;
+  }
+  video {
     cursor: pointer;
   }
 

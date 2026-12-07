@@ -31,6 +31,7 @@ export const durations = $state<Record<string, number>>({});
 const requested = new Set<string>();
 
 export function loadDuration(clip: Clip) {
+  if (clip.kind === "screenshot") return;
   const key = `${clip.path}:${clip.modified}`;
   if (requested.has(key)) return;
   requested.add(key);
@@ -54,11 +55,15 @@ export function whenVisible(node: HTMLElement, load: () => void) {
   return () => observer.disconnect();
 }
 
-const kinds = { replay: "Replay", recording: "Recording", shared: "Shared" } as const;
+const kinds = { replay: "Replay", recording: "Recording", screenshot: "Screenshot", shared: "Shared" } as const;
 export const kindOf = (clip: Clip) => kinds[clip.kind];
 
 /** `version` is bumped whenever a clip is renamed or deleted, so lists reload. */
-export const library = $state<{ version: number; failure: string | null }>({ version: 0, failure: null });
+export const library = $state<{ version: number; failure: string | null; notice: string | null }>({
+  version: 0,
+  failure: null,
+  notice: null,
+});
 
 /** The clip the rename dialog is open for. */
 export const rename = $state<{ clip: Clip | null }>({ clip: null });

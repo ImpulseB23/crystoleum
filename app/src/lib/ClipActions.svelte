@@ -4,7 +4,8 @@
   import RenameIcon from "@lucide/svelte/icons/pencil";
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import DeleteIcon from "@lucide/svelte/icons/trash";
-  import { deleteClip, revealClip, type Clip } from "./api";
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import { copyClip, deleteClip, revealClip, type Clip } from "./api";
   import { library, openShare, rename } from "./clipStore.svelte";
 
   interface Props {
@@ -20,6 +21,16 @@
   function pick(action: () => void) {
     open = false;
     action();
+  }
+
+  // A screenshot has nothing to compress or cut: sharing it is copying it.
+  async function copy() {
+    try {
+      await copyClip(clip.path);
+      library.notice = "Copied to clipboard";
+    } catch (error) {
+      library.failure = String(error);
+    }
   }
 
   async function remove() {
@@ -42,7 +53,11 @@
 />
 
 <div class="actions" class:overlay class:open bind:this={root}>
-  <button aria-label="Share" title="Share" onclick={() => openShare(clip)}><ShareIcon size={15} /></button>
+  {#if clip.kind === "screenshot"}
+    <button aria-label="Copy" title="Copy" onclick={copy}><CopyIcon size={15} /></button>
+  {:else}
+    <button aria-label="Share" title="Share" onclick={() => openShare(clip)}><ShareIcon size={15} /></button>
+  {/if}
   <button aria-label="More" title="More" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
     <MoreIcon size={15} />
   </button>

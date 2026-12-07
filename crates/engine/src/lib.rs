@@ -6,6 +6,7 @@ mod encoder;
 mod mux;
 mod pipeline;
 mod ring;
+mod screenshot;
 mod session;
 mod share;
 mod source;
@@ -26,6 +27,7 @@ pub use encoder::{codecs, Codec, RateControl};
 pub use pipeline::output_size;
 pub use session::Session;
 pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
+pub use screenshot::screenshot;
 pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
 
 #[derive(Clone)]
