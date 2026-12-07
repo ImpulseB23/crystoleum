@@ -35,11 +35,17 @@ impl Stream {
     ) -> Result<Self> {
         unsafe {
             let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None)?;
-            let (index, native) = (0..)
-                .map_while(|index| reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)))
-                .filter(|(_, native)| native.GetGUID(&MF_MT_MAJOR_TYPE) == Ok(kind))
-                .nth(nth)
-                .ok_or_else(|| Error::new(E_FAIL, "the file has no such track"))?;
+            let index = if kind == MFMediaType_Audio {
+                crate::share::audio_streams(&reader).get(nth).copied()
+            } else {
+                (0..)
+                    .map_while(|index| reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)))
+                    .filter(|(_, native)| native.GetGUID(&MF_MT_MAJOR_TYPE) == Ok(kind))
+                    .map(|(index, _)| index)
+                    .nth(nth)
+            }
+            .ok_or_else(|| Error::new(E_FAIL, "the file has no such track"))?;
+            let native = reader.GetNativeMediaType(index, 0)?;
             reader.SetStreamSelection(ALL_STREAMS, false)?;
             reader.SetStreamSelection(index, true)?;
             // The same type in and out: the samples pass through as they are.

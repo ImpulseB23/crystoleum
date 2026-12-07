@@ -2,6 +2,7 @@
 //! or both.
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use windows::core::{Error, Result, GUID, HSTRING};
@@ -18,7 +19,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
-    MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
+    MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
     MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_MEDIASOURCE,
     MF_TRANSCODE_CONTAINERTYPE,
 };
@@ -206,20 +207,12 @@ fn open(path: &Path, gpu: Option<&Gpu>) -> Result<(IMFSourceReader, IMFAttribute
 
 /// Index of the first stream of each kind: (video, audio).
 fn streams(reader: &IMFSourceReader) -> Result<(u32, Option<u32>)> {
-    let (mut video, mut audio) = (None, None);
-    for index in 0.. {
-        let Ok(native) = (unsafe { reader.GetNativeMediaType(index, 0) }) else {
-            break;
-        };
-        let major = unsafe { native.GetGUID(&MF_MT_MAJOR_TYPE)? };
-        if major == MFMediaType_Video && video.is_none() {
-            video = Some(index);
-        } else if major == MFMediaType_Audio && audio.is_none() {
-            audio = Some(index);
-        }
-    }
-    let video = video.ok_or_else(|| Error::new(E_FAIL, "the file has no video"))?;
-    Ok((video, audio))
+    let video = (0..)
+        .map_while(|index| unsafe { reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)) })
+        .find(|(_, native)| unsafe { native.GetGUID(&MF_MT_MAJOR_TYPE) } == Ok(MFMediaType_Video))
+        .map(|(index, _)| index)
+        .ok_or_else(|| Error::new(E_FAIL, "the file has no video"))?;
+    Ok((video, audio_streams(reader).first().copied()))
 }
 
 fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
@@ -494,13 +487,67 @@ pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result
         .map_err(|e| Error::new(E_FAIL, e.to_string()))
 }
 
-/// Indexes of a file's sound tracks, in order.
-fn audio_streams(reader: &IMFSourceReader) -> Vec<u32> {
-    (0..)
+/// Indexes of a file's sound tracks, in the order they have in the file.
+pub(crate) fn audio_streams(reader: &IMFSourceReader) -> Vec<u32> {
+    let mut found: Vec<u32> = (0..)
         .map_while(|index| unsafe { reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)) })
         .filter(|(_, native)| unsafe { native.GetGUID(&MF_MT_MAJOR_TYPE) } == Ok(MFMediaType_Audio))
         .map(|(index, _)| index)
-        .collect()
+        .collect();
+    if reader_lists_tracks_backwards() {
+        found.reverse();
+    }
+    found
+}
+
+/// Whether the source reader numbers a file's sound tracks last to first. Windows doesn't say
+/// which way round it lists them, or give a track's id, so it's found out once by writing a
+/// file with two tracks that can be told apart and reading it back.
+fn reader_lists_tracks_backwards() -> bool {
+    static BACKWARDS: OnceLock<bool> = OnceLock::new();
+    // Measured on Windows 11: backwards. That's the guess if the trial can't be run.
+    *BACKWARDS.get_or_init(|| first_track_reads_last().unwrap_or(true))
+}
+
+fn first_track_reads_last() -> Result<bool> {
+    const RATES: [u32; 2] = [44_100, 48_000];
+    let path = std::env::temp_dir().join(format!("iterum-tracks-{}.mp4", std::process::id()));
+    let result = (|| unsafe {
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 2)?;
+        let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
+        attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, &attrs)?;
+        let mut streams = Vec::new();
+        for rate in RATES {
+            let pcm = MFCreateMediaType()?;
+            pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * 4)?;
+            streams.push((add_audio(&writer, AUDIO_BPS, &pcm)?, rate));
+        }
+        writer.BeginWriting()?;
+        for (stream, rate) in streams {
+            // Half a second of silence.
+            let silence = vec![0u8; rate as usize * 2];
+            writer.WriteSample(stream, &crate::mux::memory_sample(&silence, 0, 5_000_000)?)?;
+        }
+        writer.Finalize()?;
+
+        let (reader, _) = open(&path, None)?;
+        let first = (0..)
+            .map_while(|index| reader.GetNativeMediaType(index, 0).ok())
+            .find(|native| native.GetGUID(&MF_MT_MAJOR_TYPE) == Ok(MFMediaType_Audio))
+            .ok_or_else(|| Error::new(E_FAIL, "the trial file has no sound"))?;
+        Ok(first.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)? != RATES[0])
+    })();
+    let _ = std::fs::remove_file(&path);
+    result
 }
 
 /// Writes the sound of the parts one after another into `dst` as a sound-only file, track by
