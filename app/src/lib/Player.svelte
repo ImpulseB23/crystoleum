@@ -29,6 +29,7 @@
     cutClip,
     type Clip,
   } from "./api";
+  import { smooth } from "./smooth";
   import { kindOf, library, openShare, player } from "./clipStore.svelte";
 
   interface Props {
@@ -54,6 +55,10 @@
   const SHORTEST = 0.5;
 
   let video = $state<HTMLVideoElement>();
+  let picture = $state<HTMLCanvasElement>();
+  $effect(() => {
+    if (video && picture) return smooth(picture, video, "contain");
+  });
   let track = $state<HTMLElement>();
   let duration = $state(0);
   let time = $state(0);
@@ -292,6 +297,7 @@
       <button class="action primary" onclick={copy}><CopyIcon size={16} />Copy</button>
     </div>
   {:else}
+  <div class="screen">
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
     bind:this={video}
@@ -307,6 +313,8 @@
     ondblclick={() => setFull(!full)}
     preload="auto"
   ></video>
+  <canvas bind:this={picture} hidden></canvas>
+  </div>
 
   <div
     class="track"
@@ -443,7 +451,7 @@
     color: var(--bone);
   }
 
-  video,
+  .screen,
   .still {
     flex: 1;
     min-height: 0;
@@ -451,8 +459,23 @@
     border-radius: 10px;
     background: #000;
   }
-  video {
+  .screen {
+    position: relative;
+    overflow: hidden;
+  }
+  .screen video,
+  .screen canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .screen video {
     object-fit: contain;
+  }
+  .screen canvas {
+    background: #000;
+    pointer-events: none;
   }
   .still {
     overflow: hidden;

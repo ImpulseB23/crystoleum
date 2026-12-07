@@ -5,6 +5,7 @@
   import GameIcon from "./GameIcon.svelte";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
   import { clipThumbnail, clipUrl, clock, deleteClip, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
+  import { smooth } from "./smooth";
   import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
 
   interface Props {
@@ -19,6 +20,11 @@
   /** The clip plays silently over its thumbnail while the pointer rests on it. */
   let previewing = $state(false);
   let hover: ReturnType<typeof setTimeout> | undefined;
+  let preview = $state<HTMLVideoElement>();
+  let picture = $state<HTMLCanvasElement>();
+  $effect(() => {
+    if (preview && picture) return smooth(picture, preview, "cover");
+  });
 
   const picked = $derived(selected.has(clip.path));
   let menu = $state(false);
@@ -102,7 +108,8 @@
       <img src={thumbnail} alt="" draggable="false" />
     {/if}
     {#if previewing}
-      <video src={clipUrl(clip)} muted autoplay loop playsinline onloadedmetadata={start}></video>
+      <video bind:this={preview} src={clipUrl(clip)} muted autoplay loop playsinline onloadedmetadata={start}></video>
+      <canvas bind:this={picture} hidden></canvas>
     {/if}
     {#if seconds !== undefined && !row}
       <span class="length numeric">{clock(seconds)}</span>
@@ -160,9 +167,14 @@
     object-fit: cover;
     display: block;
   }
-  video {
+  video,
+  canvas {
     position: absolute;
     inset: 0;
+  }
+  canvas {
+    width: 100%;
+    height: 100%;
   }
   .length {
     position: absolute;
