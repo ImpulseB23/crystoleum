@@ -1,4 +1,8 @@
+import { SvelteSet } from "svelte/reactivity";
 import { clipSeconds, type Clip, type Range } from "./api";
+
+/** Paths of the clips ticked in the list, to act on together. */
+export const selected = new SvelteSet<string>();
 
 export type ClipView = "large" | "small" | "list" | "details";
 

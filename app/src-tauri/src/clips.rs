@@ -24,6 +24,7 @@ pub struct Clip {
     name: String,
     path: PathBuf,
     kind: Kind,
+    favourite: bool,
     /// The game it was filed under: the name of its folder.
     game: Option<String>,
     bytes: u64,
@@ -69,6 +70,7 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 name,
                 path: entry.path(),
                 kind,
+                favourite: false,
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -78,7 +80,10 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
 
 #[tauri::command(async)]
 pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
-    let dir = lock(&state.settings).output_dir.clone();
+    let (dir, favourites) = {
+        let settings = lock(&state.settings);
+        (settings.output_dir.clone(), settings.favourites.clone())
+    };
     let mut clips: Vec<Clip> = clips_in(&dir, None, false).collect();
     // Every other folder in there holds the clips of one game.
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -88,8 +93,33 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
             clips.extend(clips_in(&entry.path(), (!shared).then_some(name), shared));
         }
     }
+    for clip in &mut clips {
+        clip.favourite = favourites.contains(&clip.path);
+    }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
     clips
+}
+
+/// Changes which clips are marked as favourites and saves that.
+fn edit_favourites(state: &State<'_, App>, edit: impl FnOnce(&mut std::collections::BTreeSet<PathBuf>)) {
+    let mut settings = lock(&state.settings);
+    edit(&mut settings.favourites);
+    let _ = settings.save(&state.settings_path);
+}
+
+#[tauri::command(async)]
+pub fn set_favourite(state: State<'_, App>, path: PathBuf, favourite: bool) -> Result<(), String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    edit_favourites(&state, |favourites| {
+        if favourite {
+            favourites.insert(path);
+        } else {
+            favourites.remove(&path);
+        }
+    });
+    Ok(())
 }
 
 /// JPEG bytes of a clip's thumbnail.
@@ -313,7 +343,12 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
         ..Default::default()
     };
     match unsafe { SHFileOperationW(&mut operation) } {
-        0 => Ok(()),
+        0 => {
+            edit_favourites(&state, |favourites| {
+                favourites.remove(&path);
+            });
+            Ok(())
+        }
         code => Err(format!("Couldn't delete it (error {code})")),
     }
 }
@@ -371,5 +406,10 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
         return Err("A clip with that name already exists".into());
     }
     std::fs::rename(&path, &target).map_err(|e| e.to_string())?;
+    edit_favourites(&state, |favourites| {
+        if favourites.remove(&path) {
+            favourites.insert(target.clone());
+        }
+    });
     Ok(target)
 }

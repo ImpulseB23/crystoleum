@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use iterum_engine::RateControl;
@@ -26,6 +26,8 @@ pub struct Settings {
     pub output_dir: PathBuf,
     /// What happens by itself while a particular game is open, by the game's name.
     pub game_rules: BTreeMap<String, GameRule>,
+    /// Clips marked to keep. Automatic clean-up never removes them.
+    pub favourites: BTreeSet<PathBuf>,
     pub hotkeys: Hotkeys,
     /// The first-run notice has been dismissed.
     pub welcomed: bool,
@@ -157,6 +159,7 @@ impl Default for Settings {
             separate_tracks: false,
             output_dir: PathBuf::new(),
             game_rules: BTreeMap::new(),
+            favourites: BTreeSet::new(),
             hotkeys: Hotkeys::default(),
             welcomed: false,
             tray_notice_shown: false,

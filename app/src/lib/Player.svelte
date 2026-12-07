@@ -9,6 +9,8 @@
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import TrimIcon from "@lucide/svelte/icons/scissors";
+  import FrameBackIcon from "@lucide/svelte/icons/step-back";
+  import FrameForwardIcon from "@lucide/svelte/icons/step-forward";
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
@@ -75,6 +77,8 @@
     start = 0;
     end = 0;
     note = null;
+    zoom = 1;
+    offset = { x: 0, y: 0 };
   });
 
   $effect(() => {
@@ -99,6 +103,36 @@
   function toggle() {
     if (paused && (time >= end - 0.05 || time < start)) time = start;
     paused = !paused;
+  }
+
+  /** One frame at 60 fps, the finest step any recording has. */
+  const FRAME = 1 / 60;
+
+  function step(frames: number) {
+    paused = true;
+    seek(time + frames * FRAME);
+  }
+
+  // A screenshot can be magnified with the wheel and moved around by dragging.
+  let zoom = $state(1);
+  let offset = $state({ x: 0, y: 0 });
+  let panning = $state<{ x: number; y: number } | null>(null);
+
+  function magnify(event: WheelEvent) {
+    event.preventDefault();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const next = Math.min(8, Math.max(1, zoom * (event.deltaY < 0 ? 1.25 : 0.8)));
+    // Keeps the point under the pointer where it is.
+    const x = event.clientX - box.left - box.width / 2;
+    const y = event.clientY - box.top - box.height / 2;
+    const ratio = next / zoom;
+    offset = next === 1 ? { x: 0, y: 0 } : { x: x - (x - offset.x) * ratio, y: y - (y - offset.y) * ratio };
+    zoom = next;
+  }
+
+  function pan(event: PointerEvent) {
+    if (!panning) return;
+    offset = { x: event.clientX - panning.x, y: event.clientY - panning.y };
   }
 
   function seek(seconds: number) {
@@ -151,6 +185,8 @@
     else if (event.key === "ArrowDown" && next) player.clip = next;
     else if (still) return;
     else if (event.key === " ") toggle();
+    else if (event.key === ",") step(-1);
+    else if (event.key === ".") step(1);
     else if (event.key === "ArrowLeft") seek(time - 5);
     else if (event.key === "ArrowRight") seek(time + 5);
     else return;
@@ -222,8 +258,32 @@
   </header>
 
   {#if still}
-    <img src={clipUrl(clip)} alt={clip.name} draggable="false" ondblclick={() => setFull(!full)} />
+    <div
+      class="still"
+      class:zoomed={zoom > 1}
+      role="img"
+      aria-label={clip.name}
+      onwheel={magnify}
+      ondblclick={() => setFull(!full)}
+      onpointerdown={(event) => {
+        if (zoom === 1) return;
+        (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+        panning = { x: event.clientX - offset.x, y: event.clientY - offset.y };
+      }}
+      onpointermove={pan}
+      onpointerup={() => (panning = null)}
+      onpointercancel={() => (panning = null)}
+    >
+      <img
+        src={clipUrl(clip)}
+        alt=""
+        draggable="false"
+        style:translate="{offset.x}px {offset.y}px"
+        style:scale={zoom}
+      />
+    </div>
     <div class="bar">
+      <span class="time numeric">{Math.round(zoom * 100)}%</span>
       <span class="note" class:failed={note?.failed} role="status">{note?.text ?? ""}</span>
       <button class="action primary" onclick={copy}><CopyIcon size={16} />Copy</button>
     </div>
@@ -271,6 +331,12 @@
   <div class="bar">
     <button class="icon play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>
       {#if paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
+    </button>
+    <button class="icon" aria-label="Previous frame" title="Previous frame" onclick={() => step(-1)}>
+      <FrameBackIcon size={16} />
+    </button>
+    <button class="icon" aria-label="Next frame" title="Next frame" onclick={() => step(1)}>
+      <FrameForwardIcon size={16} />
     </button>
     <span class="time numeric">{clock(time)} / {clock(duration)}</span>
     <button class="icon" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
@@ -368,12 +434,26 @@
   }
 
   video,
-  img {
+  .still {
     flex: 1;
     min-height: 0;
     width: 100%;
     border-radius: 10px;
     background: #000;
+  }
+  video {
+    object-fit: contain;
+  }
+  .still {
+    overflow: hidden;
+    touch-action: none;
+  }
+  .still.zoomed {
+    cursor: grab;
+  }
+  .still img {
+    width: 100%;
+    height: 100%;
     object-fit: contain;
   }
   video {

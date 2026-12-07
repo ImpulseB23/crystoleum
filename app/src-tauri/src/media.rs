@@ -1,9 +1,10 @@
-//! Thumbnails and durations for saved clips, taken from the Windows shell: the same picture and
-//! length Explorer shows, so nothing has to be decoded here.
+//! Thumbnails and durations for saved clips. A video's thumbnail is a frame picked here: near
+//! the end of a replay, where the moment worth saving is, and the middle of a recording.
+//! Screenshots and lengths come from the Windows shell.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::{GENERIC_WRITE, SIZE};
@@ -46,7 +47,19 @@ pub fn thumbnail(path: &Path, cache_dir: &Path) -> std::result::Result<Vec<u8>, 
         return Ok(bytes);
     }
     std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
-    render(path, &cached).map_err(|e| e.message())?;
+    let video = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"));
+    let recording = path
+        .file_stem()
+        .is_some_and(|stem| stem.to_string_lossy().contains("Recording"));
+    let from_end = (!recording).then_some(Duration::from_secs(3));
+    let picked =
+        video && iterum_engine::poster(path, from_end, THUMB_WIDTH as u32, &cached).is_ok();
+    // Screenshots, and any video that couldn't be read, get the picture Explorer shows.
+    if !picked {
+        render(path, &cached).map_err(|e| e.message())?;
+    }
     std::fs::read(&cached).map_err(|e| e.to_string())
 }
 
@@ -57,7 +70,7 @@ fn cache_path(path: &Path, cache_dir: &Path) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    Ok(cache_dir.join(format!("{stem}-{modified}.jpg")))
+    Ok(cache_dir.join(format!("{stem}-{modified}-2.jpg")))
 }
 
 fn render(video: &Path, jpeg: &Path) -> Result<()> {

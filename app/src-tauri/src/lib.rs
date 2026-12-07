@@ -24,7 +24,7 @@ use toast::{Toast, Tone};
 
 pub(crate) struct App {
     pub(crate) settings: Mutex<Settings>,
-    settings_path: PathBuf,
+    pub(crate) settings_path: PathBuf,
     capture: Mutex<Capture>,
     /// Kept outside the capture lock so the meters stay live while capture restarts.
     levels: Arc<AudioLevels>,
@@ -613,6 +613,7 @@ pub fn run() {
             clips::open_folder,
             clips::delete_clip,
             clips::rename_clip,
+            clips::set_favourite,
             clips::copy_clip,
         ])
         .setup(setup)

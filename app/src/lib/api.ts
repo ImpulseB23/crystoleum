@@ -123,6 +123,7 @@ export interface Clip {
   name: string;
   path: string;
   kind: ClipKind;
+  favourite: boolean;
   /** The game it was filed under. */
   game: string | null;
   bytes: number;
@@ -158,6 +159,8 @@ export const listCodecs = () => invoke<Codec[]>("list_codecs");
 /** Loudest the desktop audio and the microphones have been since the last call, 0 to 1. */
 export const audioLevels = () => invoke<[number, number]>("audio_levels");
 export const deleteClip = (path: string) => invoke<void>("delete_clip", { path });
+export const setFavourite = (path: string, favourite: boolean) =>
+  invoke<void>("set_favourite", { path, favourite });
 export const renameClip = (path: string, name: string) => invoke<string>("rename_clip", { path, name });
 
 /** What a shared copy of a clip would be. */

@@ -1,7 +1,9 @@
 <script lang="ts">
+  import SelectedIcon from "@lucide/svelte/icons/check";
+  import StarIcon from "@lucide/svelte/icons/star";
   import ClipActions from "./ClipActions.svelte";
-  import { clipThumbnail, clock, fileSize, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, player, whenVisible } from "./clipStore.svelte";
+  import { clipThumbnail, clipUrl, clock, fileSize, setFavourite, type Clip } from "./api";
+  import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
 
   interface Props {
     clip: Clip;
@@ -12,6 +14,37 @@
 
   let element: HTMLElement;
   let thumbnail = $state<string | null>(null);
+  /** The clip plays silently over its thumbnail while the pointer rests on it. */
+  let previewing = $state(false);
+  let hover: ReturnType<typeof setTimeout> | undefined;
+
+  const picked = $derived(selected.has(clip.path));
+
+  function pick() {
+    if (picked) selected.delete(clip.path);
+    else selected.add(clip.path);
+  }
+
+  async function star() {
+    await setFavourite(clip.path, !clip.favourite);
+    library.version++;
+  }
+
+  function enter() {
+    if (clip.kind === "screenshot") return;
+    hover = setTimeout(() => (previewing = true), 350);
+  }
+
+  function leave() {
+    clearTimeout(hover);
+    previewing = false;
+  }
+
+  // A replay's moment is at its end, so the preview starts a few seconds before it.
+  function start(event: Event) {
+    const video = event.currentTarget as HTMLVideoElement;
+    if (clip.kind === "replay") video.currentTime = Math.max(0, video.duration - 8);
+  }
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
   const kind = $derived(kindOf(clip));
@@ -26,14 +59,19 @@
   });
 </script>
 
-<article bind:this={element} class:row>
+<article bind:this={element} class:row class:picked class:selecting={selected.size > 0}>
   <button
     class="frame"
+    onpointerenter={enter}
+    onpointerleave={leave}
     onclick={() => (player.clip = clip)}
     aria-label="Play {kind.toLowerCase()} from {time.format(clip.modified)}"
   >
     {#if thumbnail}
       <img src={thumbnail} alt="" draggable="false" />
+    {/if}
+    {#if previewing}
+      <video src={clipUrl(clip)} muted autoplay loop playsinline onloadedmetadata={start}></video>
     {/if}
     {#if seconds !== undefined && !row}
       <span class="length numeric">{clock(seconds)}</span>
@@ -48,6 +86,14 @@
     <span class="size numeric">{fileSize(clip.bytes)}</span>
   </div>
   <div class="tools"><ClipActions {clip} overlay={!row} /></div>
+  <div class="marks">
+    <button class="mark" class:on={clip.favourite} aria-pressed={clip.favourite} aria-label="Favourite" title="Favourite" onclick={star}>
+      <StarIcon size={15} fill={clip.favourite ? "currentColor" : "none"} />
+    </button>
+    <button class="mark" class:on={picked} aria-pressed={picked} aria-label="Select" title="Select" onclick={pick}>
+      <SelectedIcon size={15} />
+    </button>
+  </div>
 </article>
 
 <style>
@@ -70,11 +116,16 @@
   .frame:hover {
     border-color: var(--amber);
   }
-  img {
+  img,
+  video {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+  video {
+    position: absolute;
+    inset: 0;
   }
   .length {
     position: absolute;
@@ -124,6 +175,46 @@
   article:hover .tools,
   .tools:focus-within,
   .tools:has(:global([aria-expanded="true"])) {
+    opacity: 1;
+  }
+
+  .marks {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: flex;
+    gap: 4px;
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border: 0;
+    border-radius: 5px;
+    background: rgb(23 19 28 / 0.85);
+    color: var(--bone);
+    opacity: 0;
+  }
+  .mark.on {
+    color: var(--amber);
+    opacity: 1;
+  }
+  article:hover .mark,
+  .selecting .mark,
+  .mark:focus-visible {
+    opacity: 1;
+  }
+  .picked .frame {
+    border-color: var(--amber);
+    outline: 1px solid var(--amber);
+  }
+  .row .marks {
+    position: static;
+    order: 3;
+  }
+  .row .mark {
+    background: transparent;
     opacity: 1;
   }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SearchIcon from "@lucide/svelte/icons/search";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import LargeIcon from "@lucide/svelte/icons/grid-2x2";
   import SmallIcon from "@lucide/svelte/icons/grid-3x3";
@@ -9,8 +10,8 @@
   import Player from "./Player.svelte";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
-  import { fileSize, openFolder, type Clip } from "./api";
-  import { player, savedView, saveView, type ClipView } from "./clipStore.svelte";
+  import { deleteClip, fileSize, openFolder, type Clip } from "./api";
+  import { library, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -25,7 +26,26 @@
     if (open && !clips.some((c) => c.path === open.path)) player.clip = null;
   });
 
-  type Filter = "all" | "replays" | "recordings" | "screenshots" | "shared";
+  type Filter = "all" | "favourites" | "replays" | "recordings" | "screenshots" | "shared";
+
+  let query = $state("");
+
+  // Ticked clips that have since gone are forgotten.
+  $effect(() => {
+    for (const path of selected) if (!clips.some((c) => c.path === path)) selected.delete(path);
+  });
+
+  async function deleteSelected() {
+    for (const path of [...selected]) {
+      try {
+        await deleteClip(path);
+      } catch (error) {
+        library.failure = String(error);
+      }
+    }
+    selected.clear();
+    library.version++;
+  }
   let filter = $state<Filter>("all");
 
   let view = $state<ClipView>(savedView());
@@ -48,11 +68,15 @@
   );
   // A game stops being a choice once its last clip is deleted.
   const game = $derived(games.includes(picked) ? picked : "");
-  const ofGame = $derived(game ? clips.filter((c) => c.game === game) : clips);
+  const words = $derived(query.trim().toLowerCase());
+  const ofGame = $derived(
+    clips.filter((c) => (!game || c.game === game) && (!words || c.name.toLowerCase().includes(words))),
+  );
 
   // Shared copies are duplicates of clips already listed, so All leaves them out.
   const sets = $derived({
     all: ofGame.filter((c) => c.kind !== "shared"),
+    favourites: ofGame.filter((c) => c.favourite),
     replays: ofGame.filter((c) => c.kind === "replay"),
     recordings: ofGame.filter((c) => c.kind === "recording"),
     screenshots: ofGame.filter((c) => c.kind === "screenshot"),
@@ -71,6 +95,7 @@
 
   const filters: { value: Filter; label: string }[] = [
     { value: "all", label: "All" },
+    { value: "favourites", label: "Favourites" },
     { value: "replays", label: "Replays" },
     { value: "recordings", label: "Recordings" },
     { value: "screenshots", label: "Screenshots" },
@@ -98,6 +123,10 @@
         </button>
       {/each}
     </div>
+    <label class="search">
+      <SearchIcon size={15} />
+      <input type="search" placeholder="Search" aria-label="Search clips" bind:value={query} />
+    </label>
     {#if games.length}
       <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
         <option value="">All games</option>
@@ -105,6 +134,13 @@
           <option value={name}>{name}</option>
         {/each}
       </select>
+    {/if}
+    {#if selected.size}
+      <div class="chosen" role="toolbar" aria-label="Selected clips">
+        <span class="numeric">{selected.size} selected</span>
+        <button onclick={deleteSelected}>Delete</button>
+        <button onclick={() => selected.clear()}>Clear</button>
+      </div>
     {/if}
     <div class="views" role="radiogroup" aria-label="View">
       {#each views as v}
@@ -144,17 +180,58 @@
     gap: 0.6rem 1rem;
     margin-bottom: 1.25rem;
   }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--ink);
+    color: var(--dim);
+  }
+  .search:focus-within {
+    border-color: var(--dim);
+  }
+  .search input {
+    width: 9rem;
+    padding: 0.3rem 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--bone);
+    font-size: var(--step--1);
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .chosen {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: var(--step--1);
+    color: var(--dim);
+  }
+  .chosen button {
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--bone);
+  }
+  .chosen button:hover {
+    border-color: var(--dim);
+  }
+
   header select {
     max-width: 14rem;
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--ink);
+    min-height: 0;
+    padding: 0.3rem 0.6rem;
     font-size: var(--step--1);
   }
 
   .filters {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.4rem;
   }
   .filters button {
