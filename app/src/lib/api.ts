@@ -214,7 +214,8 @@ export function gameIcon(name: string): Promise<string> {
   let icon = icons.get(name);
   if (!icon) {
     icon = invoke<ArrayBuffer>("game_icon", { name }).then((bytes) =>
-      URL.createObjectURL(new Blob([bytes], { type: "image/png" })),
+      // A PNG or a JPEG: an image element tells them apart by their contents.
+      URL.createObjectURL(new Blob([bytes])),
     );
     icons.set(name, icon);
     icon.catch(() => icons.delete(name));

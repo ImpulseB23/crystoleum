@@ -8,14 +8,32 @@ use iterum_engine::WindowInfo;
 use serde::Deserialize;
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
+/// Where a game's icon comes from.
+#[derive(Clone, Debug)]
+pub enum Icon {
+    /// The game's own program, seen running.
+    Program(PathBuf),
+    /// A program or icon file its launcher registered: the icon Windows shows for it.
+    File(PathBuf),
+    /// A picture that is the icon.
+    Picture(PathBuf),
+}
+
+/// The icon Windows shows for `path`, if the file is there.
+fn file_icon(path: impl AsRef<Path>) -> Option<Icon> {
+    // Launchers write these paths with either kind of slash; the shell only reads one.
+    let path = PathBuf::from(path.as_ref().to_string_lossy().replace('/', "\\"));
+    path.is_file().then_some(Icon::File(path))
+}
+
 struct Game {
     name: String,
     /// Install folder: lower case, backslashes, ending in one. Empty for a game added by hand.
     dir: String,
     /// File name of the program, for a game added by hand.
     exe: Option<String>,
-    /// A file whose icon stands for the game, where its launcher names one.
-    icon: Option<PathBuf>,
+    /// Where the game's icon comes from, where its launcher has one.
+    icon: Option<Icon>,
 }
 
 /// A game that has a window open.
@@ -81,14 +99,17 @@ impl Library {
         }
     }
 
-    /// A file whose icon stands for the game, and whether that file is the game's own program
-    /// (seen running) rather than whatever its launcher registered.
-    pub fn icon_source(&self, name: &str) -> Option<(PathBuf, bool)> {
+    /// Where a game's icon comes from: its own program once the game has been seen running,
+    /// until then whatever its launcher has for it.
+    pub fn icon_source(&self, name: &str) -> Option<Icon> {
         if let Some(program) = self.programs.get(name) {
-            return Some((program.clone(), true));
+            return Some(Icon::Program(program.clone()));
         }
-        let game = self.games.iter().find(|game| game.name == name)?;
-        Some((game.icon.clone()?, false))
+        self.games
+            .iter()
+            .find(|game| game.name == name)?
+            .icon
+            .clone()
     }
 
     /// Name of the game the program with this process id belongs to.
@@ -180,11 +201,8 @@ impl Game {
         })
     }
 
-    fn with_icon(mut self, icon: Option<PathBuf>) -> Self {
-        // Launchers write these paths with either kind of slash; the shell only reads one.
-        self.icon = icon
-            .map(|path| PathBuf::from(path.to_string_lossy().replace('/', "\\")))
-            .filter(|path| path.is_file());
+    fn with_icon(mut self, icon: Option<Icon>) -> Self {
+        self.icon = icon;
         self
     }
 }
@@ -221,9 +239,8 @@ fn steam() -> Vec<Game> {
     else {
         return Vec::new();
     };
-    let libraries = Path::new(&root)
-        .join("steamapps")
-        .join("libraryfolders.vdf");
+    let root = &PathBuf::from(root);
+    let libraries = root.join("steamapps").join("libraryfolders.vdf");
     let Ok(libraries) = fs::read_to_string(libraries) else {
         return Vec::new();
     };
@@ -240,21 +257,36 @@ fn steam() -> Vec<Game> {
                         return None;
                     }
                     let dir = vdf_values(&manifest, "installdir").next()?;
-                    // Steam registers an icon for the games it adds to Windows' list of
-                    // installed programs, which isn't all of them.
-                    let icon = vdf_values(&manifest, "appid").next().and_then(|id| {
-                        let key = format!(
-                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App {id}"
-                        );
-                        LOCAL_MACHINE.open(key).ok()?.get_string("DisplayIcon").ok()
-                    });
-                    Some(
-                        Game::new(&name, &apps.join("common").join(dir))?
-                            .with_icon(icon.map(PathBuf::from)),
-                    )
+                    let icon = vdf_values(&manifest, "appid")
+                        .next()
+                        .and_then(|id| steam_icon(root, &id));
+                    Some(Game::new(&name, &apps.join("common").join(dir))?.with_icon(icon))
                 })
         })
         .collect()
+}
+
+/// Steam registers a full-size icon for the games it adds to Windows' list of installed
+/// programs, which isn't all of them. For the rest there is the small one its own library
+/// shows, kept in its cache under the app's id and named by the picture's SHA-1.
+fn steam_icon(root: &Path, id: &str) -> Option<Icon> {
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App {id}");
+    let registered = LOCAL_MACHINE
+        .open(key)
+        .and_then(|key| key.get_string("DisplayIcon"))
+        .ok()
+        .and_then(file_icon);
+    registered.or_else(|| {
+        files(&root.join("appcache").join("librarycache").join(id))
+            .find(|path| {
+                let stem = path.file_stem().and_then(|stem| stem.to_str());
+                path.extension().is_some_and(|ext| ext == "jpg")
+                    && stem.is_some_and(|stem| {
+                        stem.len() == 40 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+            })
+            .map(Icon::Picture)
+    })
 }
 
 /// Values of every `"key"  "value"` line in Valve's text format.
@@ -303,7 +335,7 @@ fn epic() -> Vec<Game> {
             let program = manifest.install_location.join(&manifest.launch_executable);
             Some(
                 Game::new(&manifest.display_name, &manifest.install_location)?
-                    .with_icon(Some(program)),
+                    .with_icon(file_icon(program)),
             )
         })
         .collect()
@@ -324,7 +356,7 @@ fn riot() -> Vec<Game> {
             let program = programs.open(key).ok()?;
             let name = program.get_string("DisplayName").ok()?;
             let dir = program.get_string("InstallLocation").ok()?;
-            let icon = program.get_string("DisplayIcon").ok().map(PathBuf::from);
+            let icon = program.get_string("DisplayIcon").ok().and_then(file_icon);
             Some(Game::new(&name, Path::new(&dir))?.with_icon(icon))
         })
         .collect()

@@ -564,11 +564,10 @@ fn game_icon(
     if own.is_file() {
         return read(&own);
     }
-    let (source, program) = lock(&state.capture).icon_source(&name).ok_or("No icon")?;
-    let cached = if program {
-        own
-    } else {
-        dir.join(format!("{stem}.png"))
+    let (source, cached) = match lock(&state.capture).icon_source(&name).ok_or("No icon")? {
+        games::Icon::Program(program) => (program, own),
+        games::Icon::File(file) => (file, dir.join(format!("{stem}.png"))),
+        games::Icon::Picture(picture) => return read(&picture),
     };
     if !cached.is_file() {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

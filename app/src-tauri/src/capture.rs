@@ -12,7 +12,7 @@ use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::HSTRING;
 
-use crate::games::{Library, Running};
+use crate::games::{Icon, Library, Running};
 
 /// Folder beside the replay buffer that holds the unmuted sound of clips, until it expires.
 pub const KEPT_DIR: &str = "kept-audio";
@@ -302,7 +302,7 @@ impl Capture {
     }
 
     /// See [`Library::icon_source`].
-    pub fn icon_source(&self, game: &str) -> Option<(PathBuf, bool)> {
+    pub fn icon_source(&self, game: &str) -> Option<Icon> {
         self.library.icon_source(game)
     }
 
