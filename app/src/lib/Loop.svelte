@@ -15,11 +15,16 @@
     busy: boolean;
     /** Goes up by one each time a clip is saved; the ring pulses in answer. */
     saves: number;
+    /** A recording is running, so instant replay can't be switched. */
+    locked: boolean;
     onsave: () => void;
+    /** Called when the middle has been held long enough to switch instant replay. */
+    ontoggle: () => void;
     /** Called when the knob settles on a new replay length. */
     onlength: (seconds: number) => Promise<void>;
   }
-  let { seconds, buffered, bytes, capturing, waiting, limited, busy, saves, onsave, onlength }: Props = $props();
+  let { seconds, buffered, bytes, capturing, waiting, limited, busy, saves, locked, onsave, ontoggle, onlength }: Props =
+    $props();
 
   // The knob sweeps three quarters of a circle, open at the bottom, like a volume dial.
   const CENTER = 160;
@@ -134,6 +139,60 @@
       nudge(steps[event.key]);
     }
   }
+
+  // Holding the middle switches instant replay on or off; a short press saves. The button
+  // swells and a ring closes around it while held, so the switch never comes as a surprise.
+  const HOLD = 650;
+  const TAP = 250;
+  /** How far the hold has come, 0 to 1. */
+  let hold = $state(0);
+  let holding = $state(false);
+  let switched = $state(0);
+  let pressed = 0;
+  let frame = 0;
+
+  function press() {
+    if (holding || busy || locked || preview !== null) return;
+    holding = true;
+    pressed = performance.now();
+    const step = (now: number) => {
+      if (!holding) return;
+      hold = Math.min(1, (now - pressed) / HOLD);
+      if (hold < 1) {
+        frame = requestAnimationFrame(step);
+        return;
+      }
+      holding = false;
+      hold = 0;
+      switched += 1;
+      ontoggle();
+    };
+    frame = requestAnimationFrame(step);
+  }
+
+  function release(save: boolean) {
+    if (!holding) return;
+    holding = false;
+    cancelAnimationFrame(frame);
+    hold = 0;
+    if (save && capturing && performance.now() - pressed < TAP) onsave();
+  }
+
+  function pressKey(event: KeyboardEvent) {
+    if (event.key !== " " && event.key !== "Enter") return;
+    // The button's own click would save on every press, held or not.
+    event.preventDefault();
+    if (!event.repeat) press();
+  }
+
+  function releaseKey(event: KeyboardEvent) {
+    if (event.key === " " || event.key === "Enter") release(true);
+  }
+
+  /** Clicks that come without a press, as assistive technology sends them. */
+  function click(event: MouseEvent) {
+    if (event.detail === 0 && capturing && !busy && preview === null) onsave();
+  }
 </script>
 
 <div
@@ -156,8 +215,8 @@
   onkeydown={key}
 >
   <svg viewBox="0 0 320 320" aria-hidden="true">
-    {#key saves}
-      {#if saves > 0}
+    {#key saves + switched}
+      {#if saves + switched > 0}
         <circle class="saved" cx={CENTER} cy={CENTER} r={RADIUS} />
       {/if}
     {/key}
@@ -170,17 +229,46 @@
       <line class:lit={t.lit} x1={t.inner.x} y1={t.inner.y} x2={t.outer.x} y2={t.outer.y} />
     {/each}
     <circle class="handle" cx={handle.x} cy={handle.y} r="9" />
+    {#if hold > 0}
+      <circle
+        class="hold"
+        cx={CENTER}
+        cy={CENTER}
+        r={114 + hold * 7}
+        pathLength="1"
+        stroke-dasharray="1"
+        stroke-dashoffset={1 - hold}
+      />
+    {/if}
     <text class="end" x={point(START).x - 4} y="300" text-anchor="middle">15s</text>
     <text class="end" x={point(START + SWEEP).x + 4} y="300" text-anchor="middle">20m</text>
     <text class="end" x="160" y="300" text-anchor="middle">Replay length</text>
   </svg>
 
-  <button class="save" disabled={!capturing || busy || preview !== null} onclick={onsave}>
+  <button
+    class="save"
+    class:holding
+    style:--hold={hold}
+    disabled={busy}
+    title={locked ? undefined : capturing || waiting ? "Hold to turn off" : "Hold to turn on"}
+    onpointerdown={(e) => {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      press();
+    }}
+    onpointerup={() => release(true)}
+    onpointercancel={() => release(false)}
+    onkeydown={pressKey}
+    onkeyup={releaseKey}
+    onblur={() => release(false)}
+    onclick={click}
+  >
     {#if waiting}
       <span class="verb">Waiting for</span>
       <span class="program">{waiting}</span>
     {:else if !capturing}
       <span class="verb">Replay off</span>
+      {#if !locked}<span class="of">Hold to turn on</span>{/if}
     {:else if preview !== null}
       <span class="verb">Replay length</span>
       <span class="length numeric">{clock(preview)}</span>
@@ -304,15 +392,34 @@
     border: 1px solid var(--line);
     border-radius: 50%;
     background: var(--ink);
+    scale: calc(1 + var(--hold, 0) * 0.07);
+    box-shadow: 0 0 calc(var(--hold, 0) * 44px) color-mix(in srgb, var(--amber) calc(var(--hold, 0) * 55%), transparent);
     transition:
       background 120ms,
-      transform 120ms;
+      scale 220ms cubic-bezier(0.3, 1.5, 0.5, 1),
+      box-shadow 220ms;
+  }
+  /* While held, the size follows the hold itself, frame by frame. */
+  .save.holding {
+    transition: background 120ms;
   }
   .save:hover:not(:disabled) {
     background: var(--raised);
   }
-  .save:active:not(:disabled) {
-    transform: scale(0.98);
+
+  .hold {
+    fill: none;
+    stroke: var(--amber);
+    stroke-width: 4;
+    stroke-linecap: round;
+    transform-box: fill-box;
+    transform-origin: center;
+    rotate: -90deg;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .save {
+      scale: 1;
+    }
   }
   .save:disabled {
     cursor: inherit;

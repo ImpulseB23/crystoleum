@@ -88,7 +88,7 @@ fn video_type(format: &VideoFormat) -> Result<IMFMediaType> {
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         t.SetGUID(&MF_MT_SUBTYPE, &format.config.codec.subtype())?;
         t.SetUINT32(&MF_MT_AVG_BITRATE, format.config.rate.max_bitrate())?;
-        t.SetUINT32(&MF_MT_MPEG2_PROFILE, format.config.codec.profile())?;
+        t.SetUINT32(&MF_MT_MPEG2_PROFILE, format.config.codec.profile(format.config.ten_bit))?;
         if !format.sequence_header.is_empty() {
             t.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
         }

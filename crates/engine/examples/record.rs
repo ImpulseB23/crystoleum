@@ -1,5 +1,5 @@
 //! cargo run --release --example record -- out.mp4 [seconds] [--letterbox]
-//!     [--qp 0-51] [--max mbps] [--cbr mbps] [--app pid]... [--no-mic] [--separate]
+//!     [--qp 0-51] [--max mbps] [--cbr mbps] [--app pid]... [--no-mic] [--separate] [--10bit]
 //!     [--height lines] [--fps n]
 
 use std::path::PathBuf;
@@ -63,6 +63,7 @@ fn main() {
         fps: flag("--fps").unwrap_or(60),
         height: flag("--height"),
         rate,
+        ten_bit: has("--10bit"),
         stretch,
         cursor: true,
         audio: audio.into_iter().map(Into::into).collect(),

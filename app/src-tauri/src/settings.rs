@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     pub source: Source,
     pub codec: Codec,
+    /// Ten bits per colour channel, where the codec and the graphics card have it.
+    pub ten_bit: bool,
     pub replay_enabled: bool,
     pub replay_seconds: u32,
     pub quality: Quality,
@@ -188,6 +190,7 @@ impl Default for Settings {
         Self {
             source: Source::default(),
             codec: Codec::default(),
+            ten_bit: false,
             replay_enabled: true,
             replay_seconds: 120,
             quality: Quality::High,
@@ -374,7 +377,7 @@ impl Settings {
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                (s.replay_enabled, s.quality, s.source.clone(), s.codec),
+                (s.replay_enabled, s.quality, s.source.clone(), s.codec, s.ten_bit),
                 s.microphones.clone(),
                 (
                     s.audio_mode,

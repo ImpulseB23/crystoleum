@@ -3,7 +3,8 @@ use std::mem::ManuallyDrop;
 use windows::core::{Error, Interface, Result, GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
-    eAVEncAV1VProfile_Main_420_8, eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_8,
+    eAVEncAV1VProfile_Main_420_10, eAVEncAV1VProfile_Main_420_8, eAVEncH264VProfile_High,
+    eAVEncH265VProfile_Main_420_10, eAVEncH265VProfile_Main_420_8, MFVideoFormat_P010,
     CODECAPI_AVEncAdaptiveMode, CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonQualityVsSpeed,
     CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncVideoMaxQP, CODECAPI_AVEncVideoMinQP,
     CODECAPI_AVLowLatencyMode, CODECAPI_AVScenarioInfo, MFVideoFormat_AV1, MFVideoFormat_HEVC,
@@ -75,12 +76,19 @@ impl Codec {
     }
 
     /// The 8-bit 4:2:0 profile, which is what screen capture produces and everything plays.
-    pub(crate) fn profile(self) -> u32 {
-        match self {
-            Self::H264 => eAVEncH264VProfile_High.0 as u32,
-            Self::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
-            Self::Av1 => eAVEncAV1VProfile_Main_420_8.0 as u32,
+    pub(crate) fn profile(self, ten_bit: bool) -> u32 {
+        match (self, ten_bit) {
+            (Self::H264, _) => eAVEncH264VProfile_High.0 as u32,
+            (Self::Hevc, false) => eAVEncH265VProfile_Main_420_8.0 as u32,
+            (Self::Hevc, true) => eAVEncH265VProfile_Main_420_10.0 as u32,
+            (Self::Av1, false) => eAVEncAV1VProfile_Main_420_8.0 as u32,
+            (Self::Av1, true) => eAVEncAV1VProfile_Main_420_10.0 as u32,
         }
+    }
+
+    /// Graphics cards encode 10-bit in the two newer codecs only.
+    pub fn has_ten_bit(self) -> bool {
+        self != Self::H264
     }
 }
 
@@ -138,6 +146,15 @@ pub struct EncoderConfig {
     pub height: u32,
     pub fps: u32,
     pub rate: RateControl,
+    /// Ten bits per colour channel instead of eight, which keeps smooth gradients from banding.
+    pub ten_bit: bool,
+}
+
+impl EncoderConfig {
+    /// The uncompressed frames the encoder is fed.
+    pub(crate) fn pixel_format(&self) -> GUID {
+        if self.ten_bit { MFVideoFormat_P010 } else { MFVideoFormat_NV12 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,11 +271,11 @@ impl Encoder {
             output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             output.SetGUID(&MF_MT_SUBTYPE, &cfg.codec.subtype())?;
             output.SetUINT32(&MF_MT_AVG_BITRATE, cfg.rate.max_bitrate())?;
-            output.SetUINT32(&MF_MT_MPEG2_PROFILE, cfg.codec.profile())?;
+            output.SetUINT32(&MF_MT_MPEG2_PROFILE, cfg.codec.profile(cfg.ten_bit))?;
             set_video_format(&output, cfg)?;
             mft.SetOutputType(0, &output, 0)?;
 
-            let input = find_input_type(&mft, &MFVideoFormat_NV12)?;
+            let input = find_input_type(&mft, &cfg.pixel_format())?;
             set_video_format(&input, cfg)?;
             mft.SetInputType(0, &input, 0)?;
         }
@@ -447,66 +464,26 @@ fn set_u32(codec: &ICodecAPI, api: &GUID, value: u32) -> Result<()> {
     }
 }
 
-/// Whether this computer's encoder for `codec` takes 10-bit frames, with what it said at each
-/// step. For diagnostics.
-pub fn ten_bit(codec: Codec) -> std::result::Result<String, String> {
-    use windows::Win32::Media::MediaFoundation::{
-        eAVEncAV1VProfile_Main_420_10, eAVEncH265VProfile_Main_420_10, MFVideoFormat_P010,
+/// The codecs this computer's graphics card encodes in 10-bit, found by opening each encoder.
+pub fn ten_bit_codecs() -> Vec<Codec> {
+    let Ok(_runtime) = Runtime::start() else {
+        return Vec::new();
     };
-    let profile = match codec {
-        Codec::H264 => return Err("not probed: graphics cards don't encode 10-bit H.264".into()),
-        Codec::Hevc => eAVEncH265VProfile_Main_420_10.0 as u32,
-        Codec::Av1 => eAVEncAV1VProfile_Main_420_10.0 as u32,
+    let Ok(gpu) = Gpu::new() else {
+        return Vec::new();
     };
-    let fail = |step: &str| {
-        let step = step.to_owned();
-        move |e: Error| format!("{step}: {e}")
-    };
-    let _runtime = Runtime::start().map_err(fail("runtime"))?;
-    let gpu = Gpu::new().map_err(fail("gpu"))?;
-    let listed = enumerate(
-        MFT_CATEGORY_VIDEO_ENCODER,
-        MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-        Some((MFMediaType_Video, MFVideoFormat_P010)),
-        (MFMediaType_Video, codec.subtype()),
-    )
-    .map_err(fail("enumerate"))?;
-    let activate = listed.into_iter().next().ok_or("no encoder is registered for P010 input")?;
-    let name = friendly_name(&activate).unwrap_or_default();
-    let cfg = EncoderConfig {
-        codec,
-        width: 2560,
-        height: 1440,
-        fps: 60,
-        rate: RateControl::Cbr { bitrate: 50_000_000 },
-    };
-    let result = (|| unsafe {
-        let mft: IMFTransform = activate.ActivateObject().map_err(fail("activate"))?;
-        let attrs = mft.GetAttributes().map_err(fail("attributes"))?;
-        attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1).map_err(fail("unlock"))?;
-        mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.manager.as_raw() as usize)
-            .map_err(fail("d3d manager"))?;
-        let output = MFCreateMediaType().map_err(fail("type"))?;
-        output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(fail("type"))?;
-        output.SetGUID(&MF_MT_SUBTYPE, &codec.subtype()).map_err(fail("type"))?;
-        output.SetUINT32(&MF_MT_AVG_BITRATE, 50_000_000).map_err(fail("type"))?;
-        output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile).map_err(fail("type"))?;
-        set_video_format(&output, &cfg).map_err(fail("type"))?;
-        mft.SetOutputType(0, &output, 0).map_err(fail("10-bit output type"))?;
-        let mut offered = Vec::new();
-        let mut i = 0;
-        while let Ok(t) = mft.GetInputAvailableType(0, i) {
-            if let Ok(subtype) = t.GetGUID(&MF_MT_SUBTYPE) {
-                offered.push(String::from_utf8_lossy(&subtype.data1.to_le_bytes()).into_owned());
-            }
-            i += 1;
-        }
-        let input = find_input_type(&mft, &MFVideoFormat_P010)
-            .map_err(|e| format!("P010 not offered (offered: {offered:?}): {e}"))?;
-        set_video_format(&input, &cfg).map_err(fail("type"))?;
-        mft.SetInputType(0, &input, 0).map_err(fail("P010 input type"))?;
-        Ok(format!("{name}: 10-bit profile and P010 input accepted, inputs offered {offered:?}"))
-    })();
-    let _ = unsafe { activate.ShutdownObject() };
-    result
+    [Codec::Hevc, Codec::Av1]
+        .into_iter()
+        .filter(|&codec| {
+            let config = EncoderConfig {
+                codec,
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                rate: RateControl::Cbr { bitrate: 10_000_000 },
+                ten_bit: true,
+            };
+            Encoder::new(&gpu, &config).is_ok()
+        })
+        .collect()
 }

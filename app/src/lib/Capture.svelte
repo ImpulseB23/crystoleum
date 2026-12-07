@@ -2,6 +2,7 @@
   import {
     listAudioPrograms,
     listCodecs,
+    listTenBitCodecs,
     listMicrophones,
     listSources,
     megabytes,
@@ -50,6 +51,10 @@
   let codecs = $state<Codec[]>(["h264"]);
   $effect(() => {
     listCodecs().then((list) => (codecs = list));
+  });
+  let tenBitCodecs = $state<Codec[]>([]);
+  $effect(() => {
+    listTenBitCodecs().then((list) => (tenBitCodecs = list));
   });
 
   // Programs that can be recorded one by one: those with sound now, and those already chosen.
@@ -184,7 +189,7 @@
     <label class="row">
       <span class="stack">
         Codec
-        {#if settings.codec !== "h264"}<small>Smaller files. Shared copies are H.264.</small>{/if}
+        {#if settings.codec !== "h264"}<small>Smaller files</small>{/if}
       </span>
       <select value={settings.codec} disabled={recording} onchange={(e) => set("codec", e.currentTarget.value as Codec)}>
         {#each codecs as codec}
@@ -192,6 +197,18 @@
         {/each}
       </select>
     </label>
+    {#if tenBitCodecs.includes(settings.codec)}
+      <label class="row">
+        <span>10-bit color</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={settings.tenBit}
+          disabled={recording}
+          onchange={(e) => set("tenBit", e.currentTarget.checked)}
+        />
+      </label>
+    {/if}
     {#if settings.quality === "custom"}
       <label class="row">
         <span>Resolution</span>

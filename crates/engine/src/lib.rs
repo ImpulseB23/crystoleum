@@ -25,7 +25,7 @@ use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
 pub use audio::{audio_programs, microphones, AudioInput, AudioLevels, AudioSource, Microphone};
-pub use encoder::{codecs, encoder_settings, ten_bit, Codec, RateControl};
+pub use encoder::{codecs, encoder_settings, ten_bit_codecs, Codec, RateControl};
 pub use pipeline::output_size;
 pub use session::Session;
 pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
@@ -47,6 +47,9 @@ pub struct CaptureOptions {
     /// 4:3 resolution can be stretched across the frame the way it is on screen.
     pub frame: Option<(u32, u32)>,
     pub rate: RateControl,
+    /// Record ten bits per colour channel. Ignored for H.264, which graphics cards only encode
+    /// in eight.
+    pub ten_bit: bool,
     /// Fill the output frame instead of letterboxing (stretched-res recording).
     pub stretch: bool,
     pub cursor: bool,

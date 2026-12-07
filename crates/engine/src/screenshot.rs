@@ -52,7 +52,7 @@ pub fn screenshot(target: CaptureTarget, cursor: bool, path: &Path) -> Result<(u
 }
 
 /// Gives `read` the frame's size, row length in bytes and BGRA pixels.
-pub(crate) fn with_pixels<T>(
+fn with_pixels<T>(
     gpu: &Gpu,
     frame: &Frame,
     read: impl FnOnce((u32, u32), u32, &[u8]) -> Result<T>,

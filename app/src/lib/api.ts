@@ -35,6 +35,7 @@ export type Codec = "h264" | "hevc" | "av1";
 export interface Settings {
   source: Source;
   codec: Codec;
+  tenBit: boolean;
   replayEnabled: boolean;
   replaySeconds: number;
   quality: Quality;
@@ -175,6 +176,9 @@ export const listAudioPrograms = () => invoke<string[]>("list_audio_programs");
 export const listGames = () => invoke<string[]>("list_games");
 /** The codecs this computer's graphics card can record in. */
 export const listCodecs = () => invoke<Codec[]>("list_codecs");
+
+/** The codecs among them that can be recorded in 10-bit. */
+export const listTenBitCodecs = () => invoke<Codec[]>("list_ten_bit_codecs");
 /** JPEG of what's being captured right now. Empty until the first frame has arrived. */
 export const previewFrame = () => invoke<ArrayBuffer>("preview_frame");
 /** Loudest the desktop audio and the microphones have been since the last call, 0 to 1. */

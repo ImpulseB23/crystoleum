@@ -13,8 +13,9 @@ fn main() {
         Err(e) => println!("microphones failed: {e}"),
     }
     println!("programs with sound: {:?}", iterum_engine::audio_programs());
+    println!("10-bit codecs: {:?}", iterum_engine::ten_bit_codecs());
     for codec in iterum_engine::codecs() {
         println!("{codec:?} encoder accepts: {:?}", iterum_engine::encoder_settings(codec));
-        println!("{codec:?} 10-bit: {:?}", iterum_engine::ten_bit(codec));
+
     }
 }

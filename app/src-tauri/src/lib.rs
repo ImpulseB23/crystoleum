@@ -437,8 +437,7 @@ fn list_microphones() -> Result<Vec<MicrophoneChoice>, String> {
         .collect())
 }
 
-/// JPEG of what's being captured right now, updated about once a second. Empty until the first
-/// frame has arrived.
+/// JPEG of what's being captured right now. Empty until the first frame has arrived.
 #[tauri::command(async)]
 fn preview_frame(state: State<'_, App>) -> Result<tauri::ipc::Response, String> {
     let target = lock(&state.capture)
@@ -446,12 +445,12 @@ fn preview_frame(state: State<'_, App>) -> Result<tauri::ipc::Response, String> 
         .ok_or("Nothing is being captured")?;
     let mut slot = lock(&state.preview);
     if slot.as_ref().is_none_or(|(of, _, _)| *of != target) {
-        let preview = Preview::new(target).map_err(|e| e.message())?;
+        let preview = Preview::new(target, 480).map_err(|e| e.message())?;
         *slot = Some((target, preview, Instant::now()));
     }
     let (_, preview, used) = slot.as_mut().expect("the preview was just set");
     *used = Instant::now();
-    let frame = preview.frame(480).map_err(|e| e.message())?;
+    let frame = preview.frame().map_err(|e| e.message())?;
     Ok(tauri::ipc::Response::new(frame.unwrap_or_default().to_vec()))
 }
 
@@ -465,6 +464,15 @@ fn audio_levels(state: State<'_, App>) -> (f32, f32) {
 #[tauri::command(async)]
 fn list_codecs() -> Vec<settings::Codec> {
     iterum_engine::codecs()
+        .into_iter()
+        .map(settings::Codec::from_engine)
+        .collect()
+}
+
+/// The codecs among them that it can record with ten bits per colour channel.
+#[tauri::command(async)]
+fn list_ten_bit_codecs() -> Vec<settings::Codec> {
+    iterum_engine::ten_bit_codecs()
         .into_iter()
         .map(settings::Codec::from_engine)
         .collect()
@@ -666,6 +674,7 @@ pub fn run() {
             list_games,
             list_audio_programs,
             list_codecs,
+            list_ten_bit_codecs,
             audio_levels,
             preview_frame,
             clips::list_clips,

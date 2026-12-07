@@ -30,6 +30,7 @@ fn main() {
         fps: 60,
         height: None,
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
+        ten_bit: false,
         stretch: true,
         cursor: true,
         audio: vec![AudioSource::System.into(), AudioSource::Microphone(None).into()],

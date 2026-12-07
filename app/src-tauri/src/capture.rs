@@ -696,6 +696,7 @@ impl Capture {
         let opts = CaptureOptions {
             target: found.target,
             codec,
+            ten_bit: settings.ten_bit,
             fps: video.fps,
             height: Some(video.height),
             frame: found.frame,

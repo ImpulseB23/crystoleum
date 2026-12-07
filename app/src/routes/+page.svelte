@@ -87,24 +87,41 @@
     return () => clearInterval(timer);
   });
 
-  // A live picture of the source, refreshed about once a second while the window is in view.
-  let preview = $state<string | null>(null);
+  // A live picture of the game or window being captured. The desktop is already in view.
+  let screen = $state<HTMLCanvasElement>();
+  let live = $state(false);
+  const previewing = $derived(capturing && app?.settings.source.kind !== "screen");
   $effect(() => {
-    if (!capturing) {
-      preview = null;
-      return;
-    }
-    const refresh = async () => {
-      if (document.hidden) return;
-      const bytes = await previewFrame().catch(() => null);
-      if (!bytes?.byteLength) return;
-      const next = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
-      if (preview) URL.revokeObjectURL(preview);
-      preview = next;
+    const canvas = screen;
+    const context = canvas?.getContext("2d");
+    if (!previewing || !canvas || !context) return;
+    let stopped = false;
+    let last = 0;
+    // Animation frames stop while the window is hidden or covered, and the preview with them.
+    const draw = async (now: number) => {
+      if (stopped) return;
+      if (now - last >= 31) {
+        last = now;
+        const bytes = await previewFrame().catch(() => null);
+        if (stopped) return;
+        if (bytes?.byteLength) {
+          const picture = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+          if (canvas.width !== picture.width || canvas.height !== picture.height) {
+            canvas.width = picture.width;
+            canvas.height = picture.height;
+          }
+          context.drawImage(picture, 0, 0);
+          picture.close();
+          live = true;
+        }
+      }
+      requestAnimationFrame(draw);
     };
-    refresh();
-    const timer = setInterval(refresh, 1000);
-    return () => clearInterval(timer);
+    requestAnimationFrame(draw);
+    return () => {
+      stopped = true;
+      live = false;
+    };
   });
 
   // A shortcut is only advertised if it actually registered.
@@ -263,7 +280,9 @@
         waiting={status.waiting}
         limited={status.replayLimited}
         {busy}
+        locked={status.recording}
         onsave={() => run(saveReplay)}
+        ontoggle={() => change({ ...settings, replayEnabled: !settings.replayEnabled })}
         onlength={(replaySeconds) => change({ ...settings, replaySeconds })}
       />
 
@@ -302,8 +321,8 @@
       </div>
 
       <section class="now" aria-label="Capture">
-        {#if status.video && preview}
-          <img class="preview" src={preview} alt="What's being captured" draggable="false" />
+        {#if previewing}
+          <canvas class="preview" class:live bind:this={screen} aria-label="What's being captured"></canvas>
         {/if}
         {#if status.video}
           <div class="line">
@@ -528,11 +547,13 @@
     background: color-mix(in srgb, var(--ink) 55%, transparent);
   }
   .preview {
+    display: none;
     width: 100%;
-    aspect-ratio: 16 / 9;
     border-radius: 6px;
     background: #000;
-    object-fit: contain;
+  }
+  .preview.live {
+    display: block;
   }
   .line {
     display: grid;

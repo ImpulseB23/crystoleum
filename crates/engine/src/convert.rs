@@ -15,13 +15,13 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE,
+    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 
 use crate::d3d::Gpu;
 
-/// Converts captured BGRA frames to NV12 for the encoder and scales them to the output size.
+/// Converts captured BGRA frames to the encoder's pixel format and scales them to the output size.
 /// Scaling to fill the output (instead of fitting) is what turns a 4:3 capture into stretched 16:9.
 pub struct Converter {
     device: ID3D11Device,
@@ -31,6 +31,7 @@ pub struct Converter {
     out_size: (u32, u32),
     fps: u32,
     stretch: bool,
+    output: DXGI_COLOR_SPACE_TYPE,
     input: Option<Input>,
     outputs: Vec<(ID3D11Texture2D, u32, ID3D11VideoProcessorOutputView)>,
 }
@@ -44,7 +45,23 @@ struct Input {
 }
 
 impl Converter {
+    /// For the encoder: video colours, BT.709 limited range.
     pub fn new(gpu: &Gpu, out_size: (u32, u32), fps: u32, stretch: bool) -> Result<Self> {
+        Self::with_output(gpu, out_size, fps, stretch, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709)
+    }
+
+    /// For showing on screen: scales only and leaves the colours as captured.
+    pub fn scaler(gpu: &Gpu, out_size: (u32, u32), fps: u32) -> Result<Self> {
+        Self::with_output(gpu, out_size, fps, false, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+    }
+
+    fn with_output(
+        gpu: &Gpu,
+        out_size: (u32, u32),
+        fps: u32,
+        stretch: bool,
+        output: DXGI_COLOR_SPACE_TYPE,
+    ) -> Result<Self> {
         Ok(Self {
             device: gpu.device.clone(),
             context: gpu.context.clone(),
@@ -53,6 +70,7 @@ impl Converter {
             out_size,
             fps,
             stretch,
+            output,
             input: None,
             outputs: Vec::new(),
         })
@@ -86,7 +104,7 @@ impl Converter {
         self.input.is_some()
     }
 
-    /// Renders the last loaded frame into `dst` (an NV12 texture, possibly an array slice).
+    /// Renders the last loaded frame into `dst`, which may be one slice of a texture array.
     pub fn render(&mut self, dst: &ID3D11Texture2D, subresource: u32) -> Result<()> {
         let view = self.output_view(dst, subresource)?;
         let input = self.input.as_ref().expect("render called before load");
@@ -206,10 +224,7 @@ impl Converter {
                 0,
                 DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
             );
-            vc.VideoProcessorSetOutputColorSpace1(
-                &processor,
-                DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
-            );
+            vc.VideoProcessorSetOutputColorSpace1(&processor, self.output);
         }
 
         Ok(Input {

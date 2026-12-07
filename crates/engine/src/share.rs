@@ -11,7 +11,8 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonRateControlMode, IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter,
     IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType,
     MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
-    MFTranscodeContainerType_MPEG4, MFVideoFormat_NV12,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_NV12, MFVideoFormat_P010,
+    MF_MT_MPEG4_SAMPLE_DESCRIPTION,
     MFVideoInterlace_Progressive, MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
     MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
     MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
@@ -81,6 +82,8 @@ pub struct SharePlan {
     pub bytes: u64,
     /// Nothing needs re-encoding, so the file is copied as it is.
     pub copy: bool,
+    /// The copy keeps the clip's ten bits per colour channel.
+    pub ten_bit: bool,
 }
 
 struct Source {
@@ -91,6 +94,7 @@ struct Source {
     seconds: f64,
     bytes: u64,
     has_audio: bool,
+    ten_bit: bool,
 }
 
 /// Works out what `share` would produce, without encoding anything.
@@ -173,6 +177,7 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
             ((video_bps + audio_bps as f64) * seconds / 8.0) as u64
         },
         copy,
+        ten_bit: source.ten_bit && codec.has_ten_bit(),
     })
 }
 
@@ -231,8 +236,38 @@ fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
                 .map_err(|e| Error::new(E_FAIL, e.to_string()))?
                 .len(),
             has_audio: audio.is_some(),
+            ten_bit: ten_bit(&native),
         })
     }
+}
+
+/// Whether the stream has ten bits per colour channel. HEVC says so in its profile; AV1 files
+/// carry no profile attribute, only the `av1C` box of their sample description.
+fn ten_bit(native: &IMFMediaType) -> bool {
+    unsafe {
+        match native.GetGUID(&MF_MT_SUBTYPE).ok().and_then(Codec::from_subtype) {
+            Some(Codec::Hevc) => native.GetUINT32(&MF_MT_MPEG2_PROFILE) == Ok(Codec::Hevc.profile(true)),
+            Some(Codec::Av1) => {
+                let Ok(len) = native.GetBlobSize(&MF_MT_MPEG4_SAMPLE_DESCRIPTION) else {
+                    return false;
+                };
+                let mut description = vec![0; len as usize];
+                native.GetBlob(&MF_MT_MPEG4_SAMPLE_DESCRIPTION, &mut description, None).is_ok()
+                    && av1_high_bitdepth(&description)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The `high_bitdepth` flag of the `av1C` box inside an MP4 sample description: the box's third
+/// byte, second bit from the top.
+fn av1_high_bitdepth(description: &[u8]) -> bool {
+    description
+        .windows(4)
+        .position(|name| name == b"av1C")
+        .and_then(|at| description.get(at + 6))
+        .is_some_and(|flags| flags & 0x40 != 0)
 }
 
 fn transcode(
@@ -254,7 +289,8 @@ fn transcode(
         // Decoded, scaled video straight from the reader.
         let decoded = MFCreateMediaType()?;
         decoded.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        decoded.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+        let pixels = if plan.ten_bit { MFVideoFormat_P010 } else { MFVideoFormat_NV12 };
+        decoded.SetGUID(&MF_MT_SUBTYPE, &pixels)?;
         decoded.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
         reader.SetCurrentMediaType(video, None, &decoded)?;
         let video_in = reader.GetCurrentMediaType(video)?;
@@ -360,7 +396,7 @@ unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaTy
         output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         output.SetGUID(&MF_MT_SUBTYPE, &plan.codec.subtype())?;
         output.SetUINT32(&MF_MT_AVG_BITRATE, plan.video_bps)?;
-        output.SetUINT32(&MF_MT_MPEG2_PROFILE, plan.codec.profile())?;
+        output.SetUINT32(&MF_MT_MPEG2_PROFILE, plan.codec.profile(plan.ten_bit))?;
         output.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
         output.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
         output.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
@@ -419,6 +455,7 @@ mod tests {
             seconds: 60.0,
             bytes: 225 * MB,
             has_audio: true,
+            ten_bit: false,
         }
     }
 
@@ -478,6 +515,7 @@ mod tests {
             seconds: 10.0,
             bytes: MB,
             has_audio: false,
+            ten_bit: false,
         };
         let opts = ShareOptions { compression: Compression::High, range: None, codec: None };
         let p = plan(&small, &opts).unwrap();
@@ -502,6 +540,16 @@ mod tests {
         let as_av1 = plan(&source(), &level(Codec::Av1)).unwrap();
         assert_eq!(as_av1.codec, Codec::Av1);
         assert!(as_av1.bytes < as_h264.bytes);
+
+        // As Windows reports an AV1 clip: the flag is in the third byte after the box's name.
+        assert!(av1_high_bitdepth(&[0, 0, 0, 0x14, b'a', b'v', b'1', b'C', 0x81, 0x0d, 0x4c, 0]));
+        assert!(!av1_high_bitdepth(&[0, 0, 0, 0x14, b'a', b'v', b'1', b'C', 0x81, 0x0d, 0x0c, 0]));
+        assert!(!av1_high_bitdepth(b"avc1"));
+
+        // Ten bits survive a copy in a codec that has them, and not one in H.264.
+        let deep = Source { codec: Some(Codec::Av1), ten_bit: true, ..source() };
+        assert!(plan(&deep, &level(Codec::Av1)).unwrap().ten_bit);
+        assert!(!plan(&deep, &level(Codec::H264)).unwrap().ten_bit);
 
         let kept = plan(&av1, &options(None)).unwrap();
         assert_eq!(kept.codec, Codec::Av1);

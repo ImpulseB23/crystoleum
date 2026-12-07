@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Texture2D, D3D11_BIND_RENDER_TA
 use windows::Win32::Media::MediaFoundation::{
     IMFDXGIBuffer, IMFSample, IMFVideoSampleAllocatorEx, MFCreateAttributes, MFCreateMediaType,
     MFCreateVideoSampleAllocatorEx, MFMediaType_Video, MFSampleExtension_CleanPoint,
-    MFVideoFormat_NV12, MF_E_SAMPLEALLOCATOR_EMPTY, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_E_SAMPLEALLOCATOR_EMPTY, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_SA_D3D11_BINDFLAGS,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -129,11 +129,12 @@ impl Pipeline {
             height,
             fps: opts.fps,
             rate: opts.rate,
+            ten_bit: opts.ten_bit && opts.codec.has_ten_bit(),
         };
         let converter =
             Converter::new(&gpu, (config.width, config.height), opts.fps, opts.stretch)?;
         let encoder = Encoder::new(&gpu, &config)?;
-        let allocator = sample_allocator(&gpu, config.width, config.height)?;
+        let allocator = sample_allocator(&gpu, &config)?;
 
         let epoch = Epoch::now();
         let mut audio = Vec::new();
@@ -380,9 +381,9 @@ impl Clock {
     }
 }
 
-/// Pool of NV12 GPU surfaces handed to the encoder; surfaces return to the pool once the
+/// Pool of GPU surfaces in the encoder's pixel format; surfaces return to the pool once the
 /// encoder releases them, so the converter never overwrites a frame that's still being encoded.
-fn sample_allocator(gpu: &Gpu, width: u32, height: u32) -> Result<IMFVideoSampleAllocatorEx> {
+fn sample_allocator(gpu: &Gpu, config: &EncoderConfig) -> Result<IMFVideoSampleAllocatorEx> {
     unsafe {
         let mut raw = std::ptr::null_mut();
         MFCreateVideoSampleAllocatorEx(&IMFVideoSampleAllocatorEx::IID, &mut raw)?;
@@ -396,8 +397,8 @@ fn sample_allocator(gpu: &Gpu, width: u32, height: u32) -> Result<IMFVideoSample
 
         let media_type = MFCreateMediaType()?;
         media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        media_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
-        media_type.SetUINT64(&MF_MT_FRAME_SIZE, encoder::pack(width, height))?;
+        media_type.SetGUID(&MF_MT_SUBTYPE, &config.pixel_format())?;
+        media_type.SetUINT64(&MF_MT_FRAME_SIZE, encoder::pack(config.width, config.height))?;
 
         allocator.InitializeSampleAllocatorEx(2, 8, &attrs, &media_type)?;
         Ok(allocator)
