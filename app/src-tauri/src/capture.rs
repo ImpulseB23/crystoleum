@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iterum_engine::{
-    AudioLayout, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo, Session, WindowInfo,
+    AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo, Session,
+    WindowInfo,
 };
 use serde::Serialize;
 use windows::core::HSTRING;
@@ -40,6 +41,7 @@ pub struct Capture {
     /// Where the recording in progress is being written.
     recording_path: Option<PathBuf>,
     mic_muted: Arc<AtomicBool>,
+    levels: Arc<AudioLevels>,
     /// What capture is waiting for before it can start.
     waiting: Option<Missing>,
     /// Why capture isn't running although it should be.
@@ -165,17 +167,24 @@ fn find_window<'a>(windows: &'a [WindowInfo], exe: &str, title: &str) -> Option<
         .or_else(|| matches.next())
 }
 
+/// Bytes free on the drive `dir` is on. The folder itself doesn't have to exist yet.
+pub fn free_space(dir: &Path) -> windows::core::Result<u64> {
+    let existing = dir.ancestors().find(|path| path.is_dir()).unwrap_or(dir);
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(existing), Some(&mut free), None, None)? };
+    Ok(free)
+}
+
 /// Most disk space instant replay may use: a quarter of what's free on the buffer's drive.
 fn replay_disk_limit(dir: &Path) -> windows::core::Result<u64> {
-    let mut free = 0;
-    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None)? };
-    Ok(free / 4)
+    Ok(free_space(dir)? / 4)
 }
 
 impl Capture {
-    pub fn new(buffer_dir: PathBuf) -> Self {
+    pub fn new(buffer_dir: PathBuf, levels: Arc<AudioLevels>) -> Self {
         Self {
             buffer_dir,
+            levels,
             ..Default::default()
         }
     }
@@ -516,6 +525,7 @@ impl Capture {
                 AudioLayout::Mixed
             },
             mic_muted: self.mic_muted.clone(),
+            levels: self.levels.clone(),
         };
         let failed = |e: windows::core::Error| StartError::Failed(e.message());
         std::fs::create_dir_all(&self.buffer_dir).map_err(|e| failed(e.into()))?;

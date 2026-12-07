@@ -7,9 +7,10 @@ mod settings;
 mod toast;
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use iterum_engine::AudioLevels;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -25,6 +26,8 @@ pub(crate) struct App {
     pub(crate) settings: Mutex<Settings>,
     settings_path: PathBuf,
     capture: Mutex<Capture>,
+    /// Kept outside the capture lock so the meters stay live while capture restarts.
+    levels: Arc<AudioLevels>,
     /// Hotkeys that couldn't be registered, usually because another app owns them.
     hotkey_errors: Mutex<Vec<HotkeyError>>,
     /// Absent if the toast window couldn't be created; actions still work without it.
@@ -54,6 +57,8 @@ struct Snapshot {
     status: Status,
     quality: QualityInfo,
     hotkey_errors: Vec<HotkeyError>,
+    /// Bytes free on the drive clips are saved to.
+    disk_free: Option<u64>,
 }
 
 /// What each quality choice comes to for the current source, so the UI can show it.
@@ -117,9 +122,10 @@ fn snapshot(app: &AppHandle) -> Snapshot {
             custom: video(Quality::Custom),
             current: video(settings.quality),
         },
-        settings,
         status: lock(&state.capture).status(),
         hotkey_errors: lock(&state.hotkey_errors).clone(),
+        disk_free: capture::free_space(&settings.output_dir).ok(),
+        settings,
     }
 }
 
@@ -377,6 +383,12 @@ fn list_microphones() -> Result<Vec<MicrophoneChoice>, String> {
         .collect())
 }
 
+/// Loudest the desktop audio and the microphones have been since the last call, 0 to 1.
+#[tauri::command]
+fn audio_levels(state: State<'_, App>) -> (f32, f32) {
+    state.levels.take()
+}
+
 #[tauri::command(async)]
 fn list_games() -> Vec<String> {
     games::installed()
@@ -426,10 +438,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let settings_path = app.path().app_config_dir()?.join("settings.json");
     let settings = Settings::load(&settings_path, app.path().video_dir()?.join("Iterum"));
+    let levels = Arc::new(AudioLevels::default());
     app.manage(App {
         settings: Mutex::new(settings.clone()),
         settings_path,
-        capture: Mutex::new(Capture::new(app.path().app_cache_dir()?.join("buffer"))),
+        capture: Mutex::new(Capture::new(
+            app.path().app_cache_dir()?.join("buffer"),
+            levels.clone(),
+        )),
+        levels,
         hotkey_errors: Mutex::new(Vec::new()),
         toast: Toast::start().ok(),
     });
@@ -525,6 +542,7 @@ pub fn run() {
             list_sources,
             list_microphones,
             list_games,
+            audio_levels,
             clips::list_clips,
             clips::clip_thumbnail,
             clips::clip_seconds,

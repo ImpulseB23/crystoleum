@@ -21,7 +21,7 @@ use windows::core::Result;
 use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
-pub use audio::{microphones, AudioSource, Microphone};
+pub use audio::{microphones, AudioLevels, AudioSource, Microphone};
 pub use encoder::RateControl;
 pub use pipeline::output_size;
 pub use session::Session;
@@ -45,6 +45,8 @@ pub struct CaptureOptions {
     pub audio_layout: AudioLayout,
     /// Live switch: while set, the microphone records silence.
     pub mic_muted: Arc<AtomicBool>,
+    /// Where the session reports how loud its audio sources are.
+    pub levels: Arc<AudioLevels>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

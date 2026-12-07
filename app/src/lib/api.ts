@@ -108,6 +108,8 @@ export interface AppState {
   status: Status;
   quality: QualityInfo;
   hotkeyErrors: HotkeyError[];
+  /** Bytes free on the drive clips are saved to. */
+  diskFree: number | null;
 }
 
 export type ClipKind = "replay" | "recording" | "shared";
@@ -142,6 +144,8 @@ export const openFolder = () => invoke<void>("open_folder");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 export const listGames = () => invoke<string[]>("list_games");
+/** Loudest the desktop audio and the microphones have been since the last call, 0 to 1. */
+export const audioLevels = () => invoke<[number, number]>("audio_levels");
 export const deleteClip = (path: string) => invoke<void>("delete_clip", { path });
 export const renameClip = (path: string, name: string) => invoke<string>("rename_clip", { path, name });
 

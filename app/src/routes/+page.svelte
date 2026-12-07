@@ -1,25 +1,26 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import CpuIcon from "@lucide/svelte/icons/cpu";
   import FilmIcon from "@lucide/svelte/icons/film";
   import GamepadIcon from "@lucide/svelte/icons/gamepad-2";
-  import GaugeIcon from "@lucide/svelte/icons/gauge";
+  import DriveIcon from "@lucide/svelte/icons/hard-drive";
   import MicIcon from "@lucide/svelte/icons/mic";
   import MicOffIcon from "@lucide/svelte/icons/mic-off";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
-  import FrameIcon from "@lucide/svelte/icons/proportions";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import VideoIcon from "@lucide/svelte/icons/video";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import "../app.css";
   import Clips from "$lib/Clips.svelte";
   import Loop from "$lib/Loop.svelte";
+  import Meter from "$lib/Meter.svelte";
   import Capture from "$lib/Capture.svelte";
   import Games from "$lib/Games.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
   import {
+    audioLevels,
     clock,
+    fileSize,
     getState,
     megabytes,
     listClips,
@@ -58,6 +59,26 @@
     if (systemAudio && microphone) return `Desktop, ${mic}`;
     if (systemAudio) return "Desktop";
     return microphone ? mic : "Off";
+  });
+
+  // The level meters: read often while audio is being captured and the window is in view.
+  let levels = $state({ desktop: 0, microphone: 0 });
+  const capturing = $derived(app?.status.capturing ?? false);
+  $effect(() => {
+    if (!capturing) {
+        levels = { desktop: 0, microphone: 0 };
+        return;
+    }
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      const [desktop, microphone] = await audioLevels();
+      // Peaks fall back gradually so short ones can still be read.
+      levels = {
+        desktop: Math.max(desktop, levels.desktop * 0.8),
+        microphone: Math.max(microphone, levels.microphone * 0.8),
+      };
+    }, 60);
+    return () => clearInterval(timer);
   });
 
   // A shortcut is only advertised if it actually registered.
@@ -174,34 +195,51 @@
             Start recording
           {/if}
         </button>
-        {#if settings.microphone}
-          {@const micLabel = status.micMuted ? "Unmute microphone" : "Mute microphone"}
-          <button class="mic" aria-pressed={status.micMuted} aria-label={micLabel} title={micLabel} onclick={() => run(toggleMic)}>
-            {#if status.micMuted}<MicOffIcon size={18} />{:else}<MicIcon size={18} />{/if}
-          </button>
-        {/if}
       </div>
 
-      {#if status.video}
-        <dl class="facts">
-          {#if status.source}
-            <dt title="Source"><MonitorIcon size={15} aria-label="Source" /></dt>
-            <dd>{status.source}</dd>
-          {/if}
-          <dt title="Video"><FrameIcon size={15} aria-label="Video" /></dt>
-          <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
-          <dt title="Quality"><GaugeIcon size={15} aria-label="Quality" /></dt>
-          <dd class="numeric">{qualityName}, {megabytes(app.quality.current.mbps, 60)}/min max</dd>
+      <section class="now" aria-label="Capture">
+        {#if status.video}
+          <div class="line">
+            <MonitorIcon size={16} />
+            <div class="stack">
+              <span>{status.source}</span>
+              <small class="numeric" title={status.video.encoder.replace(/ MFT$/, "")}>
+                {status.video.width} × {status.video.height}, {status.video.fps} fps, {qualityName}
+              </small>
+            </div>
+          </div>
           {#if status.game}
-            <dt title="Game"><GamepadIcon size={15} aria-label="Game" /></dt>
-            <dd>{status.game}</dd>
+            <div class="line">
+              <GamepadIcon size={16} />
+              <span>{status.game}</span>
+            </div>
           {/if}
-          <dt title="Audio"><VolumeIcon size={15} aria-label="Audio" /></dt>
-          <dd>{sound}</dd>
-          <dt title="Encoder"><CpuIcon size={15} aria-label="Encoder" /></dt>
-          <dd>{status.video.encoder.replace(/ MFT$/, "")}</dd>
-        </dl>
-      {/if}
+          {#if settings.systemAudio}
+            <div class="line">
+              <VolumeIcon size={16} />
+              <Meter level={levels.desktop} label="Desktop audio" />
+            </div>
+          {/if}
+          {#if settings.microphone}
+            {@const micLabel = status.micMuted ? "Unmute microphone" : "Mute microphone"}
+            <div class="line">
+              <button class="mute" aria-pressed={status.micMuted} aria-label={micLabel} title={micLabel} onclick={() => run(toggleMic)}>
+                {#if status.micMuted}<MicOffIcon size={16} />{:else}<MicIcon size={16} />{/if}
+              </button>
+              <Meter level={levels.microphone} label="Microphone" />
+            </div>
+          {/if}
+        {/if}
+        {#if app.diskFree !== null}
+          <div class="line">
+            <DriveIcon size={16} />
+            <div class="stack">
+              <span class="numeric">{fileSize(app.diskFree)} free</span>
+              <small class="numeric">{qualityName} uses up to {megabytes(app.quality.current.mbps, 60)}/min</small>
+            </div>
+          </div>
+        {/if}
+      </section>
 
       <p class="status" class:failed={message?.failed || status.error || saveKeyError} role="status">
         {#if message}
@@ -331,24 +369,51 @@
     margin-left: auto;
     color: var(--coral);
   }
-  .mic[aria-pressed="true"] {
-    color: var(--dim);
+  .now {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 0.95rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ink) 55%, transparent);
   }
-
-  .facts {
+  .line {
     display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 0.3rem 1rem;
-    margin: 0;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem;
     font-size: var(--step--1);
   }
-  dt {
-    display: flex;
-    align-items: center;
+  .line > :global(svg) {
     color: var(--dim);
   }
-  dd {
-    margin: 0;
+  .line span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .stack small {
+    color: var(--dim);
+    font-size: 0.75rem;
+  }
+  .mute {
+    display: flex;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+  }
+  .mute:hover {
+    color: var(--bone);
+  }
+  .mute[aria-pressed="true"] {
+    color: var(--coral);
   }
 
   .link {

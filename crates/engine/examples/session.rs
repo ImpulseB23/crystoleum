@@ -34,6 +34,7 @@ fn main() {
         audio: vec![AudioSource::System, AudioSource::Microphone(None)],
         audio_layout: AudioLayout::Mixed,
         mic_muted: Default::default(),
+        levels: Default::default(),
     };
     let buffer = std::env::temp_dir().join("iterum-example");
     let replay = Session::start(opts, Duration::from_secs(seconds as u64), &buffer, 1 << 30).unwrap_or_else(|e| {

@@ -144,7 +144,13 @@ impl Pipeline {
         };
         for sources in groups {
             let track = Track::Audio(audio.len());
-            let track = AudioTrack::start(sources, track, epoch, opts.mic_muted.clone())?;
+            let track = AudioTrack::start(
+                sources,
+                track,
+                epoch,
+                opts.mic_muted.clone(),
+                opts.levels.clone(),
+            )?;
             audio_notes.push(track.notes.join(" + "));
             audio.push(track);
         }

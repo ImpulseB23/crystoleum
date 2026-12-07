@@ -1,5 +1,5 @@
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -125,6 +125,38 @@ impl AudioSource {
     }
 }
 
+/// How loud each kind of source has been lately, for a level meter. The capture threads raise
+/// these as audio comes in; reading them starts the next measurement.
+#[derive(Default)]
+pub struct AudioLevels {
+    desktop: AtomicU32,
+    microphone: AtomicU32,
+}
+
+impl AudioLevels {
+    /// Loudest sample since the last call, from 0 for silence to 1 for full scale, as (desktop or
+    /// app audio, microphones).
+    pub fn take(&self) -> (f32, f32) {
+        let read = |peak: &AtomicU32| peak.swap(0, Ordering::Relaxed) as f32 / 32768.0;
+        (read(&self.desktop), read(&self.microphone))
+    }
+
+    fn raise(&self, source: &AudioSource, pcm: &[u8]) {
+        let peak = pcm
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|sample| i16::from_le_bytes(*sample).unsigned_abs() as u32)
+            .max()
+            .unwrap_or(0);
+        let meter = match source {
+            AudioSource::Microphone(_) => &self.microphone,
+            AudioSource::System | AudioSource::App(_) => &self.desktop,
+        };
+        meter.fetch_max(peak, Ordering::Relaxed);
+    }
+}
+
 /// What a container needs to describe an AAC track.
 #[derive(Clone)]
 pub struct AudioFormat {
@@ -153,6 +185,7 @@ impl AudioTrack {
         track: Track,
         epoch: Epoch,
         mic_muted: Arc<AtomicBool>,
+        levels: Arc<AudioLevels>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -182,7 +215,7 @@ impl AudioTrack {
                         epoch,
                         mixed: start,
                     };
-                    mixer.run(&stop, &mic_muted, &tx)
+                    mixer.run(&stop, &mic_muted, &levels, &tx)
                 }
             })
             .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
@@ -255,7 +288,7 @@ impl Input {
         }
     }
 
-    fn poll(&mut self, epoch: Epoch, muted: bool) {
+    fn poll(&mut self, epoch: Epoch, muted: bool, levels: &AudioLevels) {
         let frame_at = |time: i64| time * RATE / 10_000_000;
         let (timeline, pcm) = (&mut self.timeline, &mut self.pcm);
         match &self.device {
@@ -265,7 +298,10 @@ impl Input {
                     pcm.resize(pcm.len() + silence as usize * BLOCK, 0);
                     let keep = (frames as usize - skip as usize) * BLOCK;
                     match data.filter(|_| !muted) {
-                        Some(bytes) => pcm.extend_from_slice(&bytes[skip as usize * BLOCK..]),
+                        Some(bytes) => {
+                            levels.raise(&self.source, bytes);
+                            pcm.extend_from_slice(&bytes[skip as usize * BLOCK..]);
+                        }
                         None => pcm.resize(pcm.len() + keep, 0),
                     }
                 });
@@ -298,7 +334,13 @@ struct Mixer {
 }
 
 impl Mixer {
-    fn run(mut self, stop: &AtomicBool, mic_muted: &AtomicBool, tx: &Sender<Packet>) -> Result<()> {
+    fn run(
+        mut self,
+        stop: &AtomicBool,
+        mic_muted: &AtomicBool,
+        levels: &AudioLevels,
+        tx: &Sender<Packet>,
+    ) -> Result<()> {
         let time_at = |frame: i64| frame * 10_000_000 / RATE;
         let packet_bytes = AAC_FRAMES * BLOCK;
         let mut block = vec![0u8; packet_bytes];
@@ -307,7 +349,8 @@ impl Mixer {
             thread::sleep(POLL);
             let mic_muted = mic_muted.load(Ordering::Relaxed);
             for input in &mut self.inputs {
-                input.poll(self.epoch, mic_muted && matches!(input.source, AudioSource::Microphone(_)));
+                let muted = mic_muted && matches!(input.source, AudioSource::Microphone(_));
+                input.poll(self.epoch, muted, levels);
             }
 
             // Only frames every input has reached can be mixed.
