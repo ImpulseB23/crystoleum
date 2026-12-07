@@ -281,9 +281,10 @@
   }
 
   header select {
-    min-width: 0;
+    flex: none;
     max-width: 14rem;
     font-size: var(--step--1);
+    white-space: nowrap;
   }
 
   .views {

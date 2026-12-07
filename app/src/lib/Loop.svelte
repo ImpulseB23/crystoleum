@@ -283,7 +283,7 @@
 <style>
   .loop {
     position: relative;
-    width: min(100%, 220px);
+    width: min(100%, var(--dial, 220px));
     aspect-ratio: 1;
     margin: 0 auto;
     border-radius: 50%;

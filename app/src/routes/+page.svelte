@@ -555,6 +555,23 @@
     border-right: 1px solid var(--line);
     transition: --glow 600ms ease;
   }
+  /* When the window is short the panel scrolls: nothing in it is squeezed away. */
+  aside > :global(*) {
+    flex-shrink: 0;
+  }
+  @media (max-height: 780px) {
+    aside {
+      --dial: 176px;
+      gap: 0.75rem;
+      padding-block: 1rem;
+    }
+  }
+  /* The live picture of a game takes room too. */
+  aside:has(.preview.live) {
+    --dial: 176px;
+    gap: 0.75rem;
+    padding-block: 1rem;
+  }
   aside.replaying {
     --glow: var(--amber);
   }
