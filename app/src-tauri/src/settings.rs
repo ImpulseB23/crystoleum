@@ -253,7 +253,10 @@ impl Quality {
             Self::Low => (2, 30, 26, 20.0),
             Self::Medium => (1, 30, 24, 28.0),
             Self::High => (1, 60, 20, 45.0),
-            Self::Ultra => (0, 120, 18, 40.0),
+            // Measured on 1440p Rocket League: 120 fps at 67 Mbps scored 91 against a near-lossless
+            // capture, 60 fps at the same bitrate 96. Each frame gets twice the data, so Ultra
+            // spends its budget on the picture; 120 fps is there under Custom.
+            Self::Ultra => (0, 60, 18, 80.0),
             Self::Custom => {
                 let lines = (custom.resolution != 0).then_some(custom.resolution);
                 let (width, height) = iterum_engine::output_size(screen, lines);
@@ -275,7 +278,7 @@ impl Quality {
             .filter(|_| steps > 0);
         let mut lines = lines.copied();
         // High is never less than full HD: on a 1080p or smaller screen it records at the
-        // screen's resolution. Ultra's 120 fps keeps the two apart.
+        // screen's resolution, where Ultra's higher bitrate keeps the two apart.
         if self == Self::High && lines.is_some_and(|l| l < 1080) {
             lines = None;
         }
@@ -444,7 +447,7 @@ mod tests {
         assert_eq!(spec(Quality::Low, QHD), (720, 30, 4));
         assert_eq!(spec(Quality::Medium, QHD), (1080, 30, 11));
         assert_eq!(spec(Quality::High, QHD), (1080, 60, 29));
-        assert_eq!(spec(Quality::Ultra, QHD), (1440, 120, 67));
+        assert_eq!(spec(Quality::Ultra, QHD), (1440, 60, 80));
     }
 
     #[test]
@@ -453,7 +456,7 @@ mod tests {
         assert_eq!(spec(Quality::Low, screen), (480, 30, 2));
         assert_eq!(spec(Quality::Medium, screen), (720, 30, 6));
         assert_eq!(spec(Quality::High, screen), (1080, 60, 29));
-        assert_eq!(spec(Quality::Ultra, screen), (1080, 120, 44));
+        assert_eq!(spec(Quality::Ultra, screen), (1080, 60, 52));
     }
 
     #[test]
