@@ -25,7 +25,7 @@ use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
 pub use audio::{audio_programs, microphones, AudioInput, AudioLevels, AudioSource, Microphone};
-pub use encoder::{codecs, encoder_settings, Codec, RateControl};
+pub use encoder::{codecs, encoder_settings, ten_bit, Codec, RateControl};
 pub use pipeline::output_size;
 pub use session::Session;
 pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
