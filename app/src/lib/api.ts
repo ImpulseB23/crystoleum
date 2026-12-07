@@ -161,8 +161,9 @@ export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
 export const takeScreenshot = () => invoke<void>("take_screenshot");
-/** Puts a clip on the clipboard as a file. */
-export const copyClip = (path: string) => invoke<void>("copy_clip", { path });
+/** Puts clips on the clipboard as files. */
+export const copyClips = (paths: string[]) => invoke<void>("copy_clips", { paths });
+export const copyClip = (path: string) => copyClips([path]);
 export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });

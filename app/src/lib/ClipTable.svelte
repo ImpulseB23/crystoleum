@@ -1,6 +1,6 @@
 <script lang="ts">
   import ClipActions from "./ClipActions.svelte";
-  import { clock, fileSize, type Clip } from "./api";
+  import { clock, dragClip, fileSize, type Clip } from "./api";
   import { durations, kindOf, loadDuration, player, whenVisible } from "./clipStore.svelte";
 
   let { clips }: { clips: Clip[] } = $props();
@@ -89,7 +89,17 @@
     {#each sorted as clip (clip.path)}
       <tr use:lazyLength={clip}>
         <td class="name">
-          <button onclick={() => (player.clip = clip)} title="Play {clip.name}">{clip.name}</button>
+          <button
+            draggable="true"
+            ondragstart={(event) => {
+              event.preventDefault();
+              dragClip(clip.path).catch(() => {});
+            }}
+            onclick={() => (player.clip = clip)}
+            title="Play {clip.name}"
+          >
+            {clip.name}
+          </button>
         </td>
         {#if hasGames}<td>{clip.game ?? ""}</td>{/if}
         <td class="numeric">{date.format(clip.modified)}</td>

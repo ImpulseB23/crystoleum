@@ -1,7 +1,7 @@
-//! Puts a file on the clipboard the way Explorer's Copy does, so it can be pasted into a chat.
+//! Puts files on the clipboard the way Explorer's Copy does, so they can be pasted into a chat.
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::PathBuf;
 
 use windows::core::Result;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
@@ -12,10 +12,14 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Shell::DROPFILES;
 
-pub fn copy_file(path: &Path) -> Result<()> {
+pub fn copy_files(paths: &[PathBuf]) -> Result<()> {
     // A DROPFILES header followed by the path list: wide strings, each null-terminated, with an
     // extra null closing the list.
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let wide: Vec<u16> = paths
+        .iter()
+        .flat_map(|path| path.as_os_str().encode_wide().chain([0]))
+        .chain([0])
+        .collect();
     let header = size_of::<DROPFILES>();
     let size = header + wide.len() * size_of::<u16>();
 

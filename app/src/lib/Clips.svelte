@@ -10,7 +10,7 @@
   import Player from "./Player.svelte";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
-  import { deleteClip, fileSize, openFolder, type Clip } from "./api";
+  import { copyClips, deleteClip, fileSize, openFolder, type Clip } from "./api";
   import { library, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
 
   interface Props {
@@ -34,6 +34,15 @@
   $effect(() => {
     for (const path of selected) if (!clips.some((c) => c.path === path)) selected.delete(path);
   });
+
+  async function copySelected() {
+    try {
+      await copyClips([...selected]);
+      library.notice = `Copied ${selected.size} to clipboard`;
+    } catch (error) {
+      library.failure = String(error);
+    }
+  }
 
   async function deleteSelected() {
     for (const path of [...selected]) {
@@ -138,6 +147,7 @@
     {#if selected.size}
       <div class="chosen" role="toolbar" aria-label="Selected clips">
         <span class="numeric">{selected.size} selected</span>
+        <button onclick={copySelected}>Copy</button>
         <button onclick={deleteSelected}>Delete</button>
         <button onclick={() => selected.clear()}>Clear</button>
       </div>

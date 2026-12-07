@@ -390,13 +390,13 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     }
 }
 
-/// Puts a clip on the clipboard as a file, ready to paste into a chat or a folder.
+/// Puts clips on the clipboard as files, ready to paste into a chat or a folder.
 #[tauri::command(async)]
-pub fn copy_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
-    if !is_clip(&state, &path) {
+pub fn copy_clips(state: State<'_, App>, paths: Vec<PathBuf>) -> Result<(), String> {
+    if paths.is_empty() || !paths.iter().all(|path| is_clip(&state, path)) {
         return Err("Not a clip".into());
     }
-    clipboard::copy_file(&path).map_err(|e| e.message())
+    clipboard::copy_files(&paths).map_err(|e| e.message())
 }
 
 /// Starts dragging a clip out of the window as a file, to be dropped into another program.

@@ -193,14 +193,60 @@
   {#if !settings.welcomed}
     <div class="welcome" role="dialog" aria-labelledby="welcome-title">
       <div>
-        <h2 id="welcome-title">Instant replay is on</h2>
+        <h2 id="welcome-title">Set up Iterum</h2>
         <p>
-          Iterum keeps the last {span(settings.replaySeconds)} of your screen. Nothing is saved until you
-          save a replay.
+          Iterum keeps the last {span(settings.replaySeconds)} of what it captures. Nothing is saved until
+          you save a replay.
         </p>
+        <div class="setup">
+          <div class="setting">
+            <span>Capture</span>
+            <div class="scope" role="radiogroup" aria-label="Capture">
+              <button
+                role="radio"
+                aria-checked={settings.source.kind === "games"}
+                onclick={() => change({ ...settings, source: { kind: "games" } })}
+              >
+                <GamepadIcon size={16} />Game
+              </button>
+              <button
+                role="radio"
+                aria-checked={settings.source.kind === "screen"}
+                onclick={() => change({ ...settings, source: { kind: "screen", monitor: 0 } })}
+              >
+                <MonitorIcon size={16} />Desktop
+              </button>
+            </div>
+          </div>
+          <label class="setting">
+            <span>Instant replay</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={settings.replayEnabled}
+              onchange={(e) => change({ ...settings, replayEnabled: e.currentTarget.checked })}
+            />
+          </label>
+          <label class="setting">
+            <span>Microphone</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={settings.microphone}
+              onchange={(e) => change({ ...settings, microphone: e.currentTarget.checked })}
+            />
+          </label>
+          <div class="setting">
+            <span>Save replay</span>
+            {#if saveKeyError}
+              <span class="taken">{saveKeyError.keys}: {saveKeyError.message.toLowerCase()}</span>
+            {:else}
+              <kbd>{settings.hotkeys.saveReplay}</kbd>
+            {/if}
+          </div>
+        </div>
         <div class="choices">
-          <button onclick={() => change({ ...settings, welcomed: true, replayEnabled: false })}>Turn off</button>
-          <button class="primary" onclick={() => change({ ...settings, welcomed: true })}>OK</button>
+          <button class="primary" onclick={() => change({ ...settings, welcomed: true })}>Done</button>
         </div>
       </div>
     </div>
@@ -558,6 +604,30 @@
   }
   .welcome p {
     color: var(--dim);
+  }
+  .setup {
+    margin-top: 1rem;
+  }
+  .setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .setting .scope {
+    width: 13rem;
+  }
+  .setting kbd {
+    padding: 0.15rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font: inherit;
+  }
+  .taken {
+    color: var(--coral);
+    font-size: var(--step--1);
   }
   .choices {
     display: flex;

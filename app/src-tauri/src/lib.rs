@@ -681,7 +681,7 @@ pub fn run() {
             clips::delete_clip,
             clips::rename_clip,
             clips::set_favourite,
-            clips::copy_clip,
+            clips::copy_clips,
         ])
         .setup(setup)
         .build(tauri::generate_context!())
