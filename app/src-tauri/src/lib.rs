@@ -47,6 +47,7 @@ enum Action {
     ToggleDesktopAudio,
     Screenshot,
     Bookmark,
+    TogglePause,
 }
 
 #[derive(Clone, Serialize)]
@@ -195,6 +196,14 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
         Action::Bookmark => lock(&state.capture)
             .bookmark()
             .map(|()| ("Bookmark added".to_string(), Tone::Info, None)),
+        Action::TogglePause => lock(&state.capture).toggle_pause().map(|paused| {
+            let text = if paused {
+                "Recording paused"
+            } else {
+                "Recording resumed"
+            };
+            (text.to_string(), Tone::Info, None)
+        }),
         Action::ToggleDesktopAudio => {
             let muted = lock(&state.capture).toggle_desktop_audio();
             let text = if muted {
@@ -248,6 +257,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.toggle_mic, Action::ToggleMic),
         (hotkeys.screenshot, Action::Screenshot),
         (hotkeys.bookmark, Action::Bookmark),
+        (hotkeys.pause, Action::TogglePause),
     ] {
         if keys.trim().is_empty() {
             continue;
@@ -289,6 +299,7 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--toggle-mic" => Some(Action::ToggleMic),
         "--screenshot" => Some(Action::Screenshot),
         "--bookmark" => Some(Action::Bookmark),
+        "--toggle-pause" => Some(Action::TogglePause),
         "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
         _ => None,
     })
@@ -380,6 +391,11 @@ fn toggle_recording(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 fn toggle_mic(app: AppHandle) -> Result<(), String> {
     perform(&app, Action::ToggleMic)
+}
+
+#[tauri::command(async)]
+fn toggle_pause(app: AppHandle) -> Result<(), String> {
+    perform(&app, Action::TogglePause)
 }
 
 #[tauri::command(async)]
@@ -723,6 +739,7 @@ pub fn run() {
             toggle_mic,
             toggle_desktop_audio,
             take_screenshot,
+            toggle_pause,
             list_sources,
             list_microphones,
             list_games,

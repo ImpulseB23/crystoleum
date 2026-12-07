@@ -34,8 +34,20 @@ struct State {
 
 struct Recording {
     writer: Mp4Writer,
+    /// Session time that the start of the file corresponds to. A pause moves it forward by as
+    /// long as the pause lasted, so the file carries on where it stopped.
     base: i64,
     end: i64,
+    hold: Option<Hold>,
+    /// Packets from before this moment belong to a pause and are left out.
+    from: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    Paused,
+    /// Resumed, and waiting for the next keyframe: video can only pick up at one.
+    Resuming,
 }
 
 // Media Foundation objects are free-threaded, and the writer is only touched under the state
@@ -157,6 +169,8 @@ impl Session {
             writer: Mp4Writer::create(path, &clip.formats)?,
             base: clip.base,
             end: clip.base,
+            hold: None,
+            from: clip.base,
         };
         for packet in &clip.packets {
             recording.write(&packet.load()?)?;
@@ -181,6 +195,34 @@ impl Session {
         let length = ticks(recording.end - recording.base);
         recording.writer.finish()?;
         Ok(Some(length))
+    }
+
+    /// Stops writing to the recording without ending it. Returns false if nothing is being
+    /// recorded.
+    pub fn pause_recording(&self) -> bool {
+        match &mut lock(&self.state).recording {
+            Some(recording) => {
+                recording.hold = Some(Hold::Paused);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Carries on a paused recording. It picks up at the next keyframe, within a second.
+    pub fn resume_recording(&self) {
+        if let Some(recording) = &mut lock(&self.state).recording
+            && recording.hold == Some(Hold::Paused)
+        {
+            recording.hold = Some(Hold::Resuming);
+        }
+    }
+
+    /// How long the recording in progress is so far, pauses left out, and whether it's paused.
+    pub fn recorded(&self) -> Option<(Duration, bool)> {
+        let state = lock(&self.state);
+        let recording = state.recording.as_ref()?;
+        Some((ticks(recording.end - recording.base), recording.hold.is_some()))
     }
 
     pub fn info(&self) -> &SessionInfo {
@@ -247,6 +289,23 @@ impl Drop for Session {
 
 impl Recording {
     fn write(&mut self, packet: &Packet) -> Result<()> {
+        // Sound from before the pause can arrive after it; that still belongs in the file.
+        let before_pause = packet.track != Track::Video && packet.time < self.end;
+        match self.hold {
+            Some(Hold::Paused) if before_pause => {}
+            Some(Hold::Paused) => return Ok(()),
+            Some(Hold::Resuming) if packet.track == Track::Video && packet.keyframe => {
+                self.base += packet.time - self.end;
+                self.from = packet.time;
+                self.hold = None;
+            }
+            Some(Hold::Resuming) if before_pause => {}
+            Some(Hold::Resuming) => return Ok(()),
+            None => {}
+        }
+        if packet.time < self.from {
+            return Ok(());
+        }
         if packet.track == Track::Video {
             self.end = packet.time + packet.duration;
         }

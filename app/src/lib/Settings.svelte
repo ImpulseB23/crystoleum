@@ -18,6 +18,7 @@
     { action: "toggleMic", key: "toggleMic", label: "Toggle microphone" },
     { action: "screenshot", key: "screenshot", label: "Take screenshot" },
     { action: "bookmark", key: "bookmark", label: "Bookmark while recording" },
+    { action: "togglePause", key: "pause", label: "Pause recording" },
   ];
 
   let autostart = $state(false);

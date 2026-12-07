@@ -9,6 +9,7 @@ export interface Hotkeys {
   toggleMic: string;
   screenshot: string;
   bookmark: string;
+  pause: string;
 }
 
 /** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */
@@ -22,7 +23,14 @@ export interface Sources {
   windows: { exe: string; title: string }[];
 }
 
-export type Action = "saveReplay" | "toggleRecording" | "toggleMic" | "toggleDesktopAudio" | "screenshot" | "bookmark";
+export type Action =
+  | "saveReplay"
+  | "toggleRecording"
+  | "toggleMic"
+  | "toggleDesktopAudio"
+  | "screenshot"
+  | "bookmark"
+  | "togglePause";
 
 export interface HotkeyError {
   action: Action;
@@ -93,6 +101,9 @@ export interface Status {
   /** Instant replay is being kept right now. */
   replaying: boolean;
   recording: boolean;
+  /** How long the recording in progress is so far, pauses left out. */
+  recordedSeconds: number | null;
+  paused: boolean;
   micMuted: boolean;
   desktopMuted: boolean;
   bufferedSeconds: number;
@@ -166,6 +177,7 @@ export const setSettings = (settings: Settings) => invoke<AppState>("set_setting
 export const saveReplay = () => invoke<void>("save_replay");
 export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");
+export const togglePause = () => invoke<void>("toggle_pause");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
 export const takeScreenshot = () => invoke<void>("take_screenshot");
 /** Puts clips on the clipboard as files. */

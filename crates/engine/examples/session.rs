@@ -17,6 +17,7 @@ const SAVE: u32 = WM_APP;
 const QUIT: u32 = WM_APP + 1;
 const MUTE: u32 = WM_APP + 2;
 const RECORD: u32 = WM_APP + 3;
+const PAUSE: u32 = WM_APP + 4;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +66,7 @@ fn main() {
                 Ok("s") => SAVE,
                 Ok("m") => MUTE,
                 Ok("r") => RECORD,
+                Ok("p") => PAUSE,
                 Ok("q") | Err(_) => QUIT,
                 Ok(_) => continue,
             };
@@ -86,6 +88,13 @@ fn main() {
                 println!("mic {}", if muted { "muted" } else { "live" });
             }
             RECORD => record(&replay, &dir),
+            PAUSE => match replay.recorded() {
+                Some((_, true)) => replay.resume_recording(),
+                Some((_, false)) => {
+                    replay.pause_recording();
+                }
+                None => println!("not recording"),
+            },
             QUIT => break,
             _ => {}
         }

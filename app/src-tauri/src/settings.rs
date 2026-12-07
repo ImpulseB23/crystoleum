@@ -198,6 +198,7 @@ pub struct Hotkeys {
     pub toggle_mic: String,
     pub screenshot: String,
     pub bookmark: String,
+    pub pause: String,
 }
 
 impl Default for Settings {
@@ -253,6 +254,7 @@ impl Default for Hotkeys {
             toggle_mic: "Ctrl+Alt+F8".into(),
             screenshot: "Ctrl+Alt+F7".into(),
             bookmark: "Ctrl+Alt+F6".into(),
+            pause: "Ctrl+Alt+F5".into(),
         }
     }
 }

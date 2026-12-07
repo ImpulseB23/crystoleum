@@ -9,8 +9,9 @@
   interface Props {
     /** Seconds the recording in progress has been running, if there is one. */
     recording: number | null;
+    paused: boolean;
   }
-  let { recording }: Props = $props();
+  let { recording, paused }: Props = $props();
 
   const appWindow = getCurrentWindow();
   let maximized = $state(false);
@@ -36,9 +37,9 @@
   </span>
 
   {#if recording !== null}
-    <span class="recording numeric" role="status">
+    <span class="recording numeric" class:paused role="status">
       <span class="dot"></span>
-      {clock(recording)}
+      {paused ? "Paused" : clock(recording)}
     </span>
   {/if}
 
@@ -114,6 +115,11 @@
     50% {
       opacity: 0.35;
     }
+  }
+  .paused .dot {
+    border-radius: 1px;
+    background: var(--dim);
+    animation: none;
   }
 
   .window {

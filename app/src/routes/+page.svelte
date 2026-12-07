@@ -3,6 +3,8 @@
   import FilmIcon from "@lucide/svelte/icons/film";
   import GamepadIcon from "@lucide/svelte/icons/gamepad-2";
   import CameraIcon from "@lucide/svelte/icons/camera";
+  import PauseIcon from "@lucide/svelte/icons/pause";
+  import PlayIcon from "@lucide/svelte/icons/play";
   import DriveIcon from "@lucide/svelte/icons/hard-drive";
   import MicIcon from "@lucide/svelte/icons/mic";
   import MicOffIcon from "@lucide/svelte/icons/mic-off";
@@ -38,6 +40,7 @@
     takeScreenshot,
     toggleDesktopAudio,
     toggleMic,
+    togglePause,
     toggleRecording,
     type AppState,
     type Clip,
@@ -50,10 +53,14 @@
   let view = $state<"clips" | "capture" | "games" | "settings">("clips");
   let busy = $state(false);
   let message = $state<{ text: string; failed: boolean } | null>(null);
-  let recordingSince = $state<number | null>(null);
+  // The length of the recording as last reported, and when: the clock runs on from there.
+  let recorded = $state<{ seconds: number; at: number; paused: boolean } | null>(null);
   /** Counts the clips saved since the window opened; the knob answers each one. */
   let saves = $state(0);
   let now = $state(Date.now());
+  const elapsed = $derived(
+    recorded ? recorded.seconds + (recorded.paused ? 0 : Math.max(0, now - recorded.at) / 1000) : 0,
+  );
   let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
   const qualityName = $derived(
@@ -153,8 +160,8 @@
   }
 
   function accept(state: AppState) {
-    if (state.status.recording && recordingSince === null) recordingSince = Date.now();
-    if (!state.status.recording) recordingSince = null;
+    const { recordedSeconds, paused } = state.status;
+    recorded = recordedSeconds === null ? null : { seconds: recordedSeconds, at: Date.now(), paused };
     app = state;
   }
 
@@ -269,7 +276,7 @@
       </div>
     </div>
   {/if}
-  <TitleBar recording={status.recording ? (now - (recordingSince ?? now)) / 1000 : null} />
+  <TitleBar recording={status.recording ? elapsed : null} paused={status.paused} />
   <main>
     <aside class:replaying={status.replaying} class:recording={status.recording}>
       <Loop
@@ -292,11 +299,17 @@
           <span class="dot"></span>
           {#if status.recording}
             Stop recording
-            <span class="elapsed numeric">{clock((now - (recordingSince ?? now)) / 1000)}</span>
+            <span class="elapsed numeric">{clock(elapsed)}</span>
           {:else}
             Start recording
           {/if}
         </button>
+        {#if status.recording}
+          {@const label = status.paused ? "Resume recording" : "Pause recording"}
+          <button class="shot" aria-label={label} title={label} aria-pressed={status.paused} disabled={busy} onclick={() => run(togglePause)}>
+            {#if status.paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
+          </button>
+        {/if}
         <button class="shot" aria-label="Take screenshot" title="Take screenshot" disabled={busy} onclick={() => run(takeScreenshot)}>
           <CameraIcon size={18} />
         </button>

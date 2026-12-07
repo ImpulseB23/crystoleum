@@ -77,6 +77,9 @@ pub struct Status {
     /// Instant replay is being kept right now.
     pub replaying: bool,
     pub recording: bool,
+    /// How long the recording in progress is so far, with pauses left out.
+    pub recorded_seconds: Option<f64>,
+    pub paused: bool,
     pub mic_muted: bool,
     pub desktop_muted: bool,
     /// How much instant replay currently holds.
@@ -302,10 +305,13 @@ impl Capture {
             .filter(|_| self.replaying)
             .map(Session::buffered)
             .unwrap_or_default();
+        let recorded = self.session.as_ref().and_then(Session::recorded);
         Status {
             capturing: self.session.is_some(),
             replaying: self.replaying,
             recording: self.is_recording(),
+            recorded_seconds: recorded.map(|(length, _)| length.as_secs_f64()),
+            paused: recorded.is_some_and(|(_, paused)| paused),
             mic_muted: self.mic_muted.load(Ordering::Relaxed),
             desktop_muted: self.desktop_muted.load(Ordering::Relaxed),
             buffered_seconds: buffered.0.as_secs_f64(),
@@ -680,12 +686,25 @@ impl Capture {
 
     /// Marks this moment of the recording in progress, to find it again later.
     pub fn bookmark(&mut self) -> Result<(), String> {
-        let since = self
-            .recording_since
-            .filter(|_| self.is_recording())
+        let (length, _) = self
+            .session
+            .as_ref()
+            .and_then(Session::recorded)
             .ok_or("Bookmarks are for recordings")?;
-        self.marks.push(since.elapsed().as_secs_f64());
+        self.marks.push(length.as_secs_f64());
         Ok(())
+    }
+
+    /// Pauses the recording in progress, or carries it on. Returns whether it's now paused.
+    pub fn toggle_pause(&self) -> Result<bool, String> {
+        let session = self.session.as_ref().ok_or("Nothing is being recorded")?;
+        let (_, paused) = session.recorded().ok_or("Nothing is being recorded")?;
+        if paused {
+            session.resume_recording();
+        } else {
+            session.pause_recording();
+        }
+        Ok(!paused)
     }
 
     /// Flips the microphone mute and returns whether it's now muted.
