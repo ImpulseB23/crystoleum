@@ -91,6 +91,21 @@
         onchange={(e) => onchange({ ...settings, notifications: e.currentTarget.checked })}
       />
     </label>
+    {#if settings.notifications}
+      <label class="row">
+        <span>Notification position</span>
+        <select
+          value={settings.notificationPosition}
+          onchange={(e) =>
+            onchange({ ...settings, notificationPosition: e.currentTarget.value as Settings["notificationPosition"] })}
+        >
+          <option value="topLeft">Top left</option>
+          <option value="topRight">Top right</option>
+          <option value="bottomLeft">Bottom left</option>
+          <option value="bottomRight">Bottom right</option>
+        </select>
+      </label>
+    {/if}
     <label class="row">
       <span class="stack">
         Storage limit

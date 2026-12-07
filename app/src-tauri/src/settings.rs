@@ -48,6 +48,8 @@ pub struct Settings {
     pub bookmarks: BTreeMap<PathBuf, Vec<f64>>,
     /// Show the small confirmation that appears on screen after an action.
     pub notifications: bool,
+    /// Where on the screen it shows.
+    pub notification_position: Corner,
     /// Everything to do with games: finding them, filing clips under them, their rules and
     /// recording only the game. Off for someone who just records their screen.
     pub game_features: bool,
@@ -60,6 +62,37 @@ pub struct Settings {
     pub welcomed: bool,
     /// The "still running in the tray" notice has been shown once.
     pub tray_notice_shown: bool,
+}
+
+/// A corner of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[repr(u8)]
+pub enum Corner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            0 => Self::TopLeft,
+            2 => Self::BottomLeft,
+            3 => Self::BottomRight,
+            _ => Self::TopRight,
+        }
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopRight)
+    }
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::TopLeft | Self::BottomLeft)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +278,7 @@ impl Default for Settings {
             favourites: BTreeSet::new(),
             bookmarks: BTreeMap::new(),
             notifications: true,
+            notification_position: Corner::TopRight,
             game_features: true,
             added_games: Vec::new(),
             storage_limit_gb: 0,

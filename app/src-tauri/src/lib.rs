@@ -141,13 +141,13 @@ fn notify(app: &AppHandle) {
     let _ = app.emit("state", snapshot(app));
 }
 
-fn toast(app: &AppHandle, text: &str, tone: Tone) {
+fn toast(app: &AppHandle, title: &str, detail: &str, tone: Tone) {
     let state = app.state::<App>();
     if !lock(&state.settings).notifications {
         return;
     }
     if let Some(toast) = state.toast {
-        toast.show(text, tone);
+        toast.show(title, detail, tone);
     }
 }
 
@@ -159,9 +159,9 @@ fn muted_note(state: &App, settings: &Settings) -> &'static str {
         settings.system_audio && status.desktop_muted,
         settings.microphone && status.mic_muted,
     ) {
-        (true, true) => ", audio muted",
-        (true, false) => ", desktop audio muted",
-        (false, true) => ", microphone muted",
+        (true, true) => "Audio muted",
+        (true, false) => "Desktop audio muted",
+        (false, true) => "Microphone muted",
         (false, false) => "",
     }
 }
@@ -177,23 +177,32 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     }
     // Worked out before the action takes the capture lock.
     let note = muted_note(&state, &settings);
-    let result: Result<(String, Tone, Option<Saved>), String> = match action {
+    let plain = |title: &str| (title.to_string(), String::new(), Tone::Info, None);
+    let result: Result<(String, String, Tone, Option<Saved>), String> = match action {
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
-            (
-                format!("Replay saved, {}{}", clock(saved.seconds), note),
-                Tone::Info,
-                Some(saved),
-            )
+            let length = clock(saved.seconds);
+            let detail = if note.is_empty() {
+                length
+            } else {
+                format!("{length}, {}", note.to_lowercase())
+            };
+            ("Replay saved".to_string(), detail, Tone::Info, Some(saved))
         }),
         Action::ToggleRecording => lock(&state.capture)
             .toggle_recording(&settings)
             .map(|saved| match saved {
                 Some(saved) => (
-                    format!("Recording saved, {}", clock(saved.seconds)),
+                    "Recording saved".to_string(),
+                    clock(saved.seconds),
                     Tone::Info,
                     Some(saved),
                 ),
-                None => (format!("Recording started{}", note), Tone::Alert, None),
+                None => (
+                    "Recording started".to_string(),
+                    note.to_string(),
+                    Tone::Alert,
+                    None,
+                ),
             }),
         Action::ToggleMic => {
             let muted = lock(&state.capture).toggle_mic();
@@ -202,7 +211,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             } else {
                 "Microphone on"
             };
-            Ok((text.to_string(), Tone::Info, None))
+            Ok(plain(text))
         }
         Action::Screenshot => {
             // Only finding the target needs the capture lock; taking the picture doesn't.
@@ -211,19 +220,19 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                 iterum_engine::screenshot(target, settings.cursor, &path)
                     .map_err(|e| e.message())?;
                 let _ = app.emit("screenshot", &path);
-                Ok(("Screenshot saved".to_string(), Tone::Info, None))
+                Ok(plain("Screenshot saved"))
             })
         }
         Action::Bookmark => lock(&state.capture)
             .bookmark()
-            .map(|()| ("Bookmark added".to_string(), Tone::Info, None)),
+            .map(|()| plain("Bookmark added")),
         Action::TogglePause => lock(&state.capture).toggle_pause().map(|paused| {
             let text = if paused {
                 "Recording paused"
             } else {
                 "Recording resumed"
             };
-            (text.to_string(), Tone::Info, None)
+            plain(text)
         }),
         Action::ToggleDesktopAudio => {
             let muted = lock(&state.capture).toggle_desktop_audio();
@@ -232,7 +241,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             } else {
                 "Desktop audio on"
             };
-            Ok((text.to_string(), Tone::Info, None))
+            Ok(plain(text))
         }
     };
     if let Some(toast) = state.toast {
@@ -243,8 +252,8 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     }
     notify(app);
     match result {
-        Ok((text, tone, saved)) => {
-            toast(app, &text, tone);
+        Ok((title, detail, tone, saved)) => {
+            toast(app, &title, &detail, tone);
             if let Some(saved) = saved {
                 keep_marks(app, &saved);
                 let _ = app.emit("saved", saved);
@@ -252,7 +261,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             Ok(())
         }
         Err(message) => {
-            toast(app, &message, Tone::Alert);
+            toast(app, &message, "", Tone::Alert);
             let _ = app.emit("failed", &message);
             Err(message)
         }
@@ -348,7 +357,12 @@ fn window_closed(app: &AppHandle) {
     settings.tray_notice_shown = true;
     let _ = settings.save(&state.settings_path);
     drop(settings);
-    toast(app, "Iterum is still running in the tray", Tone::Info);
+    toast(
+        app,
+        "Iterum is still running",
+        "Open it from the tray",
+        Tone::Info,
+    );
 }
 
 fn quit(app: &AppHandle) {
@@ -395,6 +409,9 @@ fn set_settings(
     }
     if old.hotkeys != new.hotkeys {
         register_hotkeys(&app);
+    }
+    if let Some(toast) = state.toast {
+        toast.set_corner(new.notification_position);
     }
     notify(&app);
     Ok(snapshot(&app))
@@ -626,17 +643,16 @@ fn report(app: &AppHandle, tick: Tick) {
     }
     notify(app);
     if tick.recording_started {
-        toast(app, "Recording started", Tone::Alert);
+        toast(app, "Recording started", "", Tone::Alert);
     }
     if let Some(saved) = tick.saved {
         keep_marks(app, &saved);
         clips::enforce_limit(&lock(&state.settings).clone());
-        let text = format!("Recording saved, {}", clock(saved.seconds));
-        toast(app, &text, Tone::Info);
+        toast(app, "Recording saved", &clock(saved.seconds), Tone::Info);
         let _ = app.emit("saved", saved);
     }
     if let Some(message) = tick.failed {
-        toast(app, &message, Tone::Alert);
+        toast(app, &message, "", Tone::Alert);
         let _ = app.emit("failed", &message);
     }
 }
@@ -689,7 +705,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         levels,
         hotkey_errors: Mutex::new(Vec::new()),
         preview: Mutex::new(None),
-        toast: Toast::start().ok(),
+        toast: Toast::start(settings.notification_position).ok(),
     });
     register_hotkeys(&handle);
     allow_playback(&handle, &settings.output_dir);

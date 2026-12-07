@@ -77,6 +77,7 @@ export interface Settings {
   storageLimitGb: number;
   /** Show the confirmation that appears on screen after an action. */
   notifications: boolean;
+  notificationPosition: "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
   /** Everything to do with games. Off for someone who only records their screen. */
   gameFeatures: boolean;
   hotkeys: Hotkeys;
