@@ -82,7 +82,8 @@
 <RenameDialog />
 
 {#if player.clip}
-  <Player clip={player.clip} />
+  {@const at = shown.findIndex((c) => c.path === player.clip?.path)}
+  <Player clip={player.clip} previous={shown[at - 1]} next={at < 0 ? undefined : shown[at + 1]} />
 {:else if clips.length === 0}
   <div class="empty">
     <p class="lead">No clips yet</p>

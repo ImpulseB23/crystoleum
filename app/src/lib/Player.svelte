@@ -1,5 +1,9 @@
 <script lang="ts">
   import BackIcon from "@lucide/svelte/icons/arrow-left";
+  import PreviousIcon from "@lucide/svelte/icons/chevron-left";
+  import NextIcon from "@lucide/svelte/icons/chevron-right";
+  import FullIcon from "@lucide/svelte/icons/maximize";
+  import WindowedIcon from "@lucide/svelte/icons/minimize";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import FolderIcon from "@lucide/svelte/icons/folder-open";
   import PauseIcon from "@lucide/svelte/icons/pause";
@@ -9,6 +13,7 @@
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import {
     clipUrl,
     clock,
@@ -22,7 +27,24 @@
   } from "./api";
   import { kindOf, library, openShare, player } from "./clipStore.svelte";
 
-  let { clip }: { clip: Clip } = $props();
+  interface Props {
+    clip: Clip;
+    /** The clips either side of this one in the list, for stepping through them. */
+    previous?: Clip;
+    next?: Clip;
+  }
+  let { clip, previous, next }: Props = $props();
+
+  const appWindow = getCurrentWindow();
+  /** The player covers the whole screen. */
+  let full = $state(false);
+
+  async function setFull(value: boolean) {
+    await appWindow.setFullscreen(value);
+    full = value;
+  }
+  // Leaving the player leaves full screen with it.
+  $effect(() => () => void appWindow.setFullscreen(false));
 
   /** The shortest part that can be kept, in seconds. */
   const SHORTEST = 0.5;
@@ -121,7 +143,12 @@
   function key(event: KeyboardEvent) {
     // Buttons and sliders keep their own keys.
     if ((event.target as Element).closest("button, input, dialog")) return;
-    if (event.key === "Escape") player.clip = null;
+    if (event.key === "Escape") {
+      if (full) setFull(false);
+      else player.clip = null;
+    } else if (event.key === "f" || event.key === "F") setFull(!full);
+    else if (event.key === "ArrowUp" && previous) player.clip = previous;
+    else if (event.key === "ArrowDown" && next) player.clip = next;
     else if (still) return;
     else if (event.key === " ") toggle();
     else if (event.key === "ArrowLeft") seek(time - 5);
@@ -168,7 +195,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="player">
+<div class="player" class:full>
   <header>
     <button class="icon" aria-label="Back to clips" title="Back to clips" onclick={() => (player.clip = null)}>
       <BackIcon size={18} />
@@ -178,6 +205,15 @@
       <small class="numeric">{clip.game ?? kindOf(clip)}, {date.format(clip.modified)}, {fileSize(clip.bytes)}</small>
     </div>
     <div class="tools">
+      <button class="icon" aria-label="Previous" title="Previous" disabled={!previous} onclick={() => (player.clip = previous ?? clip)}>
+        <PreviousIcon size={18} />
+      </button>
+      <button class="icon" aria-label="Next" title="Next" disabled={!next} onclick={() => (player.clip = next ?? clip)}>
+        <NextIcon size={18} />
+      </button>
+      <button class="icon" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onclick={() => setFull(!full)}>
+        {#if full}<WindowedIcon size={17} />{:else}<FullIcon size={17} />{/if}
+      </button>
       <button class="icon" aria-label="Show in folder" title="Show in folder" onclick={() => revealClip(clip.path)}>
         <FolderIcon size={17} />
       </button>
@@ -186,7 +222,7 @@
   </header>
 
   {#if still}
-    <img src={clipUrl(clip)} alt={clip.name} draggable="false" />
+    <img src={clipUrl(clip)} alt={clip.name} draggable="false" ondblclick={() => setFull(!full)} />
     <div class="bar">
       <span class="note" class:failed={note?.failed} role="status">{note?.text ?? ""}</span>
       <button class="action primary" onclick={copy}><CopyIcon size={16} />Copy</button>
@@ -204,6 +240,7 @@
     onloadedmetadata={loaded}
     ontimeupdate={tick}
     onclick={toggle}
+    ondblclick={() => setFull(!full)}
     preload="auto"
   ></video>
 
@@ -272,6 +309,17 @@
     gap: 0.9rem;
     height: 100%;
     min-height: 0;
+  }
+  .player.full {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    padding: 1rem 1.25rem;
+    background: var(--ink);
+  }
+  .icon:disabled {
+    opacity: 0.35;
+    cursor: default;
   }
 
   header {

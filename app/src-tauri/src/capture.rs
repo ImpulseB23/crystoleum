@@ -31,8 +31,14 @@ pub struct Capture {
     /// Size the game being captured is recorded at, when the source is games.
     frame: Option<(u32, u32)>,
     library: Library,
-    /// The game that's open, or the one the captured window belongs to. Clips are filed under it.
+    /// The game being captured: the one whose window is in front on a screen source, or the one
+    /// the captured window belongs to.
     game: Option<String>,
+    /// The game that was last in front on a screen source, and when. A clip is only filed under
+    /// a game that was actually on screen during it, not one sitting open in the background.
+    in_front: Option<(String, Instant)>,
+    /// When the recording in progress started.
+    recording_since: Option<Instant>,
     /// The game whose rule started the recording in progress; the recording ends with it.
     auto_recording: Option<String>,
     /// The open game whose rule has already started a recording, so stopping that recording by
@@ -235,7 +241,7 @@ impl Capture {
         };
         match source {
             Source::Screen { monitor: index } => {
-                let game = self.library.running(&windows, None).map(|game| game.name);
+                let game = self.library.in_front(&windows).map(str::to_string);
                 Ok(screen(*index, game))
             }
             Source::Games => {
@@ -365,15 +371,24 @@ impl Capture {
         let name = running.as_ref().map(|game| game.name.clone());
         let rule = settings.rule(name.as_deref());
         let games_only = settings.source == Source::Games;
+        // On a screen source the game shown, and the one clips go under, is the one in front.
+        let shown = if games_only {
+            name.clone()
+        } else {
+            self.library.in_front(&windows).map(str::to_string)
+        };
+        if let Some(game) = &shown {
+            self.in_front = Some((game.clone(), Instant::now()));
+        }
         let mut tick = Tick {
-            changed: self.game != name,
+            changed: self.game != shown,
             ..Default::default()
         };
 
         if self.auto_recording.is_some() && self.auto_recording != name {
             self.auto_recording = None;
             if self.is_recording() {
-                match self.toggle(settings) {
+                match self.toggle(settings, None) {
                     Ok(saved) => tick.saved = saved,
                     Err(e) => tick.failed = Some(e),
                 }
@@ -402,14 +417,14 @@ impl Capture {
             tick.changed |= waiting != self.waiting.is_some();
             self.waiting = waiting.then_some(Missing::Game);
         }
-        self.game = name.clone();
+        self.game = shown;
 
         if name.is_none() {
             self.auto_recorded = None;
         } else if rule.record && self.auto_recorded != name {
             self.auto_recorded = name.clone();
             if !self.is_recording() {
-                match self.toggle(settings) {
+                match self.toggle(settings, name.clone()) {
                     Ok(_) => {
                         self.auto_recording = name;
                         tick.recording_started = true;
@@ -429,7 +444,9 @@ impl Capture {
         }
     }
 
-    pub fn save_replay(&self, settings: &Settings) -> Result<Saved, String> {
+    pub fn save_replay(&mut self, settings: &Settings) -> Result<Saved, String> {
+        let held = self.session.as_ref().map_or(Duration::ZERO, |s| s.buffered().0);
+        let game = self.filed_under(settings, held);
         let session = self
             .session
             .as_ref()
@@ -438,7 +455,7 @@ impl Capture {
                 Some(missing) => missing.message(),
                 None => "Instant replay is off".to_string(),
             })?;
-        let path = output_path(&settings.output_dir, self.game.as_deref(), "Replay", "mp4")?;
+        let path = output_path(&settings.output_dir, game.as_deref(), "Replay", "mp4")?;
         let length = session.save_replay(&path).map_err(|e| e.message())?;
         Ok(Saved {
             path,
@@ -450,16 +467,46 @@ impl Capture {
     /// user's own action: a recording they started or stopped is no longer tied to a game.
     pub fn toggle_recording(&mut self, settings: &Settings) -> Result<Option<Saved>, String> {
         self.auto_recording = None;
-        self.toggle(settings)
+        self.toggle(settings, None)
     }
 
-    fn toggle(&mut self, settings: &Settings) -> Result<Option<Saved>, String> {
-        if let Some(path) = self.recording_path.take() {
+    /// The game a clip covering the last `span` belongs under. On a screen source that's the
+    /// game that was in front at some point in it; otherwise the game being captured.
+    fn filed_under(&mut self, settings: &Settings, span: Duration) -> Option<String> {
+        if !matches!(settings.source, Source::Screen { .. }) {
+            return self.game.clone();
+        }
+        let windows = iterum_engine::windows();
+        self.library.refresh(&windows);
+        if let Some(game) = self.library.in_front(&windows) {
+            self.in_front = Some((game.to_string(), Instant::now()));
+        }
+        // Clicking a button in this app takes the game out of front for a moment.
+        let span = span.max(Duration::from_secs(10));
+        self.in_front
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() <= span)
+            .map(|(game, _)| game.clone())
+    }
+
+    /// `game` files the recording under a game from the start; otherwise it goes under whichever
+    /// game was on screen.
+    fn toggle(&mut self, settings: &Settings, game: Option<String>) -> Result<Option<Saved>, String> {
+        if let Some(mut path) = self.recording_path.take() {
             let session = self
                 .session
                 .as_ref()
                 .ok_or("Capture stopped during the recording")?;
             let length = session.stop_recording().map_err(|e| e.message())?;
+            // A game that came to the front after the recording started still gets the file.
+            let since = self.recording_since.take().map_or(Duration::ZERO, |at| at.elapsed());
+            if let Some(game) = self.filed_under(settings, since)
+                && path.parent() != Some(settings.output_dir.join(&game).as_path())
+                && let Ok(target) = output_path(&settings.output_dir, Some(&game), "Recording", "mp4")
+                && std::fs::rename(&path, &target).is_ok()
+            {
+                path = target;
+            }
             if !self.replaying {
                 self.stop();
             }
@@ -476,8 +523,12 @@ impl Capture {
                 StartError::Failed(message) => message,
             })?;
         }
+        let game = match game {
+            Some(game) => Some(game),
+            None => self.filed_under(settings, Duration::ZERO),
+        };
+        let path = output_path(&settings.output_dir, game.as_deref(), "Recording", "mp4")?;
         let session = self.session.as_ref().expect("session was just started");
-        let path = output_path(&settings.output_dir, self.game.as_deref(), "Recording", "mp4")?;
         // A session that just started needs a moment to produce its first frame.
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -493,6 +544,7 @@ impl Capture {
             }
         }
         self.recording_path = Some(path);
+        self.recording_since = Some(Instant::now());
         Ok(None)
     }
 
@@ -505,12 +557,8 @@ impl Capture {
         let found = self
             .resolve(&settings.source)
             .map_err(|missing| missing.message())?;
-        let path = output_path(
-            &settings.output_dir,
-            found.game.as_deref(),
-            "Screenshot",
-            "png",
-        )?;
+        let game = self.filed_under(settings, Duration::ZERO);
+        let path = output_path(&settings.output_dir, game.as_deref(), "Screenshot", "png")?;
         Ok((found.target, path))
     }
 
@@ -527,6 +575,7 @@ impl Capture {
     /// Stops capture, finishing any recording in progress.
     pub fn stop(&mut self) {
         self.recording_path = None;
+        self.recording_since = None;
         self.replaying = false;
         self.source = None;
         self.window = None;

@@ -59,6 +59,14 @@ impl Library {
         Some(self.games[game].name.as_str())
     }
 
+    /// The game whose window is in front right now, if it is a game's.
+    pub fn in_front(&self, windows: &[WindowInfo]) -> Option<&str> {
+        windows
+            .iter()
+            .find(|w| w.foreground)
+            .and_then(|w| self.game_of(w.pid))
+    }
+
     /// The game that's open: the one in front if there is one, otherwise the `current` one
     /// (so capture doesn't jump between two open games), otherwise the biggest window.
     pub fn running(&self, windows: &[WindowInfo], current: Option<isize>) -> Option<Running> {
