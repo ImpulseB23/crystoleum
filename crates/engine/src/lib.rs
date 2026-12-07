@@ -15,26 +15,30 @@ mod share;
 mod source;
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
-use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_NOSOCKET, MFShutdown, MFStartup};
+use windows::Win32::Media::MediaFoundation::{
+    MF_VERSION, MFSTARTUP_NOSOCKET, MFShutdown, MFStartup,
+};
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::core::Result;
 
 use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
-pub use audio::{audio_programs, microphones, AudioInput, AudioLevels, AudioSource, Microphone};
-pub use encoder::{codecs, encoder_settings, ten_bit_codecs, Codec, RateControl};
+pub use audio::{AudioInput, AudioLevels, AudioSource, Microphone, audio_programs, microphones};
+pub use encoder::{Codec, RateControl, codecs, encoder_settings, ten_bit_codecs};
 pub use pipeline::output_size;
-pub use session::Session;
-pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
-pub use poster::{poster, Candidate};
+pub use poster::{Candidate, poster};
 pub use preview::Preview;
-pub use screenshot::screenshot;
 pub use remux::replace_audio;
-pub use share::{join, join_audio, Part, plan_share, share, Compression, ShareOptions, SharePlan};
+pub use screenshot::screenshot;
+pub use session::Session;
+pub use share::{Compression, Part, ShareOptions, SharePlan, join, join_audio, plan_share, share};
+pub use source::{
+    CaptureTarget, MonitorInfo, WindowInfo, monitors, programs, window_exists, windows,
+};
 
 #[derive(Clone)]
 pub struct CaptureOptions {
@@ -103,7 +107,11 @@ pub struct RecordStats {
 }
 
 /// Records the primary monitor to an MP4 until `stop` is set. Blocks the calling thread.
-pub fn record_primary_monitor(path: &Path, opts: &CaptureOptions, stop: &AtomicBool) -> Result<RecordStats> {
+pub fn record_primary_monitor(
+    path: &Path,
+    opts: &CaptureOptions,
+    stop: &AtomicBool,
+) -> Result<RecordStats> {
     let _runtime = Runtime::start()?;
     let pipeline = Pipeline::new(opts)?;
     // The file starts at the first video frame.
@@ -134,7 +142,8 @@ pub(crate) struct Runtime;
 impl Runtime {
     pub(crate) fn start() -> Result<Self> {
         static MTA: OnceLock<Result<()>> = OnceLock::new();
-        MTA.get_or_init(|| unsafe { CoIncrementMTAUsage().map(|_| ()) }).clone()?;
+        MTA.get_or_init(|| unsafe { CoIncrementMTAUsage().map(|_| ()) })
+            .clone()?;
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)? };
         Ok(Self)
     }

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use iterum_engine::{
-    record_primary_monitor, AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Codec,
-    RateControl,
+    AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Codec, RateControl,
+    record_primary_monitor,
 };
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
@@ -25,14 +25,20 @@ fn main() {
         args.get(at + 1)?.parse::<u32>().ok()
     };
     let rate = match flag("--cbr") {
-        Some(mbps) => RateControl::Cbr { bitrate: mbps * 1_000_000 },
+        Some(mbps) => RateControl::Cbr {
+            bitrate: mbps * 1_000_000,
+        },
         None => RateControl::Quality {
             qp: flag("--qp").unwrap_or(22),
             max_bitrate: flag("--max").unwrap_or(50) * 1_000_000,
         },
     };
 
-    let codec = match args.windows(2).find(|w| w[0] == "--codec").map(|w| w[1].as_str()) {
+    let codec = match args
+        .windows(2)
+        .find(|w| w[0] == "--codec")
+        .map(|w| w[1].as_str())
+    {
         Some("hevc") => Codec::Hevc,
         Some("av1") => Codec::Av1,
         _ => Codec::H264,
@@ -51,7 +57,11 @@ fn main() {
         .map(|w| AudioSource::Program(w[1].clone()));
     let apps: Vec<AudioSource> = apps.into_iter().chain(programs).collect();
     // --except <file name> records every program but the ones named.
-    let except: Vec<String> = args.windows(2).filter(|w| w[0] == "--except").map(|w| w[1].clone()).collect();
+    let except: Vec<String> = args
+        .windows(2)
+        .filter(|w| w[0] == "--except")
+        .map(|w| w[1].clone())
+        .collect();
     let mut audio = if !except.is_empty() {
         vec![AudioSource::AllExcept(except)]
     } else if apps.is_empty() {
@@ -60,7 +70,10 @@ fn main() {
         apps
     };
     // --mic <id> picks a recording device from the `devices` example; the default otherwise.
-    let mic = args.windows(2).find(|w| w[0] == "--mic").map(|w| w[1].clone());
+    let mic = args
+        .windows(2)
+        .find(|w| w[0] == "--mic")
+        .map(|w| w[1].clone());
     if !has("--no-mic") {
         audio.push(AudioSource::Microphone(mic));
     }
@@ -75,7 +88,11 @@ fn main() {
         stretch,
         cursor: true,
         audio: audio.into_iter().map(Into::into).collect(),
-        audio_layout: if has("--separate") { AudioLayout::Separate } else { AudioLayout::Mixed },
+        audio_layout: if has("--separate") {
+            AudioLayout::Separate
+        } else {
+            AudioLayout::Mixed
+        },
         frame: None,
         mic_muted: Default::default(),
         desktop_muted: Default::default(),

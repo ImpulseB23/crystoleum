@@ -363,6 +363,20 @@ impl Settings {
         settings.sanitized()
     }
 
+    /// Every choice back to how it comes, keeping what belongs to the clips and the setup
+    /// already done.
+    pub fn reset(&self, default_output: PathBuf) -> Self {
+        Self {
+            output_dir: default_output,
+            favourites: self.favourites.clone(),
+            bookmarks: self.bookmarks.clone(),
+            kept_audio: self.kept_audio.clone(),
+            welcomed: self.welcomed,
+            tray_notice_shown: self.tray_notice_shown,
+            ..Self::default()
+        }
+    }
+
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -446,6 +460,7 @@ impl Settings {
                     s.system_audio,
                     s.microphone,
                     s.separate_tracks,
+                    s.welcomed,
                 ),
             )
         };

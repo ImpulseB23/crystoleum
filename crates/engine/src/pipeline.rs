@@ -1,16 +1,16 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use windows::core::{Interface, Result};
-use windows::Win32::Graphics::Direct3D11::{ID3D11Texture2D, D3D11_BIND_RENDER_TARGET};
+use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::{
-    IMFDXGIBuffer, IMFSample, IMFVideoSampleAllocatorEx, MFCreateAttributes, MFCreateMediaType,
-    MFCreateVideoSampleAllocatorEx, MFMediaType_Video, MFSampleExtension_CleanPoint,
-    MF_E_SAMPLEALLOCATOR_EMPTY, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_SA_D3D11_BINDFLAGS,
+    IMFDXGIBuffer, IMFSample, IMFVideoSampleAllocatorEx, MF_E_SAMPLEALLOCATOR_EMPTY,
+    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE,
+    MF_SA_D3D11_BINDFLAGS, MFCreateAttributes, MFCreateMediaType, MFCreateVideoSampleAllocatorEx,
+    MFMediaType_Video, MFSampleExtension_CleanPoint,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::core::{Interface, Result};
 
 use crate::audio::{AudioFormat, AudioInput, AudioSource, AudioTrack};
 use crate::capture::ScreenCapture;
@@ -183,7 +183,10 @@ impl Pipeline {
         // muted sound later.
         let mut kept = Vec::new();
         for (index, sources) in groups.iter().enumerate().filter(|_| opts.keep_muted) {
-            if sources.iter().all(|input| matches!(input.source, AudioSource::Microphone(_))) {
+            if sources
+                .iter()
+                .all(|input| matches!(input.source, AudioSource::Microphone(_)))
+            {
                 continue;
             }
             let twin = audio.len();
@@ -440,7 +443,10 @@ fn sample_allocator(gpu: &Gpu, config: &EncoderConfig) -> Result<IMFVideoSampleA
         let media_type = MFCreateMediaType()?;
         media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         media_type.SetGUID(&MF_MT_SUBTYPE, &config.pixel_format())?;
-        media_type.SetUINT64(&MF_MT_FRAME_SIZE, encoder::pack(config.width, config.height))?;
+        media_type.SetUINT64(
+            &MF_MT_FRAME_SIZE,
+            encoder::pack(config.width, config.height),
+        )?;
 
         allocator.InitializeSampleAllocatorEx(2, 8, &attrs, &media_type)?;
         Ok(allocator)

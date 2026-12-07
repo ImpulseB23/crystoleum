@@ -6,6 +6,9 @@
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import DriveIcon from "@lucide/svelte/icons/hard-drive";
+  import BrowseIcon from "@lucide/svelte/icons/folder-open";
+  import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
+  import { open } from "@tauri-apps/plugin-dialog";
   import MicIcon from "@lucide/svelte/icons/mic";
   import MicOffIcon from "@lucide/svelte/icons/mic-off";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
@@ -29,12 +32,12 @@
     getState,
     megabytes,
     listClips,
-    span,
     onFailed,
     onSaved,
     onScreenshot,
     onState,
     previewFrame,
+    resetSettings,
     saveReplay,
     setSettings,
     takeScreenshot,
@@ -42,6 +45,7 @@
     toggleMic,
     togglePause,
     toggleRecording,
+    type Action,
     type AppState,
     type Clip,
     type Settings,
@@ -134,7 +138,17 @@
 
   // A shortcut is only advertised if it actually registered.
   const saveKeyError = $derived(app?.hotkeyErrors.find((e) => e.action === "saveReplay"));
-  const saveKey = $derived(app && !saveKeyError ? app.settings.hotkeys.saveReplay : "");
+  // The shortcuts that work, for the clips page to show while it has nothing else to.
+  const shortcuts = $derived.by(() => {
+    if (!app) return [];
+    const { hotkeys } = app.settings;
+    const failed = new Set(app.hotkeyErrors.map((e) => e.action));
+    return [
+      { action: "saveReplay", keys: hotkeys.saveReplay, label: "Save replay" },
+      { action: "toggleRecording", keys: hotkeys.toggleRecording, label: "Record" },
+      { action: "screenshot", keys: hotkeys.screenshot, label: "Screenshot" },
+    ].filter((s) => s.keys && !failed.has(s.action as Action));
+  });
 
   // Reload after a clip is renamed or deleted.
   $effect(() => {
@@ -173,6 +187,31 @@
       // The backend also emits "failed", which is what shows the message.
     } finally {
       busy = false;
+    }
+  }
+
+  let autostart = $state(false);
+  const settingUp = $derived(app ? !app.settings.welcomed : false);
+  $effect(() => {
+    if (settingUp) isEnabled().then((enabled) => (autostart = enabled));
+  });
+
+  async function setAutostart(enabled: boolean) {
+    await (enabled ? enable() : disable());
+    autostart = await isEnabled();
+  }
+
+  async function browse(settings: Settings) {
+    const folder = await open({ directory: true, defaultPath: settings.outputDir });
+    if (typeof folder === "string") change({ ...settings, outputDir: folder });
+  }
+
+  async function reset() {
+    try {
+      accept(await resetSettings());
+      clips = await listClips();
+    } catch (error) {
+      say(String(error), true);
     }
   }
 
@@ -219,10 +258,7 @@
     <div class="welcome" role="dialog" aria-labelledby="welcome-title">
       <div>
         <h2 id="welcome-title">Set up Iterum</h2>
-        <p>
-          Iterum keeps the last {span(settings.replaySeconds)} of what it captures. Nothing is saved until
-          you save a replay.
-        </p>
+        <p>Capture starts after setup.</p>
         <div class="setup">
           <div class="setting">
             <span>Capture</span>
@@ -259,6 +295,38 @@
               role="switch"
               checked={settings.microphone}
               onchange={(e) => change({ ...settings, microphone: e.currentTarget.checked })}
+            />
+          </label>
+          <label class="setting">
+            <span>Quality</span>
+            <select
+              value={settings.quality}
+              onchange={(e) => change({ ...settings, quality: e.currentTarget.value as Settings["quality"] })}
+            >
+              {#each ["low", "medium", "high", "ultra"] as const as choice}
+                {@const video = app.quality[choice]}
+                <option value={choice}>
+                  {choice[0].toUpperCase() + choice.slice(1)}, {video.height}p {video.fps} fps
+                </option>
+              {/each}
+            </select>
+          </label>
+          <div class="setting">
+            <span class="where">
+              Output folder
+              <small>{settings.outputDir}</small>
+            </span>
+            <button class="browse" aria-label="Browse" title="Browse" onclick={() => browse(settings)}>
+              <BrowseIcon size={17} />
+            </button>
+          </div>
+          <label class="setting">
+            <span>Start with Windows</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={autostart}
+              onchange={(e) => setAutostart(e.currentTarget.checked)}
             />
           </label>
           <div class="setting">
@@ -437,13 +505,13 @@
         {#key view}
         <div class="page">
         {#if view === "clips"}
-          <Clips {clips} folder={settings.outputDir} {saveKey} />
+          <Clips {clips} folder={settings.outputDir} {shortcuts} />
         {:else if view === "capture"}
           <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
         {:else if view === "games" && settings.gameFeatures}
           <Games {settings} running={status.game} onchange={change} />
         {:else}
-          <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} />
+          <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} onreset={reset} />
         {/if}
         </div>
         {/key}
@@ -684,6 +752,24 @@
   }
   .setting .scope {
     width: 13rem;
+  }
+  .where {
+    display: grid;
+    min-width: 0;
+  }
+  .where small {
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+  .browse {
+    flex: none;
+    padding: 0.4rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+  }
+  .browse:hover {
+    border-color: var(--dim);
   }
   .setting kbd {
     padding: 0.15rem 0.5rem;

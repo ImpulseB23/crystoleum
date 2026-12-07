@@ -17,9 +17,9 @@
   interface Props {
     clips: Clip[];
     folder: string;
-    saveKey: string;
+    shortcuts: { keys: string; label: string }[];
   }
-  let { clips, folder, saveKey }: Props = $props();
+  let { clips, folder, shortcuts }: Props = $props();
 
   // The player follows its clip: renamed or deleted elsewhere, it goes back to the list.
   $effect(() => {
@@ -145,7 +145,13 @@
 {:else if clips.length === 0}
   <div class="empty">
     <p class="lead">No clips yet</p>
-    {#if saveKey}<p><kbd>{saveKey}</kbd> saves a replay.</p>{/if}
+    <dl>
+      {#each shortcuts as shortcut}
+        <dt>{shortcut.label}</dt>
+        <dd><kbd>{shortcut.keys}</kbd></dd>
+      {/each}
+    </dl>
+    <button class="folder" onclick={() => openFolder()}><FolderIcon size={16} />Open folder</button>
   </div>
 {:else}
   <header>
@@ -352,6 +358,26 @@
     font-size: var(--step-2);
     font-weight: 600;
     color: var(--bone);
+  }
+  .empty dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.6rem 1.5rem;
+    align-items: center;
+    margin: 1.25rem 0 1.5rem;
+  }
+  .folder {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--bone);
+  }
+  .folder:hover {
+    border-color: var(--dim);
   }
   kbd {
     padding: 0.1rem 0.4rem;

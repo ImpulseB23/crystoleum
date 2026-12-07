@@ -5,29 +5,29 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use windows::core::{Error, Result, GUID, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_CBR, CODECAPI_AVEncCommonMeanBitRate,
-    CODECAPI_AVEncCommonRateControlMode, IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter,
-    IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType,
-    MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
-    MFTranscodeContainerType_MPEG4, MFVideoFormat_NV12, MFVideoFormat_P010,
-    MF_MT_MPEG4_SAMPLE_DESCRIPTION,
-    MFVideoInterlace_Progressive, MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-    MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
-    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
+    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode, IMFAttributes,
+    IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader, MF_MT_AAC_PAYLOAD_TYPE,
+    MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
+    MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
+    MF_MT_MPEG4_SAMPLE_DESCRIPTION, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
-    MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
+    MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READER_D3D_MANAGER,
     MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_MEDIASOURCE,
-    MF_TRANSCODE_CONTAINERTYPE,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_TRANSCODE_CONTAINERTYPE, MFAudioFormat_AAC,
+    MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType, MFCreateSinkWriterFromURL,
+    MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_NV12, MFVideoFormat_P010,
+    MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_CBR,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::core::{Error, GUID, HSTRING, Result};
 
-use crate::d3d::Gpu;
-use crate::encoder::{pack, Codec};
 use crate::Runtime;
+use crate::d3d::Gpu;
+use crate::encoder::{Codec, pack};
 
 const ANY_STREAM: u32 = 0xFFFF_FFFE;
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
@@ -150,14 +150,19 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
         .chain(HEIGHTS)
         .find(|h| *h <= max_height.min(source.height))
         .unwrap_or(source.height);
-    let fps = if source.fps > max_fps { max_fps } else { source.fps };
+    let fps = if source.fps > max_fps {
+        max_fps
+    } else {
+        source.fps
+    };
     let width = ((source.width as u64 * height as u64 / source.height as u64) as u32 + 1) & !1;
     let height = height & !1;
 
     let codec = opts.codec.or(source.codec).unwrap_or(Codec::H264);
     let same_codec = source.codec == Some(codec);
     let audio_bps = if source.has_audio { AUDIO_BPS } else { 0 };
-    let original_bps = (source.bytes as f64 * 8.0 / source.seconds - audio_bps as f64).max(100_000.0);
+    let original_bps =
+        (source.bytes as f64 * 8.0 / source.seconds - audio_bps as f64).max(100_000.0);
     // A more efficient codec is given less to spend for the same picture, and a less efficient
     // one more. Never beyond what the original spent, scaled the same way: that would only make
     // the file bigger without showing anything the original doesn't have.
@@ -226,7 +231,10 @@ fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
             .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
         let ticks = u64::try_from(&duration)?;
         Ok(Source {
-            codec: native.GetGUID(&MF_MT_SUBTYPE).ok().and_then(Codec::from_subtype),
+            codec: native
+                .GetGUID(&MF_MT_SUBTYPE)
+                .ok()
+                .and_then(Codec::from_subtype),
             width: (size >> 32) as u32,
             height: size as u32,
             fps: (numerator / denominator).round().max(1.0) as u32,
@@ -244,14 +252,22 @@ fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
 /// carry no profile attribute, only the `av1C` box of their sample description.
 fn ten_bit(native: &IMFMediaType) -> bool {
     unsafe {
-        match native.GetGUID(&MF_MT_SUBTYPE).ok().and_then(Codec::from_subtype) {
-            Some(Codec::Hevc) => native.GetUINT32(&MF_MT_MPEG2_PROFILE) == Ok(Codec::Hevc.profile(true)),
+        match native
+            .GetGUID(&MF_MT_SUBTYPE)
+            .ok()
+            .and_then(Codec::from_subtype)
+        {
+            Some(Codec::Hevc) => {
+                native.GetUINT32(&MF_MT_MPEG2_PROFILE) == Ok(Codec::Hevc.profile(true))
+            }
             Some(Codec::Av1) => {
                 let Ok(len) = native.GetBlobSize(&MF_MT_MPEG4_SAMPLE_DESCRIPTION) else {
                     return false;
                 };
                 let mut description = vec![0; len as usize];
-                native.GetBlob(&MF_MT_MPEG4_SAMPLE_DESCRIPTION, &mut description, None).is_ok()
+                native
+                    .GetBlob(&MF_MT_MPEG4_SAMPLE_DESCRIPTION, &mut description, None)
+                    .is_ok()
                     && av1_high_bitdepth(&description)
             }
             _ => false,
@@ -314,7 +330,11 @@ fn transcode(
             // Decoded, scaled video straight from the reader.
             let decoded = MFCreateMediaType()?;
             decoded.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            let pixels = if plan.ten_bit { MFVideoFormat_P010 } else { MFVideoFormat_NV12 };
+            let pixels = if plan.ten_bit {
+                MFVideoFormat_P010
+            } else {
+                MFVideoFormat_NV12
+            };
             decoded.SetGUID(&MF_MT_SUBTYPE, &pixels)?;
             decoded.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
             reader.SetCurrentMediaType(video, None, &decoded)?;
@@ -722,7 +742,11 @@ mod tests {
 
     fn at(compression: Compression, last: Option<u64>) -> SharePlan {
         let range = last.map(|n| (Duration::from_secs(60 - n), Duration::from_secs(60)));
-        let opts = ShareOptions { compression, range, codec: Some(Codec::H264) };
+        let opts = ShareOptions {
+            compression,
+            range,
+            codec: Some(Codec::H264),
+        };
         plan(&source(), &opts).unwrap()
     }
 
@@ -737,7 +761,10 @@ mod tests {
     fn cutting_the_original_re_encodes_at_its_own_bitrate() {
         let p = at(Compression::Original, Some(15));
         assert!(!p.copy);
-        assert_eq!((p.height, p.fps, p.start, p.seconds), (1440, 60, 45.0, 15.0));
+        assert_eq!(
+            (p.height, p.fps, p.start, p.seconds),
+            (1440, 60, 45.0, 15.0)
+        );
         assert!((p.bytes as f64 - 225.0 * MB as f64 / 4.0).abs() < MB as f64);
     }
 
@@ -778,7 +805,11 @@ mod tests {
             has_audio: false,
             ten_bit: false,
         };
-        let opts = ShareOptions { compression: Compression::High, range: None, codec: None };
+        let opts = ShareOptions {
+            compression: Compression::High,
+            range: None,
+            codec: None,
+        };
         let p = plan(&small, &opts).unwrap();
         assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
         // Already below what High would spend, so it's left alone.
@@ -787,8 +818,15 @@ mod tests {
 
     #[test]
     fn sharing_a_newer_codec_converts_it_and_a_trim_keeps_it() {
-        let av1 = Source { codec: Some(Codec::Av1), ..source() };
-        let options = |codec| ShareOptions { compression: Compression::Original, range: None, codec };
+        let av1 = Source {
+            codec: Some(Codec::Av1),
+            ..source()
+        };
+        let options = |codec| ShareOptions {
+            compression: Compression::Original,
+            range: None,
+            codec,
+        };
 
         let shared = plan(&av1, &options(Some(Codec::H264))).unwrap();
         assert_eq!(shared.codec, Codec::H264);
@@ -796,19 +834,31 @@ mod tests {
         assert!(shared.bytes > av1.bytes);
 
         // The other way round, the same level comes out smaller in AV1.
-        let level = |codec| ShareOptions { compression: Compression::Balanced, range: None, codec: Some(codec) };
+        let level = |codec| ShareOptions {
+            compression: Compression::Balanced,
+            range: None,
+            codec: Some(codec),
+        };
         let as_h264 = plan(&source(), &level(Codec::H264)).unwrap();
         let as_av1 = plan(&source(), &level(Codec::Av1)).unwrap();
         assert_eq!(as_av1.codec, Codec::Av1);
         assert!(as_av1.bytes < as_h264.bytes);
 
         // As Windows reports an AV1 clip: the flag is in the third byte after the box's name.
-        assert!(av1_high_bitdepth(&[0, 0, 0, 0x14, b'a', b'v', b'1', b'C', 0x81, 0x0d, 0x4c, 0]));
-        assert!(!av1_high_bitdepth(&[0, 0, 0, 0x14, b'a', b'v', b'1', b'C', 0x81, 0x0d, 0x0c, 0]));
+        assert!(av1_high_bitdepth(&[
+            0, 0, 0, 0x14, b'a', b'v', b'1', b'C', 0x81, 0x0d, 0x4c, 0
+        ]));
+        assert!(!av1_high_bitdepth(&[
+            0, 0, 0, 0x14, b'a', b'v', b'1', b'C', 0x81, 0x0d, 0x0c, 0
+        ]));
         assert!(!av1_high_bitdepth(b"avc1"));
 
         // Ten bits survive a copy in a codec that has them, and not one in H.264.
-        let deep = Source { codec: Some(Codec::Av1), ten_bit: true, ..source() };
+        let deep = Source {
+            codec: Some(Codec::Av1),
+            ten_bit: true,
+            ..source()
+        };
         assert!(plan(&deep, &level(Codec::Av1)).unwrap().ten_bit);
         assert!(!plan(&deep, &level(Codec::H264)).unwrap().ten_bit);
 

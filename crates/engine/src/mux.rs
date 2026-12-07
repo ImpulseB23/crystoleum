@@ -1,17 +1,17 @@
 use std::path::Path;
 
-use windows::core::{Result, HSTRING};
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter, MFAudioFormat_AAC, MFCreateAttributes,
-    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
-    MFMediaType_Audio, MFMediaType_Video, MFSampleExtension_CleanPoint,
-    MFTranscodeContainerType_MPEG4, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
-    MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
-    MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_USER_DATA,
-    MF_SINK_WRITER_DISABLE_THROTTLING,
-    MF_TRANSCODE_CONTAINERTYPE,
+    IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter,
+    MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
+    MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS,
+    MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_MAJOR_TYPE,
+    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MF_MT_USER_DATA,
+    MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE, MFAudioFormat_AAC,
+    MFCreateAttributes, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFCreateSinkWriterFromURL, MFMediaType_Audio, MFMediaType_Video, MFSampleExtension_CleanPoint,
+    MFTranscodeContainerType_MPEG4,
 };
+use windows::core::{HSTRING, Result};
 
 use crate::audio::AudioFormat;
 use crate::encoder::{self, Codec};
@@ -65,7 +65,9 @@ impl Mp4Writer {
             writer.SetInputMediaType(stream, &media_type, None)?;
             Ok::<_, windows::core::Error>(stream)
         };
-        let video = video.then(|| add(video_type(&formats.video)?)).transpose()?;
+        let video = video
+            .then(|| add(video_type(&formats.video)?))
+            .transpose()?;
         let mut audio = vec![None; formats.audio.len()];
         for index in tracks {
             audio[index] = Some(add(audio_type(&formats.audio[index])?)?);
@@ -109,7 +111,10 @@ fn video_type(format: &VideoFormat) -> Result<IMFMediaType> {
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         t.SetGUID(&MF_MT_SUBTYPE, &format.config.codec.subtype())?;
         t.SetUINT32(&MF_MT_AVG_BITRATE, format.config.rate.max_bitrate())?;
-        t.SetUINT32(&MF_MT_MPEG2_PROFILE, format.config.codec.profile(format.config.ten_bit))?;
+        t.SetUINT32(
+            &MF_MT_MPEG2_PROFILE,
+            format.config.codec.profile(format.config.ten_bit),
+        )?;
         if !format.sequence_header.is_empty() {
             t.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
         }
@@ -210,7 +215,9 @@ mod tests {
         ];
         assert_eq!(
             parameter_sets(Codec::H264, &stream),
-            vec![0, 0, 0, 1, 0x67, 0x64, 0x00, 0x2a, 0, 0, 0, 1, 0x68, 0xee, 0x3c]
+            vec![
+                0, 0, 0, 1, 0x67, 0x64, 0x00, 0x2a, 0, 0, 0, 1, 0x68, 0xee, 0x3c
+            ]
         );
     }
 

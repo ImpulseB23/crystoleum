@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use windows::core::{Error, Result, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::MediaFoundation::{
-    IMFSample, IMFSinkWriter, IMFSourceReader, MFCreateAttributes, MFCreateSinkWriterFromURL,
+    IMFSample, IMFSinkWriter, IMFSourceReader, MF_MT_MAJOR_TYPE, MF_SOURCE_READERF_ENDOFSTREAM,
+    MF_TRANSCODE_CONTAINERTYPE, MFCreateAttributes, MFCreateSinkWriterFromURL,
     MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
-    MFTranscodeContainerType_MPEG4, MF_MT_MAJOR_TYPE, MF_SOURCE_READERF_ENDOFSTREAM,
-    MF_TRANSCODE_CONTAINERTYPE,
+    MFTranscodeContainerType_MPEG4,
 };
+use windows::core::{Error, HSTRING, Result};
 
 use crate::Runtime;
 
@@ -114,7 +114,10 @@ pub fn replace_audio(video: &Path, audio: &Path, dst: &Path) -> Result<()> {
                 .filter(|stream| stream.next.is_some())
                 .min_by_key(|stream| stream.next.as_ref().map(|(time, _)| *time))
                 .expect("the video stream has a sample");
-            let (_, sample) = stream.next.take().expect("only streams with a sample are picked");
+            let (_, sample) = stream
+                .next
+                .take()
+                .expect("only streams with a sample are picked");
             writer.WriteSample(stream.out, &sample)?;
             stream.advance()?;
         }

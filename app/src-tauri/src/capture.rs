@@ -370,6 +370,10 @@ impl Capture {
     /// seconds: notices a capture that failed, a captured window that closed or one being waited
     /// for that opened, and games starting and stopping.
     pub fn tick(&mut self, settings: &Settings) -> Tick {
+        // Nothing is captured before the first-run setup is done.
+        if !settings.welcomed {
+            return Tick::default();
+        }
         let added: Vec<(String, String)> = settings
             .added_games
             .iter()

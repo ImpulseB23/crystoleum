@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_FAIL;
+use windows::core::{Error, Result};
 
 use crate::mux::Mp4Writer;
 use crate::pipeline::{Packet, Pipeline, Track};
@@ -208,7 +208,9 @@ impl Session {
             hold: None,
             from: clip.base,
             kept: match kept {
-                Some(path) => Mp4Writer::kept(path, &clip.formats)?.map(|w| (w, path.to_path_buf())),
+                Some(path) => {
+                    Mp4Writer::kept(path, &clip.formats)?.map(|w| (w, path.to_path_buf()))
+                }
                 None => None,
             },
             muted: false,
@@ -273,7 +275,10 @@ impl Session {
     pub fn recorded(&self) -> Option<(Duration, bool)> {
         let state = lock(&self.state);
         let recording = state.recording.as_ref()?;
-        Some((ticks(recording.end - recording.base), recording.hold.is_some()))
+        Some((
+            ticks(recording.end - recording.base),
+            recording.hold.is_some(),
+        ))
     }
 
     pub fn info(&self) -> &SessionInfo {
@@ -284,7 +289,10 @@ impl Session {
     /// saving right now would write.
     pub fn buffered(&self) -> (Duration, u64) {
         let state = lock(&self.state);
-        let length = state.ring.span().map_or(Duration::ZERO, |(start, end)| ticks(end - start));
+        let length = state
+            .ring
+            .span()
+            .map_or(Duration::ZERO, |(start, end)| ticks(end - start));
         (length, state.ring.bytes)
     }
 
@@ -375,4 +383,3 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 fn ticks(hundred_ns: i64) -> Duration {
     Duration::from_nanos(hundred_ns.max(0) as u64 * 100)
 }
-

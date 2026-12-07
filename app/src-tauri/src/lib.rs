@@ -171,6 +171,10 @@ fn muted_note(state: &App, settings: &Settings) -> &'static str {
 fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
+    if !settings.welcomed {
+        show_window(app);
+        return Err("Finish setup first".into());
+    }
     // Worked out before the action takes the capture lock.
     let note = muted_note(&state, &settings);
     let result: Result<(String, Tone, Option<Saved>), String> = match action {
@@ -394,6 +398,17 @@ fn set_settings(
     }
     notify(&app);
     Ok(snapshot(&app))
+}
+
+#[tauri::command(async)]
+fn reset_settings(app: AppHandle, state: State<'_, App>) -> Result<Snapshot, String> {
+    let default_output = app
+        .path()
+        .video_dir()
+        .map_err(|e| e.to_string())?
+        .join("Iterum");
+    let settings = lock(&state.settings).reset(default_output);
+    set_settings(app, state, settings)
 }
 
 #[tauri::command(async)]
@@ -766,6 +781,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             set_settings,
+            reset_settings,
             save_replay,
             toggle_recording,
             toggle_mic,

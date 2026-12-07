@@ -8,7 +8,9 @@ use iterum_engine::{Compression, ShareOptions, share};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(src), Some(dst), Some(level)) = (args.first(), args.get(1), args.get(2)) else {
-        eprintln!("usage: share in.mp4 out.mp4 <original|high|balanced|small|smallest> [start seconds] [end seconds]");
+        eprintln!(
+            "usage: share in.mp4 out.mp4 <original|high|balanced|small|smallest> [start seconds] [end seconds]"
+        );
         std::process::exit(2);
     };
     let compression = match level.as_str() {
@@ -24,14 +26,22 @@ fn main() {
     };
     let opts = ShareOptions {
         compression,
-        codec: match args.windows(2).find(|w| w[0] == "--codec").map(|w| w[1].as_str()) {
+        codec: match args
+            .windows(2)
+            .find(|w| w[0] == "--codec")
+            .map(|w| w[1].as_str())
+        {
             Some("h264") => Some(iterum_engine::Codec::H264),
             Some("hevc") => Some(iterum_engine::Codec::Hevc),
             Some("av1") => Some(iterum_engine::Codec::Av1),
             _ => None,
         },
         range: {
-            let seconds = |i: usize| args.get(i).and_then(|s| s.parse().ok()).map(Duration::from_secs_f64);
+            let seconds = |i: usize| {
+                args.get(i)
+                    .and_then(|s| s.parse().ok())
+                    .map(Duration::from_secs_f64)
+            };
             seconds(3).zip(seconds(4))
         },
     };

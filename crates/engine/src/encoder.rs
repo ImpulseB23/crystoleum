@@ -1,36 +1,36 @@
 use std::mem::ManuallyDrop;
 
-use windows::core::{Error, Interface, Result, GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
-    eAVEncAV1VProfile_Main_420_10, eAVEncAV1VProfile_Main_420_8, eAVEncH264VProfile_High,
-    eAVEncH265VProfile_Main_420_10, eAVEncH265VProfile_Main_420_8, MFVideoFormat_P010,
-    CODECAPI_AVEncAdaptiveMode, CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonQualityVsSpeed,
-    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncVideoMaxQP, CODECAPI_AVEncVideoMinQP,
-    CODECAPI_AVLowLatencyMode, CODECAPI_AVScenarioInfo, MFVideoFormat_AV1, MFVideoFormat_HEVC,
-    CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
-    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
-    CODECAPI_AVEncMPVGOPSize, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFMediaType,
-    IMFSample, IMFTransform, METransformDrainComplete, METransformHaveOutput, METransformNeedInput,
-    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
-    MFNominalRange_16_235, MFTEnumEx, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
-    MFVideoTransferMatrix_BT709, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_ENUM_FLAG, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NONE,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    CODECAPI_AVEncAdaptiveMode, CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
+    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQualityVsSpeed,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncH264CABACEnable,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoMaxQP,
+    CODECAPI_AVEncVideoMinQP, CODECAPI_AVLowLatencyMode, CODECAPI_AVScenarioInfo, ICodecAPI,
+    IMFActivate, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
+    METransformDrainComplete, METransformHaveOutput, METransformNeedInput,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NONE,
+    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
     MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE,
-    MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+    MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFMediaType_Video, MFNominalRange_16_235, MFT_CATEGORY_VIDEO_ENCODER,
+    MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_FRIENDLY_NAME_Attribute, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC,
+    MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
+    MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, eAVEncAV1VProfile_Main_420_8,
+    eAVEncAV1VProfile_Main_420_10, eAVEncCommonRateControlMode_CBR,
+    eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncH264VProfile_High,
+    eAVEncH265VProfile_Main_420_8, eAVEncH265VProfile_Main_420_10,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_UI4};
+use windows::core::{Error, GUID, Interface, PWSTR, Result};
 
-use crate::d3d::Gpu;
 use crate::Runtime;
+use crate::d3d::Gpu;
 
 /// How the video is compressed. The newer two need less data for the same picture, but fewer
 /// programs and devices can play them.
@@ -120,7 +120,9 @@ pub fn encoder_settings(codec: Codec) -> Vec<&'static str> {
     let Ok(_runtime) = Runtime::start() else {
         return Vec::new();
     };
-    let Some(activate) = hardware_encoders(codec).ok().and_then(|list| list.into_iter().next())
+    let Some(activate) = hardware_encoders(codec)
+        .ok()
+        .and_then(|list| list.into_iter().next())
     else {
         return Vec::new();
     };
@@ -153,7 +155,11 @@ pub struct EncoderConfig {
 impl EncoderConfig {
     /// The uncompressed frames the encoder is fed.
     pub(crate) fn pixel_format(&self) -> GUID {
-        if self.ten_bit { MFVideoFormat_P010 } else { MFVideoFormat_NV12 }
+        if self.ten_bit {
+            MFVideoFormat_P010
+        } else {
+            MFVideoFormat_NV12
+        }
     }
 }
 
@@ -245,7 +251,11 @@ impl Encoder {
                 // The dedicated quality mode ignores the bitrate cap on NVIDIA's MFT (measured
                 // 130 Mbps against a 50 Mbps cap). Peak-constrained VBR with a QP floor behaves
                 // the same on easy content and holds the cap on hard content.
-                set_u32(&codec, mode, eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32)?;
+                set_u32(
+                    &codec,
+                    mode,
+                    eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
+                )?;
                 set_u32(&codec, &CODECAPI_AVEncCommonMeanBitRate, max_bitrate)?;
                 set_u32(&codec, &CODECAPI_AVEncCommonMaxBitRate, max_bitrate)?;
                 // Without the floor the stream is still capped, just larger on simple scenes.
@@ -480,7 +490,9 @@ pub fn ten_bit_codecs() -> Vec<Codec> {
                 width: 1920,
                 height: 1080,
                 fps: 60,
-                rate: RateControl::Cbr { bitrate: 10_000_000 },
+                rate: RateControl::Cbr {
+                    bitrate: 10_000_000,
+                },
                 ten_bit: true,
             };
             Encoder::new(&gpu, &config).is_ok()

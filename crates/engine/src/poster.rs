@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use windows::core::{Error, Result, GUID, HSTRING};
 use windows::Win32::Foundation::{E_FAIL, GENERIC_WRITE};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
@@ -12,13 +11,14 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapInterpolationModeFant,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMFSample, IMFSourceReader, MFCreateAttributes, MFCreateMediaType, MFCreateSourceReaderFromURL,
-    MFMediaType_Video, MFVideoFormat_RGB32, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE,
-    MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_PD_DURATION, MF_SOURCE_READERF_ENDOFSTREAM,
-    MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_MEDIASOURCE,
+    IMFSample, IMFSourceReader, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_MT_SUBTYPE, MF_PD_DURATION, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
+    MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM, MFCreateAttributes,
+    MFCreateMediaType, MFCreateSourceReaderFromURL, MFMediaType_Video, MFVideoFormat_RGB32,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::core::{Error, GUID, HSTRING, Result};
 
 use crate::Runtime;
 
@@ -113,8 +113,8 @@ unsafe fn frame_at(reader: &IMFSourceReader, time: i64) -> Result<(Frame, f32)> 
             }
             Ok(found)
         };
-        let sample = read_until(time)?
-            .ok_or_else(|| Error::new(E_FAIL, "the file has no video frames"))?;
+        let sample =
+            read_until(time)?.ok_or_else(|| Error::new(E_FAIL, "the file has no video frames"))?;
         let frame = pixels(reader, &sample)?;
         // At the very end of the file there is nothing after it to compare with.
         let motion = match read_until(time + MOTION_SPAN)? {
@@ -308,7 +308,15 @@ mod tests {
 
     #[test]
     fn movement_counts_and_stillness_costs() {
-        let stripes = |shift: usize| frame(move |x, _| if ((x + shift) / 8).is_multiple_of(2) { [200; 3] } else { [40; 3] });
+        let stripes = |shift: usize| {
+            frame(move |x, _| {
+                if ((x + shift) / 8).is_multiple_of(2) {
+                    [200; 3]
+                } else {
+                    [40; 3]
+                }
+            })
+        };
         let still = motion(&stripes(0), &stripes(0));
         let moving = motion(&stripes(0), &stripes(8));
         assert_eq!(still, 0.0);

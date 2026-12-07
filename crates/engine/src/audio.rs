@@ -1,43 +1,44 @@
 use std::mem::ManuallyDrop;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows::core::{implement, Error, Interface, Ref, Result, HRESULT, HSTRING};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
-    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    DEVICE_STATE_ACTIVE,
-    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
-    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVE_FORMAT_PCM,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, DEVICE_STATE_ACTIVE,
+    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture, eConsole,
+    eRender,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFTransform, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Audio, MFT_CATEGORY_AUDIO_ENCODER,
-    MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_OUTPUT_DATA_BUFFER,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
-    MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
-    MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
-    MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_USER_DATA,
+    IMFActivate, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
+    MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
+    MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+    MF_MT_USER_DATA, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFMediaType_Audio, MFT_CATEGORY_AUDIO_ENCODER, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_ENUM_FLAG_SYNCMFT, MFT_OUTPUT_DATA_BUFFER,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, BLOB, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Variant::VT_BLOB;
+use windows::core::{Error, HRESULT, HSTRING, Interface, Ref, Result, implement};
 
+use crate::Runtime;
 use crate::encoder;
 use crate::mux;
 use crate::pipeline::{self, Epoch, Packet, Track};
 use crate::source;
-use crate::Runtime;
 
 const RATE: i64 = 48_000;
 const CHANNELS: u16 = 2;
@@ -111,7 +112,11 @@ pub fn audio_programs() -> Result<Vec<String>> {
         let sessions = manager.GetSessionEnumerator()?;
         let mut names: Vec<String> = (0..sessions.GetCount()?)
             .filter_map(|i| {
-                let session = sessions.GetSession(i).ok()?.cast::<IAudioSessionControl2>().ok()?;
+                let session = sessions
+                    .GetSession(i)
+                    .ok()?
+                    .cast::<IAudioSessionControl2>()
+                    .ok()?;
                 source::program_name(session.GetProcessId().ok()?)
             })
             .collect();
@@ -437,9 +442,11 @@ impl Mixer {
             return;
         };
         let processes = source::Processes::snapshot();
-        let excepted: Vec<u32> = except.iter().flat_map(|name| processes.named(name)).collect();
-        let carries_excepted =
-            |root: u32| excepted.iter().any(|&pid| processes.within(pid, root));
+        let excepted: Vec<u32> = except
+            .iter()
+            .flat_map(|name| processes.named(name))
+            .collect();
+        let carries_excepted = |root: u32| excepted.iter().any(|&pid| processes.within(pid, root));
         self.inputs.retain(|input| {
             !matches!(input.source, AudioSource::Program(_))
                 || !input.pid.is_some_and(carries_excepted)
@@ -455,9 +462,13 @@ impl Mixer {
             };
             // One started by a program already in the mix, or that started one, is in it
             // already: adding it would record the same sound twice.
-            let doubled = self.inputs.iter().filter_map(|input| input.pid).any(|recorded| {
-                processes.within(root, recorded) || processes.within(recorded, root)
-            });
+            let doubled = self
+                .inputs
+                .iter()
+                .filter_map(|input| input.pid)
+                .any(|recorded| {
+                    processes.within(root, recorded) || processes.within(recorded, root)
+                });
             if carries_excepted(root) || doubled {
                 continue;
             }
@@ -505,13 +516,17 @@ impl Mixer {
             let ready = self.inputs.iter().map(|i| i.pcm.len()).min().unwrap_or(0) / packet_bytes;
             for n in 0..ready {
                 let range = n * packet_bytes..(n + 1) * packet_bytes;
-                mix(self.inputs.iter().map(|i| &i.pcm[range.clone()]), &mut block);
+                mix(
+                    self.inputs.iter().map(|i| &i.pcm[range.clone()]),
+                    &mut block,
+                );
                 let time = time_at(self.mixed);
                 let duration = time_at(self.mixed + AAC_FRAMES as i64) - time;
                 let mut gone = false;
-                self.encoder.encode(self.track, &block, time, duration, |packet| {
-                    gone |= tx.send(packet).is_err();
-                })?;
+                self.encoder
+                    .encode(self.track, &block, time, duration, |packet| {
+                        gone |= tx.send(packet).is_err();
+                    })?;
                 if gone {
                     return Ok(());
                 }
@@ -626,7 +641,14 @@ impl Device {
             let flags = loopback
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, DEVICE_BUFFER, 0, &format, None)?;
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                flags,
+                DEVICE_BUFFER,
+                0,
+                &format,
+                None,
+            )?;
             let capture: IAudioCaptureClient = client.GetService()?;
             client.Start()?;
             Ok(Self { client, capture })
@@ -646,15 +668,16 @@ impl Device {
                     .GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
 
                 // Process loopback streams don't always stamp their packets.
-                let unstamped = flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 || qpc == 0;
+                let unstamped =
+                    flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 || qpc == 0;
                 let time = if unstamped {
                     epoch.elapsed() - frames as i64 * 10_000_000 / RATE
                 } else {
                     epoch.since(qpc as i64)
                 };
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-                let bytes = (!silent)
-                    .then(|| std::slice::from_raw_parts(data, frames as usize * BLOCK));
+                let bytes =
+                    (!silent).then(|| std::slice::from_raw_parts(data, frames as usize * BLOCK));
                 sink(time, frames, bytes);
                 self.capture.ReleaseBuffer(frames)?;
             }

@@ -1,10 +1,9 @@
 //! A small live picture of what a source is showing, for the app to display.
 
-use windows::core::Result;
 use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Imaging::{
@@ -13,14 +12,15 @@ use windows::Win32::Graphics::Imaging::{
 };
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CLSCTX_INPROC_SERVER, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
 };
+use windows::core::Result;
 
+use crate::Runtime;
 use crate::capture::ScreenCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
 use crate::source::CaptureTarget;
-use crate::Runtime;
 
 const FPS: u32 = 30;
 
@@ -50,7 +50,8 @@ impl Preview {
         let gpu = Gpu::new()?;
         let capture = ScreenCapture::new(&gpu.winrt, target, true, FPS)?;
         let source = capture.size();
-        let height = (source.Height.max(1) as u64 * width as u64 / source.Width.max(1) as u64) as u32;
+        let height =
+            (source.Height.max(1) as u64 * width as u64 / source.Width.max(1) as u64) as u32;
         // The video processor works on even sizes.
         let size = (width & !1, height.max(2) & !1);
         let texture = |usage, bind, access| unsafe {
@@ -70,7 +71,8 @@ impl Preview {
                 MiscFlags: 0,
             };
             let mut texture = None;
-            gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+            gpu.device
+                .CreateTexture2D(&desc, None, Some(&mut texture))?;
             Ok::<_, windows::core::Error>(
                 texture.expect("CreateTexture2D succeeded without a texture"),
             )
@@ -129,7 +131,9 @@ impl Preview {
                 pixels,
             )?;
             let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-            let encoder = self.wic.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+            let encoder = self
+                .wic
+                .CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
             encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
             let mut frame = None;
             encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
@@ -148,7 +152,11 @@ impl Preview {
             stream.Seek(0, STREAM_SEEK_SET, None)?;
             let mut read = 0;
             stream
-                .Read(bytes.as_mut_ptr().cast(), bytes.len() as u32, Some(&mut read))
+                .Read(
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len() as u32,
+                    Some(&mut read),
+                )
                 .ok()?;
             bytes.truncate(read as usize);
             Ok(bytes)

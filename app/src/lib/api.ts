@@ -187,6 +187,7 @@ export const replayLengths = [15, 20, 30, 45, 60, 75, 90, 120, 150, 180, 240, 30
 
 export const getState = () => invoke<AppState>("get_state");
 export const setSettings = (settings: Settings) => invoke<AppState>("set_settings", { settings });
+export const resetSettings = () => invoke<AppState>("reset_settings");
 export const saveReplay = () => invoke<void>("save_replay");
 export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");

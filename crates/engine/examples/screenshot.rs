@@ -1,6 +1,6 @@
 //! cargo run --release --example screenshot -- out.png
 
-use iterum_engine::{screenshot, CaptureTarget};
+use iterum_engine::{CaptureTarget, screenshot};
 
 fn main() {
     let path = std::env::args().nth(1).expect("usage: screenshot out.png");

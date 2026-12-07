@@ -1,5 +1,6 @@
 <script lang="ts">
   import BrowseIcon from "@lucide/svelte/icons/folder-open";
+  import { getVersion } from "@tauri-apps/api/app";
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
@@ -9,8 +10,15 @@
     settings: Settings;
     hotkeyErrors: HotkeyError[];
     onchange: (settings: Settings) => void;
+    onreset: () => void;
   }
-  let { settings, hotkeyErrors, onchange }: Props = $props();
+  let { settings, hotkeyErrors, onchange, onreset }: Props = $props();
+
+  let version = $state("");
+  $effect(() => {
+    getVersion().then((v) => (version = v));
+  });
+  let resetting = $state(false);
 
   const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
     { action: "saveReplay", key: "saveReplay", label: "Save replay" },
@@ -117,6 +125,37 @@
       </div>
     {/each}
   </section>
+
+  <section>
+    <h2>About</h2>
+    <div class="row">
+      <span>Version</span>
+      <span class="numeric fact">{version}</span>
+    </div>
+    <div class="row">
+      <span>License</span>
+      <span class="fact">GPL-3.0-or-later</span>
+    </div>
+    <div class="row">
+      <span>Reset settings</span>
+      {#if resetting}
+        <span class="confirm">
+          <button class="plain" onclick={() => (resetting = false)}>Cancel</button>
+          <button
+            class="plain danger"
+            onclick={() => {
+              resetting = false;
+              onreset();
+            }}
+          >
+            Reset
+          </button>
+        </span>
+      {:else}
+        <button class="plain" onclick={() => (resetting = true)}>Reset</button>
+      {/if}
+    </div>
+  </section>
 </div>
 
 <style>
@@ -137,5 +176,18 @@
   }
   .plain:hover {
     border-color: var(--dim);
+  }
+  .fact {
+    color: var(--dim);
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .confirm {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .danger {
+    border-color: var(--coral);
+    color: var(--coral);
   }
 </style>

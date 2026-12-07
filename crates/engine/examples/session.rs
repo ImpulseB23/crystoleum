@@ -6,11 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, CaptureTarget, RateControl, Session};
+use iterum_engine::{
+    AudioLayout, AudioSource, CaptureOptions, CaptureTarget, RateControl, Session,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F10};
+use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_NOREPEAT, RegisterHotKey, VK_F10};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY,
+    GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY,
 };
 
 const SAVE: u32 = WM_APP;
@@ -32,11 +34,17 @@ fn main() {
         codec: iterum_engine::Codec::H264,
         fps: 60,
         height: None,
-        rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
+        rate: RateControl::Quality {
+            qp: 22,
+            max_bitrate: 50_000_000,
+        },
         ten_bit: false,
         stretch: true,
         cursor: true,
-        audio: vec![AudioSource::System.into(), AudioSource::Microphone(None).into()],
+        audio: vec![
+            AudioSource::System.into(),
+            AudioSource::Microphone(None).into(),
+        ],
         audio_layout: AudioLayout::Mixed,
         frame: None,
         mic_muted: Default::default(),
@@ -45,10 +53,11 @@ fn main() {
         levels: Default::default(),
     };
     let buffer = std::env::temp_dir().join("iterum-example");
-    let replay = Session::start(opts, Duration::from_secs(seconds as u64), &buffer, 1 << 30).unwrap_or_else(|e| {
-        eprintln!("replay failed to start: {e}");
-        std::process::exit(1);
-    });
+    let replay = Session::start(opts, Duration::from_secs(seconds as u64), &buffer, 1 << 30)
+        .unwrap_or_else(|e| {
+            eprintln!("replay failed to start: {e}");
+            std::process::exit(1);
+        });
     let mut msg = MSG::default();
     // Creates this thread's message queue so the stdin thread can post to it.
     let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
@@ -121,19 +130,21 @@ fn save(replay: &Session, dir: &Path) {
         .as_millis();
     let path = dir.join(format!("clip-{stamp}.mp4"));
     match replay.save_replay(&path, Some(&path.with_extension("kept.mp4"))) {
-        Ok((length, kept)) => println!("saved {:.1}s to {}, kept sound: {kept}", length.as_secs_f64(), path.display()),
+        Ok((length, kept)) => println!(
+            "saved {:.1}s to {}, kept sound: {kept}",
+            length.as_secs_f64(),
+            path.display()
+        ),
         Err(e) => eprintln!("save failed: {e}"),
     }
 }
 
 fn record(session: &Session, dir: &Path) {
     let result = if session.is_recording() {
-        session
-            .stop_recording()
-            .map(|done| {
-                let (length, kept) = done.unwrap_or_default();
-                format!("recorded {:.1}s, kept sound: {kept}", length.as_secs_f64())
-            })
+        session.stop_recording().map(|done| {
+            let (length, kept) = done.unwrap_or_default();
+            format!("recorded {:.1}s, kept sound: {kept}", length.as_secs_f64())
+        })
     } else {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)

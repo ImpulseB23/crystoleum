@@ -1,4 +1,4 @@
-use windows::core::{factory, Error, Interface, Result, HSTRING};
+use windows::core::{Error, HSTRING, Interface, Result, factory};
 
 use crate::source::{self, CaptureTarget};
 use windows::Foundation::Metadata::ApiInformation;
@@ -43,11 +43,17 @@ pub struct ScreenCapture {
 }
 
 impl ScreenCapture {
-    pub fn new(device: &IDirect3DDevice, target: CaptureTarget, cursor: bool, fps: u32) -> Result<Self> {
+    pub fn new(
+        device: &IDirect3DDevice,
+        target: CaptureTarget,
+        cursor: bool,
+        fps: u32,
+    ) -> Result<Self> {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let item: GraphicsCaptureItem = match target {
             CaptureTarget::Monitor(index) => {
-                let monitor = source::monitor_handle(index).ok_or_else(|| Error::new(E_FAIL, "no monitor"))?;
+                let monitor = source::monitor_handle(index)
+                    .ok_or_else(|| Error::new(E_FAIL, "no monitor"))?;
                 unsafe { interop.CreateForMonitor(monitor)? }
             }
             CaptureTarget::Window(hwnd) => unsafe { interop.CreateForWindow(HWND(hwnd as _))? },
