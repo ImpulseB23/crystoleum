@@ -122,7 +122,7 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
     let screen = lock(&state.capture).source_size(&settings.source);
-    let video = |quality: Quality| quality.video(screen, &settings.custom, settings.codec);
+    let video = |quality: Quality| quality.video(screen, &settings.custom);
     Snapshot {
         quality: QualityInfo {
             screen_width: screen.0,

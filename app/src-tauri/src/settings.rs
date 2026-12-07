@@ -175,16 +175,6 @@ impl Codec {
             iterum_engine::Codec::Av1 => Self::Av1,
         }
     }
-
-    /// Share of H.264's bitrate this codec needs for the same picture. Measured on gameplay
-    /// with this app's encoders: AV1 at 8 Mbps scored above H.264 at 11.
-    fn bitrate_factor(self) -> f64 {
-        match self {
-            Self::H264 => 1.0,
-            Self::Hevc => 0.85,
-            Self::Av1 => 0.7,
-        }
-    }
 }
 
 /// What gets captured.
@@ -232,11 +222,22 @@ pub struct Video {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    pub mbps: u32,
-    /// H.264 quantizer floor. Not shown to the user; it keeps calm scenes small.
+    /// Most the encoder may spend, in Mbps. Only Custom sets one: the presets spend whatever
+    /// the picture needs.
+    pub mbps: Option<u32>,
+    /// H.264 quantizer the picture is held to. Not shown to the user.
     #[serde(skip)]
     pub qp: u32,
 }
+
+/// The H.264 quantizer every choice records at: how closely the recording follows the screen.
+/// The encoder spends whatever bitrate that takes, so a still desktop costs almost nothing and
+/// fast play costs a lot.
+const QUANTIZER: u32 = 18;
+
+/// Where a preset's bitrate stops whatever is on screen, so that a screen full of noise can't
+/// fill the disk.
+const CEILING_MBPS: u32 = 400;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -319,21 +320,18 @@ impl Default for Hotkeys {
 const LADDER: [u32; 5] = [2160, 1440, 1080, 720, 480];
 
 impl Quality {
-    /// Resolution, frame rate and bitrate cap of this choice on a `screen`-sized monitor.
+    /// Resolution and frame rate of this choice on a `screen`-sized monitor.
     ///
     /// Presets are relative to the screen so that each one looks about equally sharp on any
     /// monitor: Ultra records at the screen's resolution, High and Medium one step below it and
     /// Low two steps below. High never goes under 1080p.
-    pub fn video(self, screen: (u32, u32), custom: &Custom, codec: Codec) -> Video {
-        // (steps down the ladder, fps, quantizer floor, Mbps at 1440p60)
-        let (steps, fps, qp, mbps_1440p60) = match self {
-            Self::Low => (2, 30, 26, 20.0),
-            Self::Medium => (1, 30, 24, 28.0),
-            Self::High => (1, 60, 20, 45.0),
-            // Measured on 1440p Rocket League: 120 fps at 67 Mbps scored 91 against a near-lossless
-            // capture, 60 fps at the same bitrate 96. Each frame gets twice the data, so Ultra
-            // spends its budget on the picture; 120 fps is there under Custom.
-            Self::Ultra => (0, 60, 18, 80.0),
+    pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
+        // (steps down the ladder, fps)
+        let (steps, fps) = match self {
+            Self::Low => (2, 30),
+            Self::Medium => (1, 30),
+            Self::High => (1, 60),
+            Self::Ultra => (0, 120),
             Self::Custom => {
                 let lines = (custom.resolution != 0).then_some(custom.resolution);
                 let (width, height) = iterum_engine::output_size(screen, lines);
@@ -341,8 +339,8 @@ impl Quality {
                     width,
                     height,
                     fps: custom.fps,
-                    mbps: custom.bitrate_mbps,
-                    qp: 22,
+                    mbps: Some(custom.bitrate_mbps),
+                    qp: QUANTIZER,
                 };
             }
         };
@@ -355,24 +353,17 @@ impl Quality {
             .filter(|_| steps > 0);
         let mut lines = lines.copied();
         // High is never less than full HD: on a 1080p or smaller screen it records at the
-        // screen's resolution, where Ultra's higher bitrate keeps the two apart.
+        // screen's resolution, where Ultra's frame rate keeps the two apart.
         if self == Self::High && lines.is_some_and(|l| l < 1080) {
             lines = None;
         }
         let (width, height) = iterum_engine::output_size(screen, lines);
-
-        // Bitrate needs grow slower than pixel count, roughly to the power of 0.75.
-        let pixels_per_second = width as f64 * height as f64 * fps as f64;
-        let scale = (pixels_per_second / (2560.0 * 1440.0 * 60.0)).powf(0.75);
-        let mbps = (mbps_1440p60 * scale * codec.bitrate_factor())
-            .round()
-            .max(1.0) as u32;
         Video {
             width,
             height,
             fps,
-            mbps,
-            qp,
+            mbps: None,
+            qp: QUANTIZER,
         }
     }
 }
@@ -381,7 +372,7 @@ impl Video {
     pub fn rate(&self) -> RateControl {
         RateControl::Quality {
             qp: self.qp,
-            max_bitrate: self.mbps * 1_000_000,
+            max_bitrate: self.mbps.unwrap_or(CEILING_MBPS) * 1_000_000,
         }
     }
 }
@@ -465,7 +456,7 @@ impl Settings {
     }
 
     pub fn video(&self, screen: (u32, u32)) -> Video {
-        self.quality.video(screen, &self.custom, self.codec)
+        self.quality.video(screen, &self.custom)
     }
 
     /// True when `other` needs the capture session restarted to take effect.
@@ -544,26 +535,27 @@ mod tests {
         );
     }
 
-    fn spec(quality: Quality, screen: (u32, u32)) -> (u32, u32, u32) {
-        let v = quality.video(screen, &Custom::default(), Codec::H264);
-        (v.height, v.fps, v.mbps)
+    fn spec(quality: Quality, screen: (u32, u32)) -> (u32, u32) {
+        let v = quality.video(screen, &Custom::default());
+        assert_eq!(v.mbps, None);
+        (v.height, v.fps)
     }
 
     #[test]
     fn presets_on_a_1440p_screen() {
-        assert_eq!(spec(Quality::Low, QHD), (720, 30, 4));
-        assert_eq!(spec(Quality::Medium, QHD), (1080, 30, 11));
-        assert_eq!(spec(Quality::High, QHD), (1080, 60, 29));
-        assert_eq!(spec(Quality::Ultra, QHD), (1440, 60, 80));
+        assert_eq!(spec(Quality::Low, QHD), (720, 30));
+        assert_eq!(spec(Quality::Medium, QHD), (1080, 30));
+        assert_eq!(spec(Quality::High, QHD), (1080, 60));
+        assert_eq!(spec(Quality::Ultra, QHD), (1440, 120));
     }
 
     #[test]
     fn presets_step_down_from_a_1080p_screen() {
         let screen = (1920, 1080);
-        assert_eq!(spec(Quality::Low, screen), (480, 30, 2));
-        assert_eq!(spec(Quality::Medium, screen), (720, 30, 6));
-        assert_eq!(spec(Quality::High, screen), (1080, 60, 29));
-        assert_eq!(spec(Quality::Ultra, screen), (1080, 60, 52));
+        assert_eq!(spec(Quality::Low, screen), (480, 30));
+        assert_eq!(spec(Quality::Medium, screen), (720, 30));
+        assert_eq!(spec(Quality::High, screen), (1080, 60));
+        assert_eq!(spec(Quality::Ultra, screen), (1080, 120));
     }
 
     #[test]
@@ -585,12 +577,15 @@ mod tests {
             fps: 120,
             bitrate_mbps: 12,
         };
-        let v = Quality::Custom.video(QHD, &custom, Codec::Av1);
-        assert_eq!((v.width, v.height, v.fps, v.mbps), (1280, 720, 120, 12));
+        let v = Quality::Custom.video(QHD, &custom);
+        assert_eq!(
+            (v.width, v.height, v.fps, v.mbps),
+            (1280, 720, 120, Some(12))
+        );
         assert_eq!(
             v.rate(),
             RateControl::Quality {
-                qp: 22,
+                qp: 18,
                 max_bitrate: 12_000_000
             }
         );

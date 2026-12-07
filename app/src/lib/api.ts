@@ -133,7 +133,8 @@ export interface Video {
   width: number;
   height: number;
   fps: number;
-  mbps: number;
+  /** Most the encoder may spend. Only Custom sets one. */
+  mbps: number | null;
 }
 
 /** What each quality choice comes to on this screen. */

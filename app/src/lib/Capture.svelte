@@ -6,6 +6,7 @@
     listTenBitCodecs,
     listMicrophones,
     listSources,
+    fileSize,
     megabytes,
     span,
     type Codec,
@@ -20,10 +21,12 @@
   interface Props {
     settings: Settings;
     quality: QualityInfo;
+    /** Bytes a second capture is producing right now, once that can be told. */
+    rate: number | null;
     recording: boolean;
     onchange: (settings: Settings) => void;
   }
-  let { settings, quality, recording, onchange }: Props = $props();
+  let { settings, quality, rate, recording, onchange }: Props = $props();
 
   const choices: { value: Quality; label: string }[] = [
     { value: "low", label: "Low" },
@@ -191,8 +194,8 @@
           onclick={() => set("quality", choice.value)}
         >
           <span class="name">{choice.label}</span>
-          <span class="spec numeric">{video.height}p, {video.fps} fps</span>
-          <span class="spec numeric">{megabytes(video.mbps, 60)}/min</span>
+          <span class="spec numeric">{video.height}p</span>
+          <span class="spec numeric">{video.fps} fps</span>
         </button>
       {/each}
     </div>
@@ -266,26 +269,42 @@
         </span>
       </label>
     {/if}
-    <dl class="sizes">
-      <div>
-        <dt>Bitrate</dt>
-        <dd class="numeric">{quality.current.mbps} Mbps max</dd>
-      </div>
-      <div>
-        <dt>10 seconds</dt>
-        <dd class="numeric">{megabytes(quality.current.mbps, 10)} max</dd>
-      </div>
-      <div>
-        <dt>1 minute</dt>
-        <dd class="numeric">{megabytes(quality.current.mbps, 60)} max</dd>
-      </div>
-      {#if settings.replayEnabled}
+    {#if quality.current.mbps !== null}
+      {@const mbps = quality.current.mbps}
+      <dl class="sizes">
         <div>
-          <dt>Replay ({span(settings.replaySeconds)})</dt>
-          <dd class="numeric">{megabytes(quality.current.mbps, settings.replaySeconds)} max</dd>
+          <dt>Bitrate</dt>
+          <dd class="numeric">{mbps} Mbps max</dd>
         </div>
-      {/if}
-    </dl>
+        <div>
+          <dt>1 minute</dt>
+          <dd class="numeric">{megabytes(mbps, 60)} max</dd>
+        </div>
+        {#if settings.replayEnabled}
+          <div>
+            <dt>Replay ({span(settings.replaySeconds)})</dt>
+            <dd class="numeric">{megabytes(mbps, settings.replaySeconds)} max</dd>
+          </div>
+        {/if}
+      </dl>
+    {:else if rate !== null}
+      <dl class="sizes">
+        <div>
+          <dt>Bitrate now</dt>
+          <dd class="numeric">{Math.round((rate * 8) / 1e6)} Mbps</dd>
+        </div>
+        <div>
+          <dt>1 minute</dt>
+          <dd class="numeric">{fileSize(rate * 60)}</dd>
+        </div>
+        {#if settings.replayEnabled}
+          <div>
+            <dt>Replay ({span(settings.replaySeconds)})</dt>
+            <dd class="numeric">{fileSize(rate * settings.replaySeconds)}</dd>
+          </div>
+        {/if}
+      </dl>
+    {/if}
   </section>
 
   <section>

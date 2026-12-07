@@ -30,7 +30,6 @@
     clock,
     fileSize,
     getState,
-    megabytes,
     listClips,
     onFailed,
     onSaved,
@@ -138,6 +137,11 @@
 
   // A shortcut is only advertised if it actually registered.
   const saveKeyError = $derived(app?.hotkeyErrors.find((e) => e.action === "saveReplay"));
+  // What capture is writing, in bytes a second, measured over what the replay holds.
+  const rate = $derived(
+    app && app.status.bufferedSeconds >= 3 ? app.status.bufferedBytes / app.status.bufferedSeconds : null,
+  );
+
   const played = $derived.by(() => {
     const latest: Record<string, number> = {};
     for (const clip of clips) {
@@ -479,7 +483,7 @@
             <DriveIcon size={16} />
             <div class="stack">
               <span class="numeric">{fileSize(app.diskFree)} free</span>
-              <small class="numeric">{qualityName} uses up to {megabytes(app.quality.current.mbps, 60)}/min</small>
+              {#if rate !== null}<small class="numeric">{qualityName}, {fileSize(rate * 60)}/min now</small>{/if}
             </div>
           </div>
         {/if}
@@ -515,7 +519,7 @@
         {#if view === "clips"}
           <Clips {clips} folder={settings.outputDir} {shortcuts} />
         {:else if view === "capture"}
-          <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
+          <Capture {settings} quality={app.quality} {rate} recording={status.recording} onchange={change} />
         {:else if view === "games" && settings.gameFeatures}
           <Games {settings} running={status.game} {played} onchange={change} />
         {:else}
