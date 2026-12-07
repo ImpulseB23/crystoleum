@@ -13,5 +13,7 @@ fn main() {
         Err(e) => println!("microphones failed: {e}"),
     }
     println!("programs with sound: {:?}", iterum_engine::audio_programs());
-    println!("hardware encoders: {:?}", iterum_engine::codecs());
+    for codec in iterum_engine::codecs() {
+        println!("{codec:?} encoder accepts: {:?}", iterum_engine::encoder_settings(codec));
+    }
 }

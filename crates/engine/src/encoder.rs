@@ -4,7 +4,9 @@ use windows::core::{Error, Interface, Result, GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
     eAVEncAV1VProfile_Main_420_8, eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_8,
-    CODECAPI_AVEncVideoMinQP, MFVideoFormat_AV1, MFVideoFormat_HEVC,
+    CODECAPI_AVEncAdaptiveMode, CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonQualityVsSpeed,
+    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncVideoMaxQP, CODECAPI_AVEncVideoMinQP,
+    CODECAPI_AVLowLatencyMode, CODECAPI_AVScenarioInfo, MFVideoFormat_AV1, MFVideoFormat_HEVC,
     CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFMediaType,
@@ -81,6 +83,42 @@ pub fn codecs() -> Vec<Codec> {
         .into_iter()
         .filter(|codec| hardware_encoders(*codec).is_ok_and(|list| !list.is_empty()))
         .collect()
+}
+
+/// The tuning settings this computer's encoder for `codec` accepts, by name. For diagnostics:
+/// which of them exist differs between graphics cards and drivers.
+pub fn encoder_settings(codec: Codec) -> Vec<&'static str> {
+    let known = [
+        ("quality vs speed", CODECAPI_AVEncCommonQualityVsSpeed),
+        ("low latency mode", CODECAPI_AVLowLatencyMode),
+        ("adaptive mode", CODECAPI_AVEncAdaptiveMode),
+        ("b-frame count", CODECAPI_AVEncMPVDefaultBPictureCount),
+        ("minimum qp", CODECAPI_AVEncVideoMinQP),
+        ("maximum qp", CODECAPI_AVEncVideoMaxQP),
+        ("buffer size", CODECAPI_AVEncCommonBufferSize),
+        ("scenario", CODECAPI_AVScenarioInfo),
+        ("cabac", CODECAPI_AVEncH264CABACEnable),
+    ];
+    let Ok(_runtime) = Runtime::start() else {
+        return Vec::new();
+    };
+    let Some(activate) = hardware_encoders(codec).ok().and_then(|list| list.into_iter().next())
+    else {
+        return Vec::new();
+    };
+    let supported = (|| {
+        let mft: IMFTransform = unsafe { activate.ActivateObject().ok()? };
+        let codec = mft.cast::<ICodecAPI>().ok()?;
+        Some(
+            known
+                .iter()
+                .filter(|(_, api)| unsafe { codec.IsSupported(api) }.is_ok())
+                .map(|(name, _)| *name)
+                .collect(),
+        )
+    })();
+    let _ = unsafe { activate.ShutdownObject() };
+    supported.unwrap_or_default()
 }
 
 #[derive(Clone)]
