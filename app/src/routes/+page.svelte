@@ -31,6 +31,7 @@
     onSaved,
     onScreenshot,
     onState,
+    previewFrame,
     saveReplay,
     setSettings,
     takeScreenshot,
@@ -83,6 +84,26 @@
         microphone: Math.max(microphone, levels.microphone * 0.8),
       };
     }, 60);
+    return () => clearInterval(timer);
+  });
+
+  // A live picture of the source, refreshed about once a second while the window is in view.
+  let preview = $state<string | null>(null);
+  $effect(() => {
+    if (!capturing) {
+      preview = null;
+      return;
+    }
+    const refresh = async () => {
+      if (document.hidden) return;
+      const bytes = await previewFrame().catch(() => null);
+      if (!bytes?.byteLength) return;
+      const next = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+      if (preview) URL.revokeObjectURL(preview);
+      preview = next;
+    };
+    refresh();
+    const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   });
 
@@ -235,6 +256,9 @@
       </div>
 
       <section class="now" aria-label="Capture">
+        {#if status.video && preview}
+          <img class="preview" src={preview} alt="What's being captured" draggable="false" />
+        {/if}
         {#if status.video}
           <div class="line">
             <MonitorIcon size={16} />
@@ -456,6 +480,13 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     background: color-mix(in srgb, var(--ink) 55%, transparent);
+  }
+  .preview {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    background: #000;
+    object-fit: contain;
   }
   .line {
     display: grid;

@@ -8,9 +8,9 @@ mod toast;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use iterum_engine::AudioLevels;
+use iterum_engine::{AudioLevels, CaptureTarget, Preview};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -30,6 +30,9 @@ pub(crate) struct App {
     levels: Arc<AudioLevels>,
     /// Hotkeys that couldn't be registered, usually because another app owns them.
     hotkey_errors: Mutex<Vec<HotkeyError>>,
+    /// The live picture of the source shown in the window: what it's of, and when it was last
+    /// asked for. It's dropped once the window stops asking.
+    preview: Mutex<Option<(CaptureTarget, Preview, Instant)>>,
     /// Absent if the toast window couldn't be created; actions still work without it.
     toast: Option<Toast>,
 }
@@ -434,6 +437,24 @@ fn list_microphones() -> Result<Vec<MicrophoneChoice>, String> {
         .collect())
 }
 
+/// JPEG of what's being captured right now, updated about once a second. Empty until the first
+/// frame has arrived.
+#[tauri::command(async)]
+fn preview_frame(state: State<'_, App>) -> Result<tauri::ipc::Response, String> {
+    let target = lock(&state.capture)
+        .target()
+        .ok_or("Nothing is being captured")?;
+    let mut slot = lock(&state.preview);
+    if slot.as_ref().is_none_or(|(of, _, _)| *of != target) {
+        let preview = Preview::new(target).map_err(|e| e.message())?;
+        *slot = Some((target, preview, Instant::now()));
+    }
+    let (_, preview, used) = slot.as_mut().expect("the preview was just set");
+    *used = Instant::now();
+    let frame = preview.frame(480).map_err(|e| e.message())?;
+    Ok(tauri::ipc::Response::new(frame.unwrap_or_default().to_vec()))
+}
+
 /// Loudest the desktop audio and the microphones have been since the last call, 0 to 1.
 #[tauri::command]
 fn audio_levels(state: State<'_, App>) -> (f32, f32) {
@@ -517,6 +538,14 @@ fn watch_source(app: AppHandle) {
             let settings = lock(&state.settings).clone();
             let tick = lock(&state.capture).tick(&settings);
             report(&app, tick);
+            // Nobody is looking at the preview any more: stop capturing for it.
+            let mut preview = lock(&state.preview);
+            if preview
+                .as_ref()
+                .is_some_and(|(_, _, used)| used.elapsed() > Duration::from_secs(5))
+            {
+                *preview = None;
+            }
         })
         .expect("spawn watch thread");
 }
@@ -535,6 +564,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         )),
         levels,
         hotkey_errors: Mutex::new(Vec::new()),
+        preview: Mutex::new(None),
         toast: Toast::start().ok(),
     });
     register_hotkeys(&handle);
@@ -637,6 +667,7 @@ pub fn run() {
             list_audio_programs,
             list_codecs,
             audio_levels,
+            preview_frame,
             clips::list_clips,
             clips::clip_thumbnail,
             clips::clip_seconds,

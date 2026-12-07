@@ -174,6 +174,8 @@ export const listAudioPrograms = () => invoke<string[]>("list_audio_programs");
 export const listGames = () => invoke<string[]>("list_games");
 /** The codecs this computer's graphics card can record in. */
 export const listCodecs = () => invoke<Codec[]>("list_codecs");
+/** JPEG of what's being captured right now. Empty until the first frame has arrived. */
+export const previewFrame = () => invoke<ArrayBuffer>("preview_frame");
 /** Loudest the desktop audio and the microphones have been since the last call, 0 to 1. */
 export const audioLevels = () => invoke<[number, number]>("audio_levels");
 export const deleteClip = (path: string) => invoke<void>("delete_clip", { path });

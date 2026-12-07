@@ -6,6 +6,7 @@ mod encoder;
 mod mux;
 mod pipeline;
 mod poster;
+mod preview;
 mod ring;
 mod screenshot;
 mod session;
@@ -29,6 +30,7 @@ pub use pipeline::output_size;
 pub use session::Session;
 pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
 pub use poster::poster;
+pub use preview::Preview;
 pub use screenshot::screenshot;
 pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
 

@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Imaging::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
-use crate::capture::ScreenCapture;
+use crate::capture::{Frame, ScreenCapture};
 use crate::d3d::Gpu;
 use crate::source::CaptureTarget;
 use crate::Runtime;
@@ -42,8 +42,22 @@ pub fn screenshot(target: CaptureTarget, cursor: bool, path: &Path) -> Result<(u
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    let (width, height) = (frame.size.Width as u32, frame.size.Height as u32);
+    let written = with_pixels(&gpu, &frame, |size, stride, pixels| {
+        write_png(path, size, stride, pixels).map(|()| size)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
 
+/// Gives `read` the frame's size, row length in bytes and BGRA pixels.
+pub(crate) fn with_pixels<T>(
+    gpu: &Gpu,
+    frame: &Frame,
+    read: impl FnOnce((u32, u32), u32, &[u8]) -> Result<T>,
+) -> Result<T> {
+    let (width, height) = (frame.size.Width as u32, frame.size.Height as u32);
     unsafe {
         // The GPU surface can't be read directly; it's copied to one the CPU can map.
         let desc = D3D11_TEXTURE2D_DESC {
@@ -82,14 +96,10 @@ pub fn screenshot(target: CaptureTarget, cursor: bool, path: &Path) -> Result<(u
         let stride = mapped.RowPitch;
         let pixels =
             std::slice::from_raw_parts(mapped.pData.cast::<u8>(), (stride * height) as usize);
-        let written = write_png(path, (width, height), stride, pixels);
+        let result = read((width, height), stride, pixels);
         gpu.context.Unmap(&staging, 0);
-        if written.is_err() {
-            let _ = std::fs::remove_file(path);
-        }
-        written?;
+        result
     }
-    Ok((width, height))
 }
 
 /// `pixels` are BGRA rows of `stride` bytes. Alpha is dropped: a captured window can carry

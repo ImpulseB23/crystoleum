@@ -26,6 +26,8 @@ pub struct Capture {
     buffer_dir: PathBuf,
     /// Name of the monitor or program being captured.
     source: Option<String>,
+    /// What the running session is capturing.
+    target: Option<CaptureTarget>,
     /// The window being captured, when the source is a window or a game.
     window: Option<isize>,
     /// Size the game being captured is recorded at, when the source is games.
@@ -312,6 +314,11 @@ impl Capture {
             waiting: self.waiting.as_ref().map(Missing::label),
             error: self.error.clone(),
         }
+    }
+
+    /// What's being captured right now, if anything.
+    pub fn target(&self) -> Option<CaptureTarget> {
+        self.target
     }
 
     pub fn is_recording(&self) -> bool {
@@ -626,6 +633,7 @@ impl Capture {
         self.recording_since = None;
         self.replaying = false;
         self.source = None;
+        self.target = None;
         self.window = None;
         self.frame = None;
         self.game = None;
@@ -710,6 +718,7 @@ impl Capture {
         let session = Session::start(opts, replay, &self.buffer_dir, limit).map_err(failed)?;
         self.session = Some(session);
         self.source = Some(found.name);
+        self.target = Some(found.target);
         self.game = found.game;
         self.frame = found.frame;
         self.window = match found.target {
