@@ -3,11 +3,20 @@
 use std::path::PathBuf;
 
 use windows::core::{BOOL, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Devices::Display::{
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW,
     ENUM_REGISTRY_SETTINGS, HDC, HMONITOR, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -30,6 +39,8 @@ pub enum CaptureTarget {
 #[derive(Clone, Debug)]
 pub struct MonitorInfo {
     pub index: u32,
+    /// The model name the monitor reports, e.g. `MAG274QRF`. Built-in panels often have none.
+    pub name: Option<String>,
     /// The resolution the desktop is set to, which a fullscreen game at another resolution
     /// doesn't change.
     pub width: u32,
@@ -56,11 +67,16 @@ pub struct WindowInfo {
 
 /// Connected monitors, primary first, then left to right.
 pub fn monitors() -> Vec<MonitorInfo> {
+    let names = monitor_names();
     monitor_list()
         .into_iter()
         .enumerate()
         .map(|(index, monitor)| MonitorInfo {
             index: index as u32,
+            name: names
+                .iter()
+                .find(|(device, _)| *device == monitor.device)
+                .map(|(_, name)| name.clone()),
             width: monitor.size.0,
             height: monitor.size.1,
             primary: monitor.primary,
@@ -89,6 +105,8 @@ fn monitor(index: u32) -> Option<Monitor> {
 
 struct Monitor {
     handle: HMONITOR,
+    /// GDI name of the display, `\\.\DISPLAY1`.
+    device: [u16; 32],
     origin: (i32, i32),
     primary: bool,
     size: (u32, u32),
@@ -112,6 +130,7 @@ fn monitor_list() -> Vec<Monitor> {
             );
             list.push(Monitor {
                 handle: monitor,
+                device: info.szDevice,
                 origin: (rect.left, rect.top),
                 primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
                 size: desktop_size(&info.szDevice).unwrap_or(current),
@@ -125,6 +144,67 @@ fn monitor_list() -> Vec<Monitor> {
         unsafe { EnumDisplayMonitors(None, None, Some(collect), LPARAM(&raw mut list as isize)) };
     list.sort_by_key(|m| (!m.primary, m.origin));
     list
+}
+
+/// Model names of the connected monitors, by the GDI name of the display each one shows.
+fn monitor_names() -> Vec<([u16; 32], String)> {
+    unsafe {
+        let (mut path_count, mut mode_count) = (0, 0);
+        let sized =
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count);
+        if sized != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        let queried = QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        );
+        // Fails if a monitor was plugged in between the two calls; the names are just left out.
+        if queried != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        paths.truncate(path_count as usize);
+
+        paths
+            .iter()
+            .filter_map(|path| {
+                let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                    header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                        size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                        adapterId: path.sourceInfo.adapterId,
+                        id: path.sourceInfo.id,
+                    },
+                    ..Default::default()
+                };
+                let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+                    header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                        size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                        adapterId: path.targetInfo.adapterId,
+                        id: path.targetInfo.id,
+                    },
+                    ..Default::default()
+                };
+                if DisplayConfigGetDeviceInfo(&mut source.header) != 0
+                    || DisplayConfigGetDeviceInfo(&mut target.header) != 0
+                {
+                    return None;
+                }
+                let name = &target.monitorFriendlyDeviceName;
+                let length = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+                (length > 0).then(|| {
+                    (source.viewGdiDeviceName, String::from_utf16_lossy(&name[..length]))
+                })
+            })
+            .collect()
+    }
 }
 
 /// The resolution saved for a display, as opposed to the one it's showing right now. A game
@@ -229,6 +309,27 @@ unsafe fn describe(hwnd: HWND, monitors: &[Monitor], foreground: HWND) -> Option
             height,
         })
     }
+}
+
+/// Full paths of the programs that are running, as far as Windows lets us see them.
+pub fn programs() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return paths;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more.is_ok() {
+            paths.extend(process_path(entry.th32ProcessID));
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    paths
 }
 
 fn process_path(pid: u32) -> Option<PathBuf> {

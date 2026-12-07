@@ -38,8 +38,10 @@ fn main() {
         .filter_map(|w| w[1].parse().ok().map(AudioSource::App))
         .collect();
     let mut audio = if apps.is_empty() { vec![AudioSource::System] } else { apps };
+    // --mic <id> picks a recording device from the `devices` example; the default otherwise.
+    let mic = args.windows(2).find(|w| w[0] == "--mic").map(|w| w[1].clone());
     if !has("--no-mic") {
-        audio.push(AudioSource::Microphone);
+        audio.push(AudioSource::Microphone(mic));
     }
 
     let opts = CaptureOptions {

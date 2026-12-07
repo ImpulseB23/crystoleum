@@ -140,7 +140,7 @@ impl Pipeline {
         let groups: Vec<Vec<AudioSource>> = match opts.audio_layout {
             AudioLayout::Mixed if !opts.audio.is_empty() => vec![opts.audio.clone()],
             AudioLayout::Mixed => Vec::new(),
-            AudioLayout::Separate => opts.audio.iter().map(|s| vec![*s]).collect(),
+            AudioLayout::Separate => opts.audio.iter().map(|s| vec![s.clone()]).collect(),
         };
         for sources in groups {
             let track = Track::Audio(audio.len());

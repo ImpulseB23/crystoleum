@@ -31,7 +31,7 @@ fn main() {
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
         stretch: true,
         cursor: true,
-        audio: vec![AudioSource::System, AudioSource::Microphone],
+        audio: vec![AudioSource::System, AudioSource::Microphone(None)],
         audio_layout: AudioLayout::Mixed,
         mic_muted: Default::default(),
     };

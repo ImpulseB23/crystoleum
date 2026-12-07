@@ -1,8 +1,10 @@
 <script lang="ts">
   import {
+    listMicrophones,
     listSources,
     megabytes,
     span,
+    type Microphone,
     type Quality,
     type QualityInfo,
     type Settings,
@@ -36,10 +38,25 @@
   const monitorChoices = $derived(
     sources.monitors.length
       ? sources.monitors
-      : [{ index: 0, width: quality.screenWidth, height: quality.screenHeight, primary: true }],
+      : [{ index: 0, name: "Screen", width: quality.screenWidth, height: quality.screenHeight, primary: true }],
   );
   const refresh = () => listSources().then((list) => (sources = list));
   $effect(() => void refresh());
+
+  let microphones = $state<Microphone[]>([]);
+  $effect(() => {
+    if (settings.microphone) listMicrophones().then((list) => (microphones = list), () => {});
+  });
+  const defaultMic = $derived(microphones.find((m) => m.default)?.id);
+  // No saved choice means the default device.
+  const usedMics = $derived(settings.microphones.length ? settings.microphones : defaultMic ? [defaultMic] : []);
+
+  function toggleMic(id: string) {
+    const next = usedMics.includes(id) ? usedMics.filter((m) => m !== id) : [...usedMics, id];
+    if (next.length === 0) return;
+    // With only the default one picked, keep following whatever the default is.
+    set("microphones", next.length === 1 && next[0] === defaultMic ? [] : next);
+  }
 
   function sourceKey(source: Source) {
     if (source.kind === "games") return "games";
@@ -89,7 +106,7 @@
         <optgroup label="Screens">
           {#each monitorChoices as monitor}
             <option value={"screen:" + monitor.index}>
-              {monitorChoices.length > 1 ? `Screen ${monitor.index + 1}` : "Screen"} ({monitor.width} × {monitor.height})
+              {monitor.name} ({monitor.width} × {monitor.height})
             </option>
           {/each}
         </optgroup>
@@ -251,6 +268,19 @@
         onchange={(e) => set("microphone", e.currentTarget.checked)}
       />
     </label>
+    {#if settings.microphone}
+      {#each microphones as mic (mic.id)}
+        <label class="row device">
+          <span>{mic.name}{#if mic.default}<small>Default</small>{/if}</span>
+          <input
+            type="checkbox"
+            checked={usedMics.includes(mic.id)}
+            disabled={recording || (usedMics.length === 1 && usedMics[0] === mic.id)}
+            onchange={() => toggleMic(mic.id)}
+          />
+        </label>
+      {/each}
+    {/if}
     <label class="row">
       <span>Separate audio tracks <small>For editing</small></span>
       <input
@@ -267,6 +297,15 @@
 <style>
   select {
     max-width: 22rem;
+  }
+  .device {
+    padding-left: 1.25rem;
+    font-size: var(--step--1);
+  }
+  .device input {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--amber);
   }
   .presets {
     display: grid;

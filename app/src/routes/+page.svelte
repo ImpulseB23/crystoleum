@@ -7,6 +7,7 @@
   import MicIcon from "@lucide/svelte/icons/mic";
   import MicOffIcon from "@lucide/svelte/icons/mic-off";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
+  import FrameIcon from "@lucide/svelte/icons/proportions";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import VideoIcon from "@lucide/svelte/icons/video";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
@@ -14,6 +15,7 @@
   import Clips from "$lib/Clips.svelte";
   import Loop from "$lib/Loop.svelte";
   import Capture from "$lib/Capture.svelte";
+  import Games from "$lib/Games.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
   import {
     clock,
@@ -36,7 +38,7 @@
 
   let app = $state<AppState | null>(null);
   let clips = $state<Clip[]>([]);
-  let view = $state<"clips" | "capture" | "settings">("clips");
+  let view = $state<"clips" | "capture" | "games" | "settings">("clips");
   let busy = $state(false);
   let message = $state<{ text: string; failed: boolean } | null>(null);
   let recordingSince = $state<number | null>(null);
@@ -150,7 +152,7 @@
         seconds={settings.replaySeconds}
         buffered={status.bufferedSeconds}
         bytes={status.bufferedBytes}
-        capturing={status.capturing && settings.replayEnabled}
+        capturing={status.replaying}
         waiting={status.waiting}
         limited={status.replayLimited}
         {busy}
@@ -178,7 +180,11 @@
 
       {#if status.video}
         <dl class="facts">
-          <dt title="Video"><MonitorIcon size={15} aria-label="Video" /></dt>
+          {#if status.source}
+            <dt title="Source"><MonitorIcon size={15} aria-label="Source" /></dt>
+            <dd>{status.source}</dd>
+          {/if}
+          <dt title="Video"><FrameIcon size={15} aria-label="Video" /></dt>
           <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
           <dt title="Quality"><GaugeIcon size={15} aria-label="Quality" /></dt>
           <dd class="numeric">{qualityName}, {megabytes(app.quality.current.mbps, 60)}/min max</dd>
@@ -210,6 +216,7 @@
       <nav aria-label="Sections">
         <button aria-current={view === "clips"} onclick={() => (view = "clips")}><FilmIcon size={16} />Clips</button>
         <button aria-current={view === "capture"} onclick={() => (view = "capture")}><VideoIcon size={16} />Capture</button>
+        <button aria-current={view === "games"} onclick={() => (view = "games")}><GamepadIcon size={16} />Games</button>
         <button aria-current={view === "settings"} onclick={() => (view = "settings")}>
           <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{/if}
         </button>
@@ -219,6 +226,8 @@
           <Clips {clips} folder={settings.outputDir} {saveKey} />
         {:else if view === "capture"}
           <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
+        {:else if view === "games"}
+          <Games {settings} onchange={change} />
         {:else}
           <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} />
         {/if}

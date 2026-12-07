@@ -16,7 +16,7 @@ export type Source =
   | { kind: "games" };
 
 export interface Sources {
-  monitors: { index: number; width: number; height: number; primary: boolean }[];
+  monitors: { index: number; name: string; width: number; height: number; primary: boolean }[];
   windows: { exe: string; title: string }[];
 }
 
@@ -39,15 +39,34 @@ export interface Settings {
   cursor: boolean;
   systemAudio: boolean;
   microphone: boolean;
+  /** Recording devices to use, by id. Empty means the default one. */
+  microphones: string[];
   separateTracks: boolean;
   outputDir: string;
+  /** What happens by itself while a game is open, by the game's name. */
+  gameRules: Record<string, GameRule>;
   hotkeys: Hotkeys;
   welcomed: boolean;
   trayNoticeShown: boolean;
 }
 
+export interface GameRule {
+  /** Keep instant replay while the game is open, even if it's otherwise off. */
+  replay: boolean;
+  /** Record from the moment the game opens until it closes. */
+  record: boolean;
+}
+
+export interface Microphone {
+  id: string;
+  name: string;
+  default: boolean;
+}
+
 export interface Status {
   capturing: boolean;
+  /** Instant replay is being kept right now. */
+  replaying: boolean;
   recording: boolean;
   micMuted: boolean;
   bufferedSeconds: number;
@@ -55,6 +74,8 @@ export interface Status {
   bufferedBytes: number;
   /** The disk limit, not the chosen length, is deciding how much replay is kept. */
   replayLimited: boolean;
+  /** Name of the monitor or program being captured. */
+  source: string | null;
   /** The game clips are currently filed under. */
   game: string | null;
   /** What capture is waiting for: a program's name, or "a game". */
@@ -119,6 +140,8 @@ export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
 export const openFolder = () => invoke<void>("open_folder");
 export const listSources = () => invoke<Sources>("list_sources");
+export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
+export const listGames = () => invoke<string[]>("list_games");
 export const deleteClip = (path: string) => invoke<void>("delete_clip", { path });
 export const renameClip = (path: string, name: string) => invoke<string>("rename_clip", { path, name });
 

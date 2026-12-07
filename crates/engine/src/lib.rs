@@ -21,11 +21,11 @@ use windows::core::Result;
 use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
-pub use audio::AudioSource;
+pub use audio::{microphones, AudioSource, Microphone};
 pub use encoder::RateControl;
 pub use pipeline::output_size;
 pub use session::Session;
-pub use source::{monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
+pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
 pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
 
 #[derive(Clone)]

@@ -1,6 +1,6 @@
 //! Installed games, as the launchers that installed them record them, and which one is open.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -24,41 +24,74 @@ pub struct Running {
 #[derive(Default)]
 pub struct Library {
     games: Vec<Game>,
-    /// Programs that had a window at the last scan. One that's new may be a game installed
-    /// since, so it triggers another scan.
-    seen: HashSet<PathBuf>,
+    /// Which game each program with a window belongs to, by process id. Worked out when a
+    /// program first shows a window.
+    owners: HashMap<u32, Option<usize>>,
 }
 
 impl Library {
-    /// Reads the launchers' records again if a program has appeared that wasn't there before.
+    /// Reads the launchers' records again and works out which windows are games, if a program
+    /// has shown a window that wasn't there before.
     pub fn refresh(&mut self, windows: &[WindowInfo]) {
-        if windows.iter().all(|w| self.seen.contains(&w.path)) {
+        if windows.iter().all(|w| self.owners.contains_key(&w.pid)) {
             return;
         }
-        self.games = steam().into_iter().chain(epic()).chain(riot()).collect();
-        self.seen = windows.iter().map(|w| w.path.clone()).collect();
+        self.games = scan();
+        let running: Vec<String> = iterum_engine::programs()
+            .iter()
+            .map(|path| normalized(path))
+            .collect();
+        self.owners = windows
+            .iter()
+            .map(|w| (w.pid, owner(&self.games, w, &running)))
+            .collect();
     }
 
-    /// Name of the game a program belongs to, going by the folder it runs from.
-    pub fn game_of(&self, program: &Path) -> Option<&str> {
-        let program = normalized(program);
-        self.games
-            .iter()
-            .find(|game| program.starts_with(&game.dir))
-            .map(|game| game.name.as_str())
+    /// Name of the game the program with this process id belongs to.
+    pub fn game_of(&self, pid: u32) -> Option<&str> {
+        let game = (*self.owners.get(&pid)?)?;
+        Some(self.games[game].name.as_str())
     }
 
     /// The game that's open: the one in front if there is one, otherwise the biggest window.
     pub fn running(&self, windows: &[WindowInfo]) -> Option<Running> {
         windows
             .iter()
-            .filter_map(|w| Some((w, self.game_of(&w.path)?)))
+            .filter_map(|w| Some((w, self.game_of(w.pid)?)))
             .max_by_key(|(w, _)| (w.foreground, w.width as u64 * w.height as u64))
             .map(|(w, name)| Running {
                 name: name.to_string(),
                 monitor: w.monitor,
             })
     }
+}
+
+/// The game a window belongs to: the one whose folder its program runs from. Some games run a
+/// copy of their program from elsewhere while a helper keeps running from the install folder;
+/// those are recognised by the program's file name being in that folder too.
+fn owner(games: &[Game], window: &WindowInfo, running: &[String]) -> Option<usize> {
+    let path = normalized(&window.path);
+    games
+        .iter()
+        .position(|game| path.starts_with(&game.dir))
+        .or_else(|| {
+            games.iter().position(|game| {
+                running.iter().any(|program| program.starts_with(&game.dir))
+                    && Path::new(&game.dir).join(&window.exe).is_file()
+            })
+        })
+}
+
+fn scan() -> Vec<Game> {
+    steam().into_iter().chain(epic()).chain(riot()).collect()
+}
+
+/// Names of the installed games, A to Z.
+pub fn installed() -> Vec<String> {
+    let mut names: Vec<String> = scan().into_iter().map(|game| game.name).collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
 }
 
 impl Game {
@@ -117,6 +150,10 @@ fn steam() -> Vec<Game> {
                 .filter_map(move |path| {
                     let manifest = fs::read_to_string(path).ok()?;
                     let name = vdf_values(&manifest, "name").next()?;
+                    // Steam lists its shared runtime installers like a game.
+                    if name == "Steamworks Common Redistributables" {
+                        return None;
+                    }
                     let dir = vdf_values(&manifest, "installdir").next()?;
                     Game::new(&name, &apps.join("common").join(dir))
                 })
@@ -194,13 +231,24 @@ fn riot() -> Vec<Game> {
 mod tests {
     use super::*;
 
-    fn library(games: &[(&str, &str)]) -> Library {
-        Library {
-            games: games
-                .iter()
-                .filter_map(|(name, dir)| Game::new(name, Path::new(dir)))
-                .collect(),
-            seen: HashSet::new(),
+    fn games(list: &[(&str, &str)]) -> Vec<Game> {
+        list.iter()
+            .filter_map(|(name, dir)| Game::new(name, Path::new(dir)))
+            .collect()
+    }
+
+    fn window(pid: u32, path: &str) -> WindowInfo {
+        let path = PathBuf::from(path);
+        WindowInfo {
+            hwnd: 0,
+            pid,
+            title: String::new(),
+            exe: path.file_name().unwrap().to_string_lossy().into_owned(),
+            path,
+            monitor: 0,
+            foreground: false,
+            width: 100,
+            height: 100,
         }
     }
 
@@ -233,60 +281,63 @@ mod tests {
 
     #[test]
     fn matches_programs_by_install_folder() {
-        let library = library(&[
+        let games = games(&[
             ("VALORANT", "C:/Riot Games/VALORANT/live"),
             (
                 "Counter-Strike 2",
                 r"C:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\",
             ),
         ]);
-        let game = |path: &str| library.game_of(Path::new(path));
+        let game = |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
         assert_eq!(
-            game(
-                r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"
-            ),
+            game(r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"),
             Some("VALORANT")
         );
         assert_eq!(
-            game(
-                r"c:\steamlibrary\steamapps\common\counter-strike global offensive\game\bin\win64\cs2.exe"
-            ),
+            game(r"c:\steamlibrary\steamapps\common\counter-strike global offensive\game\bin\win64\cs2.exe"),
             Some("Counter-Strike 2")
         );
         assert_eq!(game(r"C:\Riot Games\VALORANT\live2\x.exe"), None);
-        assert_eq!(
-            game(r"C:\Riot Games\Riot Client\RiotClientServices.exe"),
-            None
-        );
+        assert_eq!(game(r"C:\Riot Games\Riot Client\RiotClientServices.exe"), None);
+    }
+
+    #[test]
+    fn matches_a_copy_run_from_elsewhere_while_a_helper_runs_from_the_folder() {
+        let dir = std::env::temp_dir().join("iterum-games-test");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Game.exe"), []).unwrap();
+        let games = games(&[("Siege", dir.to_str().unwrap())]);
+        let copy = window(1, r"C:\Users\someone\AppData\Local\vendor\copy\Game.exe");
+        let helper = [normalized(&dir.join("Helper.exe"))];
+
+        assert_eq!(owner(&games, &copy, &helper), Some(0));
+        // Not without the helper, and not for a program the folder doesn't have.
+        assert_eq!(owner(&games, &copy, &[]), None);
+        let other = window(2, r"C:\Elsewhere\Other.exe");
+        assert_eq!(owner(&games, &other, &helper), None);
     }
 
     #[test]
     fn prefers_the_game_in_front() {
-        let library = library(&[("A", r"C:\A"), ("B", r"C:\B")]);
-        let window = |path: &str, foreground, width, monitor| WindowInfo {
-            hwnd: 0,
-            pid: 0,
-            title: String::new(),
-            exe: String::new(),
-            path: path.into(),
-            monitor,
-            foreground,
-            width,
-            height: 100,
+        let library = Library {
+            games: games(&[("A", r"C:\A"), ("B", r"C:\B")]),
+            owners: HashMap::from([(1, Some(0)), (2, Some(1)), (3, None)]),
         };
-        let windows = [
-            window(r"C:\A\a.exe", false, 2000, 0),
-            window(r"C:\B\b.exe", true, 500, 1),
-            window(r"C:\Other\c.exe", false, 4000, 0),
+        let mut windows = [
+            window(1, r"C:\A\a.exe"),
+            window(2, r"C:\B\b.exe"),
+            window(3, r"C:\Other\c.exe"),
         ];
+        windows[0].width = 2000;
+        windows[1].foreground = true;
+        windows[1].monitor = 1;
+        windows[2].width = 4000;
         let running = library.running(&windows).unwrap();
         assert_eq!((running.name.as_str(), running.monitor), ("B", 1));
 
         // With none in front, the biggest game window.
-        let running = library
-            .running(&[windows[0].clone(), windows[2].clone()])
-            .unwrap();
-        assert_eq!(running.name, "A");
+        windows[1].foreground = false;
+        assert_eq!(library.running(&windows).unwrap().name, "A");
         assert!(library.running(&windows[2..]).is_none());
     }
 }

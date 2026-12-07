@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows::core::{implement, Error, Interface, Ref, Result, HRESULT};
+use windows::core::{implement, Error, Interface, Ref, Result, HRESULT, HSTRING};
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::Audio::{
     eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    DEVICE_STATE_ACTIVE,
     AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
     AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
@@ -28,7 +30,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_USER_DATA,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CoCreateInstance, BLOB, CLSCTX_ALL};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, BLOB, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Variant::VT_BLOB;
 
 use crate::encoder;
@@ -58,21 +60,67 @@ const IDLE_LAG: i64 = RATE / 5;
 /// Idle silence stops this far behind real time so late-arriving real data still fits.
 const IDLE_MARGIN: i64 = RATE / 10;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioSource {
     /// Everything played through the default output device.
     System,
     /// Only what one process (and the processes it starts) plays, e.g. a game or a music player.
     App(u32),
-    Microphone,
+    /// A recording device: the one with this id from `microphones()`, or the default one.
+    Microphone(Option<String>),
+}
+
+/// A recording device that's plugged in and enabled.
+#[derive(Clone, Debug)]
+pub struct Microphone {
+    pub id: String,
+    pub name: String,
+    /// The one Windows uses unless told otherwise.
+    pub default: bool,
+}
+
+pub fn microphones() -> Result<Vec<Microphone>> {
+    let _runtime = Runtime::start()?;
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let default = enumerator
+            .GetDefaultAudioEndpoint(eCapture, eConsole)
+            .and_then(|device| device_id(&device))
+            .ok();
+        let devices = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        (0..devices.GetCount()?)
+            .map(|i| {
+                let device = devices.Item(i)?;
+                let id = device_id(&device)?;
+                let name = device
+                    .OpenPropertyStore(STGM_READ)?
+                    .GetValue(&PKEY_Device_FriendlyName)?;
+                Ok(Microphone {
+                    default: default.as_deref() == Some(id.as_str()),
+                    id,
+                    name: name.to_string(),
+                })
+            })
+            .collect()
+    }
+}
+
+unsafe fn device_id(device: &IMMDevice) -> Result<String> {
+    unsafe {
+        let id = device.GetId()?;
+        let text = String::from_utf16_lossy(id.as_wide());
+        CoTaskMemFree(Some(id.0.cast()));
+        Ok(text)
+    }
 }
 
 impl AudioSource {
-    fn name(self) -> String {
+    fn name(&self) -> String {
         match self {
             Self::System => "system audio".into(),
             Self::App(pid) => format!("app {pid}"),
-            Self::Microphone => "microphone".into(),
+            Self::Microphone(_) => "microphone".into(),
         }
     }
 }
@@ -192,8 +240,8 @@ struct Input {
 impl Input {
     fn new(source: AudioSource, start: i64) -> Self {
         Self {
+            device: Device::open(&source),
             source,
-            device: Device::open(source),
             last_open: Instant::now(),
             timeline: Timeline::new(start),
             pcm: Vec::new(),
@@ -229,7 +277,7 @@ impl Input {
                 }
             }
             Err(_) if self.last_open.elapsed() >= REOPEN => {
-                self.device = Device::open(self.source);
+                self.device = Device::open(&self.source);
                 self.last_open = Instant::now();
             }
             Err(_) => {}
@@ -259,7 +307,7 @@ impl Mixer {
             thread::sleep(POLL);
             let mic_muted = mic_muted.load(Ordering::Relaxed);
             for input in &mut self.inputs {
-                input.poll(self.epoch, mic_muted && input.source == AudioSource::Microphone);
+                input.poll(self.epoch, mic_muted && matches!(input.source, AudioSource::Microphone(_)));
             }
 
             // Only frames every input has reached can be mixed.
@@ -345,12 +393,13 @@ struct Device {
 }
 
 impl Device {
-    fn open(source: AudioSource) -> Result<Self> {
+    fn open(source: &AudioSource) -> Result<Self> {
         unsafe {
             let (client, loopback) = match source {
                 AudioSource::System => (endpoint_client(eRender)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
-                AudioSource::App(pid) => (process_client(pid)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
-                AudioSource::Microphone => (endpoint_client(eCapture)?, 0),
+                AudioSource::App(pid) => (process_client(*pid)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
+                AudioSource::Microphone(None) => (endpoint_client(eCapture)?, 0),
+                AudioSource::Microphone(Some(id)) => (device_client(id)?, 0),
             };
             let format = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -414,6 +463,16 @@ unsafe fn endpoint_client(flow: windows::Win32::Media::Audio::EDataFlow) -> Resu
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         enumerator
             .GetDefaultAudioEndpoint(flow, eConsole)?
+            .Activate(CLSCTX_ALL, None)
+    }
+}
+
+unsafe fn device_client(id: &str) -> Result<IAudioClient> {
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        enumerator
+            .GetDevice(&HSTRING::from(id))?
             .Activate(CLSCTX_ALL, None)
     }
 }

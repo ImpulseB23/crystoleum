@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use iterum_engine::RateControl;
@@ -17,14 +18,27 @@ pub struct Settings {
     pub cursor: bool,
     pub system_audio: bool,
     pub microphone: bool,
+    /// Recording devices to use, by id. Empty means whichever one is the default.
+    pub microphones: Vec<String>,
     /// One audio track per source instead of a single mixed track.
     pub separate_tracks: bool,
     pub output_dir: PathBuf,
+    /// What happens by itself while a particular game is open, by the game's name.
+    pub game_rules: BTreeMap<String, GameRule>,
     pub hotkeys: Hotkeys,
     /// The first-run notice has been dismissed.
     pub welcomed: bool,
     /// The "still running in the tray" notice has been shown once.
     pub tray_notice_shown: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GameRule {
+    /// Keep instant replay while the game is open, even if instant replay is otherwise off.
+    pub replay: bool,
+    /// Record from the moment the game opens until it closes.
+    pub record: bool,
 }
 
 /// What gets captured.
@@ -98,8 +112,10 @@ impl Default for Settings {
             cursor: true,
             system_audio: true,
             microphone: false,
+            microphones: Vec::new(),
             separate_tracks: false,
             output_dir: PathBuf::new(),
+            game_rules: BTreeMap::new(),
             hotkeys: Hotkeys::default(),
             welcomed: false,
             tray_notice_shown: false,
@@ -225,7 +241,17 @@ impl Settings {
             self.custom.resolution = self.custom.resolution.clamp(360, 4320) & !1;
         }
         self.custom.bitrate_mbps = self.custom.bitrate_mbps.clamp(1, 150);
+        self.microphones.sort();
+        self.microphones.dedup();
+        self.game_rules.retain(|_, rule| rule.replay || rule.record);
         self
+    }
+
+    /// The rule for the game that's open, or one that does nothing.
+    pub fn rule(&self, game: Option<&str>) -> GameRule {
+        game.and_then(|name| self.game_rules.get(name))
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn video(&self, screen: (u32, u32)) -> Video {
@@ -237,6 +263,7 @@ impl Settings {
         let key = |s: &Self| {
             (
                 (s.replay_enabled, s.quality, s.source.clone()),
+                s.microphones.clone(),
                 // Custom values only matter while Custom is selected.
                 (s.quality == Quality::Custom).then_some(s.custom),
                 (

@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, 
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use capture::{Capture, Saved, Status};
+use capture::{Capture, Saved, Status, Tick};
 use settings::{Quality, Settings, Video};
 use toast::{Toast, Tone};
 
@@ -83,6 +83,8 @@ struct Sources {
 #[serde(rename_all = "camelCase")]
 struct MonitorChoice {
     index: u32,
+    /// Model name, or `Screen 1` for a monitor that doesn't report one.
+    name: String,
     width: u32,
     height: u32,
     primary: bool,
@@ -296,9 +298,16 @@ fn set_settings(
     *lock(&state.settings) = new.clone();
 
     if old.capture_differs(&new) {
-        lock(&state.capture).apply(&new);
-    } else if old.replay_seconds != new.replay_seconds {
-        lock(&state.capture).set_replay_length(&new);
+        let tick = lock(&state.capture).apply(&new);
+        report(&app, tick);
+    } else {
+        if old.replay_seconds != new.replay_seconds {
+            lock(&state.capture).set_replay_length(new.replay_seconds);
+        }
+        if old.game_rules != new.game_rules {
+            let tick = lock(&state.capture).tick(&new);
+            report(&app, tick);
+        }
     }
     if old.hotkeys != new.hotkeys {
         register_hotkeys(&app);
@@ -336,6 +345,7 @@ fn list_sources() -> Sources {
         monitors: iterum_engine::monitors()
             .into_iter()
             .map(|m| MonitorChoice {
+                name: capture::monitor_name(&m),
                 index: m.index,
                 width: m.width,
                 height: m.height,
@@ -346,8 +356,59 @@ fn list_sources() -> Sources {
     }
 }
 
-/// Follows the window a window source points at: capture stops when it closes and starts again
-/// when it's back.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MicrophoneChoice {
+    id: String,
+    name: String,
+    default: bool,
+}
+
+#[tauri::command(async)]
+fn list_microphones() -> Result<Vec<MicrophoneChoice>, String> {
+    let devices = iterum_engine::microphones().map_err(|e| e.message())?;
+    Ok(devices
+        .into_iter()
+        .map(|m| MicrophoneChoice {
+            id: m.id,
+            name: m.name,
+            default: m.default,
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
+fn list_games() -> Vec<String> {
+    games::installed()
+}
+
+/// Shows what a capture check did by itself, such as a recording that started or ended with
+/// its game.
+fn report(app: &AppHandle, tick: Tick) {
+    if !tick.changed && tick.failed.is_none() {
+        return;
+    }
+    let state = app.state::<App>();
+    if let Some(toast) = state.toast {
+        toast.set_recording(lock(&state.capture).is_recording());
+    }
+    notify(app);
+    if tick.recording_started {
+        toast(app, "Recording started", Tone::Alert);
+    }
+    if let Some(saved) = tick.saved {
+        let text = format!("Recording saved, {}", clock(saved.seconds));
+        toast(app, &text, Tone::Info);
+        let _ = app.emit("saved", saved);
+    }
+    if let Some(message) = tick.failed {
+        toast(app, &message, Tone::Alert);
+        let _ = app.emit("failed", &message);
+    }
+}
+
+/// Keeps capture in line with what's open: windows closing and reopening, games starting and
+/// stopping.
 fn watch_source(app: AppHandle) {
     std::thread::Builder::new()
         .name("iterum-watch".into())
@@ -355,12 +416,8 @@ fn watch_source(app: AppHandle) {
             std::thread::sleep(Duration::from_secs(2));
             let state = app.state::<App>();
             let settings = lock(&state.settings).clone();
-            if lock(&state.capture).tick(&settings) {
-                if let Some(toast) = state.toast {
-                    toast.set_recording(lock(&state.capture).is_recording());
-                }
-                notify(&app);
-            }
+            let tick = lock(&state.capture).tick(&settings);
+            report(&app, tick);
         })
         .expect("spawn watch thread");
 }
@@ -385,8 +442,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tauri::async_runtime::spawn_blocking({
         let handle = handle.clone();
         move || {
-            lock(&handle.state::<App>().capture).apply(&settings);
-            notify(&handle);
+            let tick = lock(&handle.state::<App>().capture).apply(&settings);
+            report(&handle, tick);
             if let Some(action) = startup_action {
                 let _ = perform(&handle, action);
             }
@@ -466,6 +523,8 @@ pub fn run() {
             toggle_recording,
             toggle_mic,
             list_sources,
+            list_microphones,
+            list_games,
             clips::list_clips,
             clips::clip_thumbnail,
             clips::clip_seconds,
