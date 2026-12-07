@@ -8,10 +8,11 @@
   import ClipCard from "./ClipCard.svelte";
   import ClipTable from "./ClipTable.svelte";
   import Player from "./Player.svelte";
+  import CompressDialog from "./CompressDialog.svelte";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import { copyClips, deleteClip, fileSize, openFolder, type Clip } from "./api";
-  import { library, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
+  import { compress, library, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -34,6 +35,9 @@
   $effect(() => {
     for (const path of selected) if (!clips.some((c) => c.path === path)) selected.delete(path);
   });
+
+  // Screenshots can be ticked too, but there is nothing in them to compress.
+  const videos = $derived(clips.filter((clip) => selected.has(clip.path) && clip.kind !== "screenshot"));
 
   async function copySelected() {
     try {
@@ -113,6 +117,7 @@
 </script>
 
 <ShareDialog />
+<CompressDialog />
 <RenameDialog />
 
 {#if player.clip}
@@ -148,6 +153,9 @@
       <div class="chosen" role="toolbar" aria-label="Selected clips">
         <span class="numeric">{selected.size} selected</span>
         <button onclick={copySelected}>Copy</button>
+        {#if videos.length}
+          <button onclick={() => (compress.clips = videos)}>Compress</button>
+        {/if}
         <button onclick={deleteSelected}>Delete</button>
         <button onclick={() => selected.clear()}>Clear</button>
       </div>

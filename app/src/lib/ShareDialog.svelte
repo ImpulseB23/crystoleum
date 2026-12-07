@@ -131,7 +131,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} tabindex="-1" onclose={() => (share.clip = null)} aria-labelledby="share-title">
+<dialog class="sheet" bind:this={dialog} tabindex="-1" onclose={() => (share.clip = null)} aria-labelledby="share-title">
   {#if clip}
     <h2 id="share-title">Share</h2>
 
@@ -223,97 +223,5 @@
 <style>
   dialog {
     width: min(34rem, calc(100vw - 3rem));
-    padding: 1.5rem;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--surface);
-    color: var(--bone);
-  }
-  dialog:focus {
-    outline: none;
-  }
-  dialog::backdrop {
-    background: rgb(13 10 16 / 0.7);
-  }
-
-  h2 {
-    margin-bottom: 1.1rem;
-    font-size: var(--step-2);
-    font-weight: 600;
-  }
-
-  .field {
-    margin-bottom: 1rem;
-  }
-  .label {
-    display: block;
-    margin-bottom: 0.4rem;
-    font-size: var(--step--1);
-    color: var(--dim);
-  }
-  .options {
-    display: flex;
-    gap: 0.5rem;
-  }
-  .options button {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
-    padding: 0.5rem 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: transparent;
-    white-space: nowrap;
-  }
-  .options button[aria-checked="true"] {
-    border-color: var(--amber);
-    background: var(--raised);
-  }
-  .options small {
-    min-height: 1.2em;
-    font-size: var(--step--1);
-    color: var(--dim);
-  }
-
-  .result {
-    min-height: 1.6rem;
-    margin: 1.25rem 0;
-  }
-  .result.failed {
-    color: var(--coral);
-  }
-  progress {
-    width: 100%;
-    height: 6px;
-    accent-color: var(--amber);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-  .actions button {
-    padding: 0.5rem 1rem;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: transparent;
-  }
-  .actions .icon {
-    display: grid;
-    place-items: center;
-    padding: 0.5rem 0.75rem;
-  }
-  .actions .primary {
-    border-color: var(--amber);
-    background: var(--amber);
-    color: var(--ink);
-    font-weight: 600;
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 </style>

@@ -71,3 +71,6 @@ export const library = $state<{ version: number; failure: string | null; notice:
 
 /** The clip the rename dialog is open for. */
 export const rename = $state<{ clip: Clip | null }>({ clip: null });
+
+/** The clips the compress dialog is open for. */
+export const compress = $state<{ clips: Clip[] }>({ clips: [] });

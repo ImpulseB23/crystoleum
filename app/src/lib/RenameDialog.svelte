@@ -31,7 +31,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (rename.clip = null)} aria-labelledby="rename-title">
+<dialog class="sheet" bind:this={dialog} onclose={() => (rename.clip = null)} aria-labelledby="rename-title">
   <form onsubmit={save}>
     <h2 id="rename-title">Rename</h2>
     <!-- svelte-ignore a11y_autofocus -->
@@ -47,19 +47,6 @@
 <style>
   dialog {
     width: min(28rem, calc(100vw - 3rem));
-    padding: 1.5rem;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--surface);
-    color: var(--bone);
-  }
-  dialog::backdrop {
-    background: rgb(13 10 16 / 0.7);
-  }
-  h2 {
-    margin-bottom: 1rem;
-    font-size: var(--step-2);
-    font-weight: 600;
   }
   input {
     width: 100%;
@@ -75,26 +62,5 @@
     margin: 0.5rem 0 0.75rem;
     font-size: var(--step--1);
     color: var(--coral);
-  }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-  .actions button {
-    padding: 0.5rem 1rem;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: transparent;
-  }
-  .actions .primary {
-    border-color: var(--amber);
-    background: var(--amber);
-    color: var(--ink);
-    font-weight: 600;
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 </style>

@@ -688,6 +688,7 @@ pub fn run() {
             clips::reveal_clip,
             clips::open_folder,
             clips::delete_clip,
+            clips::compress_clip,
             clips::rename_clip,
             clips::set_favourite,
             clips::copy_clips,

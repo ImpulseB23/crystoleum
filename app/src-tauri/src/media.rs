@@ -87,7 +87,7 @@ fn cache_path(path: &Path, cache_dir: &Path) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    Ok(cache_dir.join(format!("{stem}-{modified}-4.jpg")))
+    Ok(cache_dir.join(format!("{stem}-{modified}-5.jpg")))
 }
 
 fn render(video: &Path, jpeg: &Path) -> Result<()> {

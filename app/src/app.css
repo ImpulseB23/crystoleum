@@ -241,3 +241,95 @@ optgroup option {
   font-size: var(--step-0);
   color: var(--bone);
 }
+
+/* Dialogs share one look: a title, labelled groups of options, a status line and actions. */
+dialog.sheet {
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--bone);
+}
+dialog.sheet:focus {
+  outline: none;
+}
+dialog.sheet::backdrop {
+  background: rgb(13 10 16 / 0.7);
+}
+.sheet h2 {
+  margin-bottom: 1.1rem;
+  font-size: var(--step-2);
+  font-weight: 600;
+}
+.sheet .field {
+  margin-bottom: 1rem;
+}
+.sheet .label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: var(--step--1);
+  color: var(--dim);
+}
+.sheet .options {
+  display: flex;
+  gap: 0.5rem;
+}
+.sheet .options button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  white-space: nowrap;
+}
+.sheet .options button[aria-checked="true"] {
+  border-color: var(--amber);
+  background: var(--raised);
+}
+.sheet .options small {
+  min-height: 1.2em;
+  font-size: var(--step--1);
+  color: var(--dim);
+}
+.sheet .result {
+  min-height: 1.6rem;
+  margin: 1.25rem 0;
+}
+.sheet .result.failed {
+  color: var(--coral);
+}
+.sheet progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--amber);
+}
+.sheet .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.sheet .actions button {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+}
+.sheet .actions .icon {
+  display: grid;
+  place-items: center;
+  padding: 0.5rem 0.75rem;
+}
+.sheet .actions .primary {
+  border-color: var(--amber);
+  background: var(--amber);
+  color: var(--ink);
+  font-weight: 600;
+}
+.sheet button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

@@ -4,9 +4,10 @@
   import RenameIcon from "@lucide/svelte/icons/pencil";
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import DeleteIcon from "@lucide/svelte/icons/trash";
+  import CompressIcon from "@lucide/svelte/icons/shrink";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import { copyClip, deleteClip, revealClip, type Clip } from "./api";
-  import { library, openShare, rename } from "./clipStore.svelte";
+  import { compress, library, openShare, rename } from "./clipStore.svelte";
 
   interface Props {
     clip: Clip;
@@ -64,6 +65,9 @@
   {#if open}
     <div class="menu" role="menu">
       <button role="menuitem" onclick={() => pick(() => (rename.clip = clip))}><RenameIcon size={14} />Rename</button>
+      {#if clip.kind !== "screenshot"}
+        <button role="menuitem" onclick={() => pick(() => (compress.clips = [clip]))}><CompressIcon size={14} />Compress</button>
+      {/if}
       <button role="menuitem" onclick={() => pick(() => revealClip(clip.path))}><FolderIcon size={14} />Show in folder</button>
       <button role="menuitem" onclick={() => pick(remove)}><DeleteIcon size={14} />Delete</button>
     </div>

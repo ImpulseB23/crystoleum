@@ -1,5 +1,6 @@
 //! A still frame out of a video file, saved as a JPEG, for thumbnails. Several moments are
-//! looked at and the one that makes the best picture is kept.
+//! looked at and the one that makes the best picture is kept: a good-looking frame from a
+//! stretch where something is happening.
 
 use std::path::Path;
 
@@ -25,6 +26,10 @@ const FIRST_VIDEO_STREAM: u32 = 0xFFFF_FFFC;
 /// Seeking lands on the keyframe before the wanted time; this many frames cover the gap to it
 /// at one keyframe a second and 120 fps, with room to spare.
 const MOST_FRAMES: usize = 300;
+/// How far apart the two frames are that movement is measured between, in 100 ns units.
+const MOTION_SPAN: i64 = 2_000_000;
+/// Frames are measured on every this many pixels across and down, not on all of them.
+const GRID: usize = 8;
 
 /// A moment to consider for the thumbnail: how far into the video, from 0 at the start to 1 at
 /// the end, and how much a good picture there counts compared with one elsewhere.
@@ -43,7 +48,7 @@ struct Frame {
     pixels: Vec<u8>,
 }
 
-/// Saves the best-looking of the `candidates` in `video` to `jpeg`, scaled down to `width`
+/// Saves the best of the `candidates` in `video` to `jpeg`, scaled down to `width`
 /// pixels across.
 pub fn poster(video: &Path, candidates: &[Candidate], width: u32, jpeg: &Path) -> Result<()> {
     let _runtime = Runtime::start()?;
@@ -68,10 +73,10 @@ pub fn poster(video: &Path, candidates: &[Candidate], width: u32, jpeg: &Path) -
         for candidate in candidates {
             let at = (length as f64 * candidate.position.clamp(0.0, 1.0)) as i64;
             // A moment that can't be read is skipped; the others still stand.
-            let Ok(frame) = frame_at(&reader, at) else {
+            let Ok((frame, motion)) = frame_at(&reader, at) else {
                 continue;
             };
-            let score = appeal(&frame) * candidate.weight;
+            let score = appeal(&frame) * liveliness(motion) * candidate.weight;
             if best.as_ref().is_none_or(|(top, _)| score > *top) {
                 best = Some((score, frame));
             }
@@ -82,30 +87,46 @@ pub fn poster(video: &Path, candidates: &[Candidate], width: u32, jpeg: &Path) -
     }
 }
 
-/// Decodes the frame showing at `time` (in 100 ns units).
-unsafe fn frame_at(reader: &IMFSourceReader, time: i64) -> Result<Frame> {
+/// Decodes the frame showing at `time` (in 100 ns units) and measures how much the picture
+/// moves over the fifth of a second after it.
+unsafe fn frame_at(reader: &IMFSourceReader, time: i64) -> Result<(Frame, f32)> {
     unsafe {
         reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(time))?;
-        let mut found: Option<IMFSample> = None;
-        for _ in 0..MOST_FRAMES {
-            let (mut flags, mut stamp, mut sample) = (0, 0, None);
-            reader.ReadSample(
-                FIRST_VIDEO_STREAM,
-                0,
-                None,
-                Some(&mut flags),
-                Some(&mut stamp),
-                Some(&mut sample),
-            )?;
-            if sample.is_some() {
-                found = sample;
+        let read_until = |until: i64| -> Result<Option<IMFSample>> {
+            let mut found = None;
+            for _ in 0..MOST_FRAMES {
+                let (mut flags, mut stamp, mut sample) = (0, 0, None);
+                reader.ReadSample(
+                    FIRST_VIDEO_STREAM,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    Some(&mut stamp),
+                    Some(&mut sample),
+                )?;
+                if sample.is_some() {
+                    found = sample;
+                }
+                if stamp >= until || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    break;
+                }
             }
-            if stamp >= time || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                break;
-            }
-        }
-        let sample = found.ok_or_else(|| Error::new(E_FAIL, "the file has no video frames"))?;
+            Ok(found)
+        };
+        let sample = read_until(time)?
+            .ok_or_else(|| Error::new(E_FAIL, "the file has no video frames"))?;
+        let frame = pixels(reader, &sample)?;
+        // At the very end of the file there is nothing after it to compare with.
+        let motion = match read_until(time + MOTION_SPAN)? {
+            Some(later) => motion(&frame, &pixels(reader, &later)?),
+            None => 0.0,
+        };
+        Ok((frame, motion))
+    }
+}
 
+unsafe fn pixels(reader: &IMFSourceReader, sample: &IMFSample) -> Result<Frame> {
+    unsafe {
         let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
         let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
         let (width, height) = ((size >> 32) as u32, size as u32);
@@ -139,16 +160,45 @@ unsafe fn frame_at(reader: &IMFSourceReader, time: i64) -> Result<Frame> {
     }
 }
 
+fn luma(frame: &Frame, x: usize, y: usize) -> f64 {
+    let at = y * frame.row + x * 4;
+    let [b, g, r] = [frame.pixels[at], frame.pixels[at + 1], frame.pixels[at + 2]].map(f64::from);
+    0.114 * b + 0.587 * g + 0.299 * r
+}
+
+/// How much the picture changes between two frames, as the average difference in brightness
+/// over a grid of samples. Gameplay moves; a menu, a desktop or a paused screen barely does.
+fn motion(a: &Frame, b: &Frame) -> f32 {
+    if (a.width, a.height) != (b.width, b.height) {
+        return 0.0;
+    }
+    let (mut count, mut change) = (0u64, 0f64);
+    for y in (0..a.height as usize).step_by(GRID) {
+        for x in (0..a.width as usize).step_by(GRID) {
+            change += (luma(a, x, y) - luma(b, x, y)).abs();
+            count += 1;
+        }
+    }
+    (change / count.max(1) as f64) as f32
+}
+
+/// How much a frame's looks count given how much is happening in it: a still frame keeps a
+/// third of its score, one with this much movement or more keeps all of it. Measured on game
+/// clips: play moves by 13 to 37, an animated menu behind an open window by about 6.
+fn liveliness(motion: f32) -> f32 {
+    const LIVELY: f32 = 20.0;
+    0.33 + 0.67 * (motion / LIVELY).min(1.0)
+}
+
 /// How good a thumbnail a frame would make: detailed, sharp and colourful frames score high;
 /// dark, washed-out, flat or motion-blurred ones score low. Measured on a grid of samples
 /// rather than every pixel.
 fn appeal(frame: &Frame) -> f32 {
-    const STEP: usize = 8;
     let (mut count, mut sum, mut squares, mut edges, mut colour) = (0u64, 0f64, 0f64, 0f64, 0f64);
-    for y in (0..frame.height as usize).step_by(STEP) {
+    for y in (0..frame.height as usize).step_by(GRID) {
         let line = &frame.pixels[y * frame.row..];
         let mut previous: Option<f64> = None;
-        for x in (0..frame.width as usize).step_by(STEP) {
+        for x in (0..frame.width as usize).step_by(GRID) {
             let [b, g, r] = [line[x * 4], line[x * 4 + 1], line[x * 4 + 2]].map(f64::from);
             let luma = 0.114 * b + 0.587 * g + 0.299 * r;
             sum += luma;
@@ -254,5 +304,16 @@ mod tests {
         assert!(detailed > flat, "{detailed} vs {flat}");
         assert!(detailed > dim * 4.0, "{detailed} vs {dim}");
         assert!(flat >= black);
+    }
+
+    #[test]
+    fn movement_counts_and_stillness_costs() {
+        let stripes = |shift: usize| frame(move |x, _| if ((x + shift) / 8).is_multiple_of(2) { [200; 3] } else { [40; 3] });
+        let still = motion(&stripes(0), &stripes(0));
+        let moving = motion(&stripes(0), &stripes(8));
+        assert_eq!(still, 0.0);
+        assert!(moving > 100.0, "{moving}");
+        assert!(liveliness(moving) > liveliness(still) * 2.5);
+        assert_eq!(liveliness(1000.0), 1.0);
     }
 }

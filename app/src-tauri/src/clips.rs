@@ -370,12 +370,7 @@ fn is_clip(state: &State<'_, App>, path: &Path) -> bool {
         && (parent == Some(dir.as_path()) || parent.and_then(Path::parent) == Some(dir.as_path()))
 }
 
-/// Moves a clip to the Recycle Bin.
-#[tauri::command(async)]
-pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
-    if !is_clip(&state, &path) {
-        return Err("Not a clip".into());
-    }
+fn recycle(path: &Path) -> Result<(), String> {
     // The path list is double-null-terminated.
     let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
     let mut operation = SHFILEOPSTRUCTW {
@@ -385,15 +380,64 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
         ..Default::default()
     };
     match unsafe { SHFileOperationW(&mut operation) } {
-        0 => {
-            edit_notes(&state, |settings| {
-                settings.favourites.remove(&path);
-                settings.bookmarks.remove(&path);
-            });
-            Ok(())
-        }
-        code => Err(format!("Couldn't delete it (error {code})")),
+        0 => Ok(()),
+        code => Err(format!("Couldn't move it to the Recycle Bin (error {code})")),
     }
+}
+
+/// Moves a clip to the Recycle Bin.
+#[tauri::command(async)]
+pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    recycle(&path)?;
+    edit_notes(&state, |settings| {
+        settings.favourites.remove(&path);
+        settings.bookmarks.remove(&path);
+    });
+    Ok(())
+}
+
+/// Replaces a clip with a smaller version of itself, under the same name. The original goes to
+/// the Recycle Bin. Returns the new size.
+#[tauri::command(async)]
+pub fn compress_clip(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+    level: Level,
+    codec: crate::settings::Codec,
+) -> Result<u64, String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let options = share_options(level, None, Some(codec.engine()));
+    let before = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    let plan = iterum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
+    if plan.copy || plan.bytes >= before {
+        return Err("Already this small".into());
+    }
+    // Not an .mp4 until it's whole, so a half-written file never shows up as a clip.
+    let part = path.with_extension("mp4.part");
+    let written = iterum_engine::share(&path, &part, &options, progress(&app)).map_err(|e| e.message());
+    let bytes = match written {
+        Ok((_, bytes)) if bytes < before => bytes,
+        Ok(_) => {
+            let _ = std::fs::remove_file(&part);
+            return Err("Already this small".into());
+        }
+        Err(message) => {
+            let _ = std::fs::remove_file(&part);
+            return Err(message);
+        }
+    };
+    if let Err(message) = recycle(&path) {
+        let _ = std::fs::remove_file(&part);
+        return Err(message);
+    }
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    Ok(bytes)
 }
 
 /// Puts clips on the clipboard as files, ready to paste into a chat or a folder.
