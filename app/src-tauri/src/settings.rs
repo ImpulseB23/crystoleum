@@ -18,6 +18,13 @@ pub struct Settings {
     pub stretch: bool,
     pub cursor: bool,
     pub system_audio: bool,
+    /// Record every program's sound, or only the chosen ones.
+    pub audio_mode: AudioMode,
+    /// The programs recorded in `Apps` mode, each with its own volume.
+    pub audio_apps: Vec<AppAudio>,
+    /// How loud desktop audio and the microphones go into the recording, in percent.
+    pub desktop_volume: u8,
+    pub mic_volume: u8,
     pub microphone: bool,
     /// Recording devices to use, by id. Empty means whichever one is the default.
     pub microphones: Vec<String>,
@@ -37,6 +44,23 @@ pub struct Settings {
     pub welcomed: bool,
     /// The "still running in the tray" notice has been shown once.
     pub tray_notice_shown: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioMode {
+    #[default]
+    All,
+    Apps,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppAudio {
+    /// File name of the program, e.g. `Spotify.exe`.
+    pub exe: String,
+    /// Percent.
+    pub volume: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +190,10 @@ impl Default for Settings {
             stretch: true,
             cursor: true,
             system_audio: true,
+            audio_mode: AudioMode::All,
+            audio_apps: Vec::new(),
+            desktop_volume: 100,
+            mic_volume: 100,
             microphone: false,
             microphones: Vec::new(),
             separate_tracks: false,
@@ -300,6 +328,13 @@ impl Settings {
             self.custom.resolution = self.custom.resolution.clamp(360, 4320) & !1;
         }
         self.custom.bitrate_mbps = self.custom.bitrate_mbps.clamp(1, 150);
+        self.desktop_volume = self.desktop_volume.min(200);
+        self.mic_volume = self.mic_volume.min(200);
+        for app in &mut self.audio_apps {
+            app.volume = app.volume.min(200);
+        }
+        self.audio_apps
+            .dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
         self.microphones.sort();
         self.microphones.dedup();
         self.game_rules.retain(|_, rule| rule.replay || rule.record);
@@ -330,6 +365,12 @@ impl Settings {
             (
                 (s.replay_enabled, s.quality, s.source.clone(), s.codec),
                 s.microphones.clone(),
+                (
+                    s.audio_mode,
+                    s.audio_apps.clone(),
+                    s.desktop_volume,
+                    s.mic_volume,
+                ),
                 // Custom values only matter while Custom is selected.
                 (s.quality == Quality::Custom).then_some(s.custom),
                 (

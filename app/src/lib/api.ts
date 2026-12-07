@@ -42,6 +42,13 @@ export interface Settings {
   stretch: boolean;
   cursor: boolean;
   systemAudio: boolean;
+  /** Record every program's sound, or only the chosen ones. */
+  audioMode: "all" | "apps";
+  /** The programs recorded when only chosen ones are, each with a volume in percent. */
+  audioApps: { exe: string; volume: number }[];
+  /** Volumes in percent. */
+  desktopVolume: number;
+  micVolume: number;
   microphone: boolean;
   /** Recording devices to use, by id. Empty means the default one. */
   microphones: string[];
@@ -157,6 +164,8 @@ export const revealClip = (path: string) => invoke<void>("reveal_clip", { path }
 export const openFolder = () => invoke<void>("open_folder");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
+/** Programs that have played sound, for choosing which ones to record. */
+export const listAudioPrograms = () => invoke<string[]>("list_audio_programs");
 export const listGames = () => invoke<string[]>("list_games");
 /** The codecs this computer's graphics card can record in. */
 export const listCodecs = () => invoke<Codec[]>("list_codecs");

@@ -32,7 +32,7 @@ fn main() {
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },
         stretch: true,
         cursor: true,
-        audio: vec![AudioSource::System, AudioSource::Microphone(None)],
+        audio: vec![AudioSource::System.into(), AudioSource::Microphone(None).into()],
         audio_layout: AudioLayout::Mixed,
         frame: None,
         mic_muted: Default::default(),

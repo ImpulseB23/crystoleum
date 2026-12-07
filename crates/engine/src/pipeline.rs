@@ -12,7 +12,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-use crate::audio::{AudioFormat, AudioSource, AudioTrack};
+use crate::audio::{AudioFormat, AudioInput, AudioTrack};
 use crate::capture::ScreenCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
@@ -138,10 +138,10 @@ impl Pipeline {
         let epoch = Epoch::now();
         let mut audio = Vec::new();
         let mut audio_notes = Vec::new();
-        let groups: Vec<Vec<AudioSource>> = match opts.audio_layout {
+        let groups: Vec<Vec<AudioInput>> = match opts.audio_layout {
             AudioLayout::Mixed if !opts.audio.is_empty() => vec![opts.audio.clone()],
             AudioLayout::Mixed => Vec::new(),
-            AudioLayout::Separate => opts.audio.iter().map(|s| vec![s.clone()]).collect(),
+            AudioLayout::Separate => opts.audio.iter().map(|input| vec![input.clone()]).collect(),
         };
         for sources in groups {
             let track = Track::Audio(audio.len());

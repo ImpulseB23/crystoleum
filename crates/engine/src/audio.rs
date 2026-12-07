@@ -11,7 +11,7 @@ use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::Audio::{
     eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    IAudioCaptureClient, IAudioClient, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
     DEVICE_STATE_ACTIVE,
     AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
     AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
@@ -36,6 +36,7 @@ use windows::Win32::System::Variant::VT_BLOB;
 use crate::encoder;
 use crate::mux;
 use crate::pipeline::{self, Epoch, Packet, Track};
+use crate::source;
 use crate::Runtime;
 
 const RATE: i64 = 48_000;
@@ -51,6 +52,8 @@ const AAC_PROFILE: u32 = 0x29;
 
 const POLL: Duration = Duration::from_millis(10);
 const REOPEN: Duration = Duration::from_millis(500);
+/// How often a program source is checked for having been restarted.
+const RECHECK: Duration = Duration::from_secs(2);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
 const DEVICE_BUFFER: i64 = 2_000_000;
 /// Timestamp jitter below this is ignored; beyond it the stream is resynced.
@@ -66,8 +69,50 @@ pub enum AudioSource {
     System,
     /// Only what one process (and the processes it starts) plays, e.g. a game or a music player.
     App(u32),
+    /// The same, for a program named by its file name, e.g. `Spotify.exe`. Follows the program
+    /// through restarts and records silence while it isn't running.
+    Program(String),
     /// A recording device: the one with this id from `microphones()`, or the default one.
     Microphone(Option<String>),
+}
+
+/// A source and how loud it goes into the mix: 1 as it is, 0 silent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioInput {
+    pub source: AudioSource,
+    pub volume: f32,
+}
+
+impl From<AudioSource> for AudioInput {
+    fn from(source: AudioSource) -> Self {
+        Self {
+            source,
+            volume: 1.0,
+        }
+    }
+}
+
+/// File names of the programs that have played sound through the default output device since
+/// they started, for picking which ones to record.
+pub fn audio_programs() -> Result<Vec<String>> {
+    let _runtime = Runtime::start()?;
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let manager: IAudioSessionManager2 = enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)?
+            .Activate(CLSCTX_ALL, None)?;
+        let sessions = manager.GetSessionEnumerator()?;
+        let mut names: Vec<String> = (0..sessions.GetCount()?)
+            .filter_map(|i| {
+                let session = sessions.GetSession(i).ok()?.cast::<IAudioSessionControl2>().ok()?;
+                source::program_name(session.GetProcessId().ok()?)
+            })
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        Ok(names)
+    }
 }
 
 /// A recording device that's plugged in and enabled.
@@ -116,10 +161,18 @@ unsafe fn device_id(device: &IMMDevice) -> Result<String> {
 }
 
 impl AudioSource {
+    fn program_pid(&self) -> Option<u32> {
+        match self {
+            Self::Program(exe) => source::program_root(exe),
+            _ => None,
+        }
+    }
+
     fn name(&self) -> String {
         match self {
             Self::System => "system audio".into(),
             Self::App(pid) => format!("app {pid}"),
+            Self::Program(exe) => exe.clone(),
             Self::Microphone(_) => "microphone".into(),
         }
     }
@@ -151,7 +204,7 @@ impl AudioLevels {
             .unwrap_or(0);
         let meter = match source {
             AudioSource::Microphone(_) => &self.microphone,
-            AudioSource::System | AudioSource::App(_) => &self.desktop,
+            AudioSource::System | AudioSource::App(_) | AudioSource::Program(_) => &self.desktop,
         };
         meter.fetch_max(peak, Ordering::Relaxed);
     }
@@ -181,7 +234,7 @@ pub struct AudioTrack {
 
 impl AudioTrack {
     pub fn start(
-        sources: Vec<AudioSource>,
+        sources: Vec<AudioInput>,
         track: Track,
         epoch: Epoch,
         mic_muted: Arc<AtomicBool>,
@@ -263,6 +316,10 @@ impl Drop for AudioTrack {
 /// running) contributes silence and is retried, so the track layout never changes mid-session.
 struct Input {
     source: AudioSource,
+    volume: f32,
+    /// The process a program source is being recorded from, to notice when it restarts.
+    pid: Option<u32>,
+    last_check: Instant,
     device: std::result::Result<Device, Error>,
     last_open: Instant,
     timeline: Timeline,
@@ -272,9 +329,13 @@ struct Input {
 }
 
 impl Input {
-    fn new(source: AudioSource, start: i64) -> Self {
+    fn new(input: AudioInput, start: i64) -> Self {
+        let AudioInput { source, volume } = input;
         Self {
             device: Device::open(&source),
+            pid: source.program_pid(),
+            last_check: Instant::now(),
+            volume,
             source,
             last_open: Instant::now(),
             timeline: Timeline::new(start),
@@ -290,6 +351,17 @@ impl Input {
     }
 
     fn poll(&mut self, epoch: Epoch, muted: bool, levels: &AudioLevels) {
+        // A program that was closed and opened again is a new process to record from.
+        if self.last_check.elapsed() >= RECHECK {
+            self.last_check = Instant::now();
+            let pid = self.source.program_pid();
+            if pid != self.pid {
+                self.pid = pid;
+                self.device = Device::open(&self.source);
+                self.last_open = Instant::now();
+            }
+        }
+        let volume = self.volume;
         let frame_at = |time: i64| time * RATE / 10_000_000;
         let (timeline, pcm) = (&mut self.timeline, &mut self.pcm);
         match &self.device {
@@ -300,8 +372,10 @@ impl Input {
                     let keep = (frames as usize - skip as usize) * BLOCK;
                     match data.filter(|_| !muted) {
                         Some(bytes) => {
-                            levels.raise(&self.source, bytes);
+                            let from = pcm.len();
                             pcm.extend_from_slice(&bytes[skip as usize * BLOCK..]);
+                            scale(&mut pcm[from..], volume);
+                            levels.raise(&self.source, &pcm[from..]);
                         }
                         None => pcm.resize(pcm.len() + keep, 0),
                     }
@@ -353,7 +427,9 @@ impl Mixer {
             for input in &mut self.inputs {
                 let muted = match input.source {
                     AudioSource::Microphone(_) => mic_muted,
-                    AudioSource::System | AudioSource::App(_) => desktop_muted,
+                    AudioSource::System | AudioSource::App(_) | AudioSource::Program(_) => {
+                        desktop_muted
+                    }
                 };
                 input.poll(self.epoch, muted, levels);
             }
@@ -383,6 +459,17 @@ impl Mixer {
 }
 
 /// Sums 16-bit little-endian PCM streams of equal length into `out`, clipping at full scale.
+/// Changes how loud 16-bit samples are, clipping what no longer fits.
+fn scale(pcm: &mut [u8], volume: f32) {
+    if volume == 1.0 {
+        return;
+    }
+    for sample in pcm.as_chunks_mut::<2>().0 {
+        let scaled = i16::from_le_bytes(*sample) as f32 * volume;
+        *sample = (scaled.clamp(i16::MIN as f32, i16::MAX as f32) as i16).to_le_bytes();
+    }
+}
+
 fn mix<'a>(inputs: impl Iterator<Item = &'a [u8]>, out: &mut [u8]) {
     out.fill(0);
     for input in inputs {
@@ -446,6 +533,11 @@ impl Device {
             let (client, loopback) = match source {
                 AudioSource::System => (endpoint_client(eRender)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
                 AudioSource::App(pid) => (process_client(*pid)?, AUDCLNT_STREAMFLAGS_LOOPBACK),
+                AudioSource::Program(exe) => {
+                    let pid = source::program_root(exe)
+                        .ok_or_else(|| Error::new(E_FAIL, "the program isn't running"))?;
+                    (process_client(pid)?, AUDCLNT_STREAMFLAGS_LOOPBACK)
+                }
                 AudioSource::Microphone(None) => (endpoint_client(eCapture)?, 0),
                 AudioSource::Microphone(Some(id)) => (device_client(id)?, 0),
             };
@@ -712,6 +804,15 @@ mod tests {
         let mut out = vec![0xff; a.len()];
         mix([a.as_slice(), b.as_slice()].into_iter(), &mut out);
         assert_eq!(out, pcm(&[150, -150, i16::MAX, i16::MIN]));
+    }
+
+    #[test]
+    fn scale_changes_loudness_and_clips() {
+        let mut samples = pcm(&[1000, -1000, 30000]);
+        scale(&mut samples, 0.5);
+        assert_eq!(samples, pcm(&[500, -500, 15000]));
+        scale(&mut samples, 4.0);
+        assert_eq!(samples, pcm(&[2000, -2000, i16::MAX]));
     }
 
     #[test]

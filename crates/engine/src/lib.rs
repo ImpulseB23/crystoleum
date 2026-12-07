@@ -23,7 +23,7 @@ use windows::core::Result;
 use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
-pub use audio::{microphones, AudioLevels, AudioSource, Microphone};
+pub use audio::{audio_programs, microphones, AudioInput, AudioLevels, AudioSource, Microphone};
 pub use encoder::{codecs, Codec, RateControl};
 pub use pipeline::output_size;
 pub use session::Session;
@@ -50,7 +50,7 @@ pub struct CaptureOptions {
     pub cursor: bool,
     /// What to record sound from. `System` already contains every app, so combine `App` sources
     /// with each other and the microphone, not with `System`.
-    pub audio: Vec<AudioSource>,
+    pub audio: Vec<AudioInput>,
     pub audio_layout: AudioLayout,
     /// Live switch: while set, the microphone records silence.
     pub mic_muted: Arc<AtomicBool>,

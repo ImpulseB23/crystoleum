@@ -44,6 +44,12 @@ fn main() {
         .filter(|w| w[0] == "--app")
         .filter_map(|w| w[1].parse().ok().map(AudioSource::App))
         .collect();
+    // --program <file name> records one program by name, wherever it gets restarted.
+    let programs = args
+        .windows(2)
+        .filter(|w| w[0] == "--program")
+        .map(|w| AudioSource::Program(w[1].clone()));
+    let apps: Vec<AudioSource> = apps.into_iter().chain(programs).collect();
     let mut audio = if apps.is_empty() { vec![AudioSource::System] } else { apps };
     // --mic <id> picks a recording device from the `devices` example; the default otherwise.
     let mic = args.windows(2).find(|w| w[0] == "--mic").map(|w| w[1].clone());
@@ -59,7 +65,7 @@ fn main() {
         rate,
         stretch,
         cursor: true,
-        audio,
+        audio: audio.into_iter().map(Into::into).collect(),
         audio_layout: if has("--separate") { AudioLayout::Separate } else { AudioLayout::Mixed },
         frame: None,
         mic_muted: Default::default(),

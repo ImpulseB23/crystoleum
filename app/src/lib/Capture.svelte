@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    listAudioPrograms,
     listCodecs,
     listMicrophones,
     listSources,
@@ -50,6 +51,28 @@
   $effect(() => {
     listCodecs().then((list) => (codecs = list));
   });
+
+  // Programs that can be recorded one by one: those with sound now, and those already chosen.
+  let playing = $state<string[]>([]);
+  const loadPrograms = () => listAudioPrograms().then((list) => (playing = list), () => {});
+  $effect(() => {
+    if (settings.systemAudio && settings.audioMode === "apps") loadPrograms();
+  });
+  const programs = $derived(
+    [...new Set([...settings.audioApps.map((app) => app.exe), ...playing])].sort((a, b) => a.localeCompare(b)),
+  );
+  const chosen = (exe: string) => settings.audioApps.find((app) => app.exe === exe);
+
+  function toggleProgram(exe: string) {
+    const audioApps = chosen(exe)
+      ? settings.audioApps.filter((app) => app.exe !== exe)
+      : [...settings.audioApps, { exe, volume: 100 }];
+    set("audioApps", audioApps);
+  }
+
+  function programVolume(exe: string, volume: number) {
+    set("audioApps", settings.audioApps.map((app) => (app.exe === exe ? { ...app, volume } : app)));
+  }
 
   let microphones = $state<Microphone[]>([]);
   $effect(() => {
@@ -277,6 +300,44 @@
         onchange={(e) => set("systemAudio", e.currentTarget.checked)}
       />
     </label>
+    {#if settings.systemAudio && settings.source.kind !== "window"}
+      <div class="row device">
+        <span>Record</span>
+        <div class="choice" role="radiogroup" aria-label="Desktop audio from">
+          <button role="radio" aria-checked={settings.audioMode === "all"} disabled={recording} onclick={() => set("audioMode", "all")}>
+            Everything
+          </button>
+          <button role="radio" aria-checked={settings.audioMode === "apps"} disabled={recording} onclick={() => set("audioMode", "apps")}>
+            Chosen apps
+          </button>
+        </div>
+      </div>
+      {#if settings.audioMode === "all"}
+        <label class="row device">
+          <span>Volume</span>
+          <span class="volume">
+            <input type="range" min="0" max="200" step="5" value={settings.desktopVolume} disabled={recording} onchange={(e) => set("desktopVolume", Number(e.currentTarget.value))} />
+            <span class="numeric">{settings.desktopVolume}%</span>
+          </span>
+        </label>
+      {:else}
+        {#each programs as exe (exe)}
+          {@const app = chosen(exe)}
+          <div class="row device">
+            <label class="program">
+              <input type="checkbox" checked={!!app} disabled={recording} onchange={() => toggleProgram(exe)} />
+              {exe.replace(/.exe$/i, "")}
+            </label>
+            {#if app}
+              <span class="volume">
+                <input type="range" min="0" max="200" step="5" value={app.volume} aria-label="{exe} volume" disabled={recording} onchange={(e) => programVolume(exe, Number(e.currentTarget.value))} />
+                <span class="numeric">{app.volume}%</span>
+              </span>
+            {/if}
+          </div>
+        {/each}
+      {/if}
+    {/if}
     <label class="row">
       <span>Microphone</span>
       <input
@@ -288,6 +349,13 @@
       />
     </label>
     {#if settings.microphone}
+      <label class="row device">
+        <span>Volume</span>
+        <span class="volume">
+          <input type="range" min="0" max="200" step="5" value={settings.micVolume} disabled={recording} onchange={(e) => set("micVolume", Number(e.currentTarget.value))} />
+          <span class="numeric">{settings.micVolume}%</span>
+        </span>
+      </label>
       {#each microphones as mic (mic.id)}
         <label class="row device">
           <span>{mic.name}{#if mic.default}<small>Default</small>{/if}</span>
@@ -321,10 +389,29 @@
     padding-left: 1.25rem;
     font-size: var(--step--1);
   }
-  .device input {
+  .device input[type="checkbox"] {
     width: 1rem;
     height: 1rem;
     accent-color: var(--amber);
+  }
+  .program {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .volume {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--dim);
+  }
+  .volume input {
+    width: 9rem;
+    accent-color: var(--amber);
+  }
+  .volume span {
+    width: 2.8rem;
+    text-align: right;
   }
   .presets {
     display: grid;

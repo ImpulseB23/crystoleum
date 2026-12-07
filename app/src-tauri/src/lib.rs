@@ -438,6 +438,12 @@ fn list_codecs() -> Vec<settings::Codec> {
         .collect()
 }
 
+/// Programs that have sound right now or had it earlier, for choosing which ones to record.
+#[tauri::command(async)]
+fn list_audio_programs() -> Result<Vec<String>, String> {
+    iterum_engine::audio_programs().map_err(|e| e.message())
+}
+
 #[tauri::command(async)]
 fn list_games() -> Vec<String> {
     games::installed()
@@ -603,6 +609,7 @@ pub fn run() {
             list_sources,
             list_microphones,
             list_games,
+            list_audio_programs,
             list_codecs,
             audio_levels,
             clips::list_clips,

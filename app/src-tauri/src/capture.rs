@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iterum_engine::{
-    AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo, Session,
+    AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo, Session,
     WindowInfo,
 };
 use serde::Serialize;
@@ -13,7 +13,7 @@ use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::games::{Library, Running};
-use crate::settings::{Settings, Source};
+use crate::settings::{AudioMode, Settings, Source};
 
 /// Owns the capture session and decides when one needs to exist: while instant replay is on, or
 /// for as long as a recording runs.
@@ -634,17 +634,34 @@ impl Capture {
             .map_err(StartError::Waiting)?;
         let video = settings.video(found.size);
 
+        let input = |source, percent: u8| AudioInput {
+            source,
+            volume: percent as f32 / 100.0,
+        };
         let mut audio = Vec::new();
         if settings.system_audio {
-            // With a window as the source, only that program's sound belongs in the clip.
-            audio.push(found.pid.map_or(AudioSource::System, AudioSource::App));
+            match (found.pid, settings.audio_mode) {
+                // With a window as the source, only that program's sound belongs in the clip.
+                (Some(pid), _) => audio.push(input(AudioSource::App(pid), settings.desktop_volume)),
+                (None, AudioMode::All) => {
+                    audio.push(input(AudioSource::System, settings.desktop_volume));
+                }
+                (None, AudioMode::Apps) => audio.extend(
+                    settings
+                        .audio_apps
+                        .iter()
+                        .map(|app| input(AudioSource::Program(app.exe.clone()), app.volume)),
+                ),
+            }
         }
         if settings.microphone {
             if settings.microphones.is_empty() {
-                audio.push(AudioSource::Microphone(None));
+                audio.push(input(AudioSource::Microphone(None), settings.mic_volume));
             }
             let chosen = settings.microphones.iter().cloned();
-            audio.extend(chosen.map(|id| AudioSource::Microphone(Some(id))));
+            audio.extend(
+                chosen.map(|id| input(AudioSource::Microphone(Some(id)), settings.mic_volume)),
+            );
         }
         // A setting carried over from another computer may name a codec this one can't encode.
         let codec = Some(settings.codec.engine())

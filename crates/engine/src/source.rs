@@ -328,6 +328,39 @@ unsafe fn describe(hwnd: HWND, monitors: &[Monitor], foreground: HWND) -> Option
     }
 }
 
+/// The process to capture for a program named by its file name: the one the others of that
+/// name were started by, since apps like Discord and browsers run as a tree of processes.
+pub(crate) fn program_root(exe: &str) -> Option<u32> {
+    let mut same: Vec<(u32, u32)> = Vec::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more.is_ok() {
+            let length = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
+            if name.eq_ignore_ascii_case(exe) {
+                same.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            }
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    same.iter()
+        .find(|(_, parent)| !same.iter().any(|(pid, _)| pid == parent))
+        .or(same.first())
+        .map(|(pid, _)| *pid)
+}
+
+/// File name of the program behind a process id.
+pub(crate) fn program_name(pid: u32) -> Option<String> {
+    let path = process_path(pid)?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
 /// Full paths of the programs that are running, as far as Windows lets us see them.
 pub fn programs() -> Vec<PathBuf> {
     let mut paths = Vec::new();
