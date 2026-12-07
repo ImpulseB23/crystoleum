@@ -365,7 +365,7 @@
       <TrimIcon size={16} />Trim
     </button>
     <button class="action" disabled={!trimmed || saving !== null} title="Remove the selection" onclick={() => save(true)}>
-      <CutIcon size={16} />Cut out
+      <CutIcon size={16} />Cut
     </button>
     <button
       class="action primary"

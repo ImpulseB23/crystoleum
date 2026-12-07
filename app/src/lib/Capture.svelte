@@ -348,20 +348,20 @@
           </span>
         </label>
         <div class="row device">
-          <span>Never record</span>
+          <span>Muted apps</span>
           <span class="blocked">
             {#each settings.audioBlocked as exe (exe)}
               <button
                 class="chip"
                 disabled={recording}
-                title="Record {appName(exe)} again"
+                title="Unmute {appName(exe)}"
                 onclick={() => set("audioBlocked", settings.audioBlocked.filter((blocked) => blocked !== exe))}
               >
                 {appName(exe)}<RemoveIcon size={13} />
               </button>
             {/each}
             <select
-              aria-label="Never record an app"
+              aria-label="Mute an app"
               value=""
               disabled={recording}
               onfocus={loadPrograms}
@@ -370,7 +370,7 @@
                 e.currentTarget.value = "";
               }}
             >
-              <option value="">Add app</option>
+              <option value="">Mute app</option>
               {#each blockable as exe (exe)}
                 <option value={exe}>{appName(exe)}</option>
               {/each}
