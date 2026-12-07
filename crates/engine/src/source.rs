@@ -190,14 +190,16 @@ unsafe fn describe(hwnd: HWND, monitors: &[Monitor], foreground: HWND) -> Option
             return None;
         }
 
-        let mut title = [0u16; 256];
-        let length = GetWindowTextW(hwnd, &mut title);
-        if length == 0 {
-            return None;
-        }
+        // Our own windows are skipped before asking for a title: for a window of this process
+        // that sends a message to its thread, which deadlocks if that thread is waiting on us.
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == GetCurrentProcessId() {
+            return None;
+        }
+        let mut title = [0u16; 256];
+        let length = GetWindowTextW(hwnd, &mut title);
+        if length == 0 {
             return None;
         }
 

@@ -273,7 +273,9 @@ fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
-#[tauri::command]
+// Off the main thread: the capture lock is held for as long as a session takes to start or stop,
+// and the window must stay responsive meanwhile.
+#[tauri::command(async)]
 fn get_state(app: AppHandle) -> Snapshot {
     snapshot(&app)
 }
