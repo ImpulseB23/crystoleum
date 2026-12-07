@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -30,6 +30,8 @@ struct State {
     recording: Option<Recording>,
     /// A write error ends the recording; it's reported when the recording is stopped.
     recording_error: Option<Error>,
+    /// Time of the latest packet that arrived while desktop audio was muted.
+    last_muted: Option<i64>,
 }
 
 struct Recording {
@@ -41,6 +43,10 @@ struct Recording {
     hold: Option<Hold>,
     /// Packets from before this moment belong to a pause and are left out.
     from: i64,
+    /// The sound as it would be with nothing muted, written beside the recording, and where.
+    kept: Option<(Mp4Writer, PathBuf)>,
+    /// Desktop audio has been muted at some point in the recording.
+    muted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,9 +75,11 @@ impl Session {
             ring: Ring::new(buffer_dir, replay, replay_max_bytes)?,
             recording: None,
             recording_error: None,
+            last_muted: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let mic_muted = opts.mic_muted.clone();
+        let desktop_muted = opts.desktop_muted.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 
         let worker = thread::Builder::new()
@@ -95,8 +103,12 @@ impl Session {
                         if state.ring.formats.is_none() {
                             state.ring.formats = Some(formats.clone());
                         }
+                        let muted = desktop_muted.load(Ordering::Relaxed);
+                        if muted {
+                            state.last_muted = Some(packet.time);
+                        }
                         if let Some(recording) = &mut state.recording
-                            && let Err(e) = recording.write(&packet)
+                            && let Err(e) = recording.write(&packet, muted)
                         {
                             state.recording = None;
                             state.recording_error = Some(e);
@@ -140,23 +152,47 @@ impl Session {
 
     /// Writes what's currently buffered to `path` and returns the clip length. Capture keeps
     /// running while the file is written.
-    pub fn save_replay(&self, path: &Path) -> Result<Duration> {
-        let clip = lock(&self.state)
-            .ring
-            .snapshot()
-            .ok_or_else(|| Error::new(E_FAIL, "replay buffer is empty"))?;
+    ///
+    /// If desktop audio was muted during any of it and the session keeps muted sound, the sound
+    /// as it would have been is written to `kept` as well. Returns whether it was.
+    pub fn save_replay(&self, path: &Path, kept: Option<&Path>) -> Result<(Duration, bool)> {
+        let (clip, muted) = {
+            let state = lock(&self.state);
+            let clip = state
+                .ring
+                .snapshot()
+                .ok_or_else(|| Error::new(E_FAIL, "replay buffer is empty"))?;
+            let muted = state.last_muted.is_some_and(|at| at >= clip.base);
+            (clip, muted)
+        };
 
         let writer = Mp4Writer::create(path, &clip.formats)?;
+        let kept = match kept.filter(|_| muted) {
+            Some(path) => Mp4Writer::kept(path, &clip.formats)?,
+            None => None,
+        };
         for packet in &clip.packets {
-            writer.write(&packet.load()?, clip.base)?;
+            let packet = packet.load()?;
+            writer.write(&packet, clip.base)?;
+            if let Some(kept) = &kept {
+                kept.write(&packet, clip.base)?;
+            }
         }
         writer.finish()?;
-        Ok(ticks(clip.end - clip.base))
+        let has_kept = kept.is_some();
+        if let Some(kept) = kept {
+            kept.finish()?;
+        }
+        Ok((ticks(clip.end - clip.base), has_kept))
     }
 
     /// Starts writing to `path`. The file begins at the most recent keyframe, so up to a second
     /// from before the call is included rather than anything after it being lost.
-    pub fn start_recording(&self, path: &Path) -> Result<()> {
+    ///
+    /// With `kept` given and a session that keeps muted sound, the sound as it would be with
+    /// nothing muted is written there alongside, and thrown away at the end if desktop audio
+    /// was never muted.
+    pub fn start_recording(&self, path: &Path, kept: Option<&Path>) -> Result<()> {
         let mut state = lock(&self.state);
         if state.recording.is_some() {
             return Err(Error::new(E_FAIL, "already recording"));
@@ -171,17 +207,24 @@ impl Session {
             end: clip.base,
             hold: None,
             from: clip.base,
+            kept: match kept {
+                Some(path) => Mp4Writer::kept(path, &clip.formats)?.map(|w| (w, path.to_path_buf())),
+                None => None,
+            },
+            muted: false,
         };
+        let muted = state.last_muted.is_some_and(|at| at >= clip.base);
         for packet in &clip.packets {
-            recording.write(&packet.load()?)?;
+            recording.write(&packet.load()?, muted)?;
         }
         state.recording_error = None;
         state.recording = Some(recording);
         Ok(())
     }
 
-    /// Finishes the file and returns its length, or `None` if nothing was being recorded.
-    pub fn stop_recording(&self) -> Result<Option<Duration>> {
+    /// Finishes the file and returns its length and whether muted sound was kept for it, or
+    /// `None` if nothing was being recorded.
+    pub fn stop_recording(&self) -> Result<Option<(Duration, bool)>> {
         let (recording, error) = {
             let mut state = lock(&self.state);
             (state.recording.take(), state.recording_error.take())
@@ -194,7 +237,15 @@ impl Session {
         };
         let length = ticks(recording.end - recording.base);
         recording.writer.finish()?;
-        Ok(Some(length))
+        let mut has_kept = false;
+        if let Some((writer, path)) = recording.kept {
+            writer.finish()?;
+            has_kept = recording.muted;
+            if !has_kept {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        Ok(Some((length, has_kept)))
     }
 
     /// Stops writing to the recording without ending it. Returns false if nothing is being
@@ -288,7 +339,7 @@ impl Drop for Session {
 }
 
 impl Recording {
-    fn write(&mut self, packet: &Packet) -> Result<()> {
+    fn write(&mut self, packet: &Packet, muted: bool) -> Result<()> {
         // Sound from before the pause can arrive after it; that still belongs in the file.
         let before_pause = packet.track != Track::Video && packet.time < self.end;
         match self.hold {
@@ -308,6 +359,10 @@ impl Recording {
         }
         if packet.track == Track::Video {
             self.end = packet.time + packet.duration;
+        }
+        self.muted |= muted;
+        if let Some((kept, _)) = &self.kept {
+            kept.write(packet, self.base)?;
         }
         self.writer.write(packet, self.base)
     }

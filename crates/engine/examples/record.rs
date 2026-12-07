@@ -79,6 +79,7 @@ fn main() {
         frame: None,
         mic_muted: Default::default(),
         desktop_muted: Default::default(),
+        keep_muted: false,
         levels: Default::default(),
     };
     let stop = AtomicBool::new(false);

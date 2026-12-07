@@ -18,6 +18,7 @@ const QUIT: u32 = WM_APP + 1;
 const MUTE: u32 = WM_APP + 2;
 const RECORD: u32 = WM_APP + 3;
 const PAUSE: u32 = WM_APP + 4;
+const DESKTOP: u32 = WM_APP + 5;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +26,7 @@ fn main() {
     let seconds: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30);
     std::fs::create_dir_all(&dir).expect("create clips dir");
 
+    let desktop_muted = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
     let opts = CaptureOptions {
         target: CaptureTarget::Monitor(0),
         codec: iterum_engine::Codec::H264,
@@ -38,7 +40,8 @@ fn main() {
         audio_layout: AudioLayout::Mixed,
         frame: None,
         mic_muted: Default::default(),
-        desktop_muted: Default::default(),
+        desktop_muted: desktop_muted.clone(),
+        keep_muted: true,
         levels: Default::default(),
     };
     let buffer = std::env::temp_dir().join("iterum-example");
@@ -67,6 +70,7 @@ fn main() {
                 Ok("m") => MUTE,
                 Ok("r") => RECORD,
                 Ok("p") => PAUSE,
+                Ok("d") => DESKTOP,
                 Ok("q") | Err(_) => QUIT,
                 Ok(_) => continue,
             };
@@ -88,6 +92,10 @@ fn main() {
                 println!("mic {}", if muted { "muted" } else { "live" });
             }
             RECORD => record(&replay, &dir),
+            DESKTOP => {
+                let muted = !desktop_muted.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                println!("desktop audio {}", if muted { "muted" } else { "live" });
+            }
             PAUSE => match replay.recorded() {
                 Some((_, true)) => replay.resume_recording(),
                 Some((_, false)) => {
@@ -112,8 +120,8 @@ fn save(replay: &Session, dir: &Path) {
         .expect("clock before 1970")
         .as_millis();
     let path = dir.join(format!("clip-{stamp}.mp4"));
-    match replay.save_replay(&path) {
-        Ok(length) => println!("saved {:.1}s to {}", length.as_secs_f64(), path.display()),
+    match replay.save_replay(&path, Some(&path.with_extension("kept.mp4"))) {
+        Ok((length, kept)) => println!("saved {:.1}s to {}, kept sound: {kept}", length.as_secs_f64(), path.display()),
         Err(e) => eprintln!("save failed: {e}"),
     }
 }
@@ -122,7 +130,10 @@ fn record(session: &Session, dir: &Path) {
     let result = if session.is_recording() {
         session
             .stop_recording()
-            .map(|length| format!("recorded {:.1}s", length.unwrap_or_default().as_secs_f64()))
+            .map(|done| {
+                let (length, kept) = done.unwrap_or_default();
+                format!("recorded {:.1}s, kept sound: {kept}", length.as_secs_f64())
+            })
     } else {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -130,7 +141,7 @@ fn record(session: &Session, dir: &Path) {
             .as_millis();
         let path = dir.join(format!("recording-{stamp}.mp4"));
         session
-            .start_recording(&path)
+            .start_recording(&path, Some(&path.with_extension("kept.mp4")))
             .map(|()| format!("recording to {}", path.display()))
     };
     match result {

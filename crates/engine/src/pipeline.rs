@@ -12,7 +12,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-use crate::audio::{AudioFormat, AudioInput, AudioTrack};
+use crate::audio::{AudioFormat, AudioInput, AudioSource, AudioTrack};
 use crate::capture::ScreenCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
@@ -52,6 +52,9 @@ pub struct VideoFormat {
 pub struct Formats {
     pub video: VideoFormat,
     pub audio: Vec<AudioFormat>,
+    /// Which of the audio tracks, if any, holds the sound as it would be with nothing muted.
+    /// It never goes into a clip; it's what muted sound is recovered from.
+    pub kept: Option<usize>,
 }
 
 /// The moment a session starts. Video frames and audio packets are both timestamped against it,
@@ -96,6 +99,7 @@ fn qpc_now() -> i64 {
 pub struct Pipeline {
     audio: Vec<AudioTrack>,
     audio_notes: Vec<String>,
+    kept: Option<usize>,
     epoch: Epoch,
     capture: ScreenCapture,
     converter: Converter,
@@ -157,9 +161,25 @@ impl Pipeline {
             audio_notes.push(track.notes.join(" + "));
             audio.push(track);
         }
+        // The same mix again, deaf to the desktop mute, for recovering muted sound later.
+        let kept = (opts.keep_muted
+            && opts.audio_layout == AudioLayout::Mixed
+            && opts.audio.iter().any(|input| !matches!(input.source, AudioSource::Microphone(_))))
+        .then_some(audio.len());
+        if let Some(index) = kept {
+            audio.push(AudioTrack::start(
+                opts.audio.clone(),
+                Track::Audio(index),
+                epoch,
+                opts.mic_muted.clone(),
+                Arc::default(),
+                Arc::default(),
+            )?);
+        }
 
         Ok(Self {
             audio,
+            kept,
             audio_notes,
             epoch,
             capture,
@@ -228,6 +248,7 @@ impl Pipeline {
                                 let f = formats.insert(Formats {
                                     video: self.video_format(&packet)?,
                                     audio: self.audio.iter().map(|t| t.format.clone()).collect(),
+                                    kept: self.kept,
                                 });
                                 for packet in early.drain(..) {
                                     sink(f, packet)?;

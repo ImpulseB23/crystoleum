@@ -21,12 +21,31 @@ use crate::pipeline::{Formats, Packet, Track, VideoFormat};
 /// passthrough). Each audio source becomes its own track.
 pub struct Mp4Writer {
     writer: IMFSinkWriter,
-    video: u32,
-    audio: Vec<u32>,
+    /// The stream each track goes to, or `None` for a track this file leaves out.
+    video: Option<u32>,
+    audio: Vec<Option<u32>>,
 }
 
 impl Mp4Writer {
+    /// A clip: the video and every audio track except the kept one.
     pub fn create(path: &Path, formats: &Formats) -> Result<Self> {
+        Self::with_tracks(path, formats, true, |index| Some(index) != formats.kept)
+    }
+
+    /// The kept track on its own, as a sound-only file, if the session has one.
+    pub fn kept(path: &Path, formats: &Formats) -> Result<Option<Self>> {
+        formats
+            .kept
+            .map(|kept| Self::with_tracks(path, formats, false, |index| index == kept))
+            .transpose()
+    }
+
+    fn with_tracks(
+        path: &Path,
+        formats: &Formats,
+        video: bool,
+        wanted: impl Fn(usize) -> bool,
+    ) -> Result<Self> {
         let mut attrs: Option<IMFAttributes> = None;
         unsafe { MFCreateAttributes(&mut attrs, 2)? };
         let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
@@ -44,11 +63,12 @@ impl Mp4Writer {
             writer.SetInputMediaType(stream, &media_type, None)?;
             Ok::<_, windows::core::Error>(stream)
         };
-        let video = add(video_type(&formats.video)?)?;
+        let video = video.then(|| add(video_type(&formats.video)?)).transpose()?;
         let audio = formats
             .audio
             .iter()
-            .map(|f| add(audio_type(f)?))
+            .enumerate()
+            .map(|(index, format)| wanted(index).then(|| add(audio_type(format)?)).transpose())
             .collect::<Result<_>>()?;
         unsafe { writer.BeginWriting()? };
         Ok(Self {
@@ -59,14 +79,15 @@ impl Mp4Writer {
     }
 
     /// Writes `packet` with its timestamp shifted back by `base`, so a file starts at zero no
-    /// matter when in the session it was cut. Packets from before `base` are skipped.
+    /// matter when in the session it was cut. Packets from before `base`, and those of tracks
+    /// this file leaves out, are skipped.
     pub fn write(&self, packet: &Packet, base: i64) -> Result<()> {
-        if packet.time < base {
-            return Ok(());
-        }
         let stream = match packet.track {
             Track::Video => self.video,
             Track::Audio(i) => self.audio[i],
+        };
+        let Some(stream) = stream.filter(|_| packet.time >= base) else {
+            return Ok(());
         };
         let sample = memory_sample(&packet.data, packet.time - base, packet.duration)?;
         unsafe {

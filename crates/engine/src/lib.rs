@@ -7,6 +7,7 @@ mod mux;
 mod pipeline;
 mod poster;
 mod preview;
+mod remux;
 mod ring;
 mod screenshot;
 mod session;
@@ -32,6 +33,7 @@ pub use source::{programs, monitors, window_exists, windows, CaptureTarget, Moni
 pub use poster::{poster, Candidate};
 pub use preview::Preview;
 pub use screenshot::screenshot;
+pub use remux::replace_audio;
 pub use share::{join, Part, plan_share, share, Compression, ShareOptions, SharePlan};
 
 #[derive(Clone)]
@@ -61,6 +63,9 @@ pub struct CaptureOptions {
     pub mic_muted: Arc<AtomicBool>,
     /// Live switch: while set, system and app audio record silence.
     pub desktop_muted: Arc<AtomicBool>,
+    /// Keep recording desktop sound to a hidden track while it's muted, so that it can be put
+    /// back into a clip afterwards. Only with all sources mixed into one track.
+    pub keep_muted: bool,
     /// Where the session reports how loud its audio sources are.
     pub levels: Arc<AudioLevels>,
 }
