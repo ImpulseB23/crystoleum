@@ -138,6 +138,14 @@
 
   // A shortcut is only advertised if it actually registered.
   const saveKeyError = $derived(app?.hotkeyErrors.find((e) => e.action === "saveReplay"));
+  const played = $derived.by(() => {
+    const latest: Record<string, number> = {};
+    for (const clip of clips) {
+      if (clip.game) latest[clip.game] = Math.max(latest[clip.game] ?? 0, clip.modified);
+    }
+    return latest;
+  });
+
   // The shortcuts that work, for the clips page to show while it has nothing else to.
   const shortcuts = $derived.by(() => {
     if (!app) return [];
@@ -439,7 +447,7 @@
             </div>
           {/if}
           {#if settings.systemAudio}
-            <div class="line" class:muted={status.desktopMuted}>
+            <div class="line" class:muted={status.desktopMuted} title="Desktop audio">
               {#if status.desktopMuted}
                 <VolumeOffIcon size={16} />
                 <div class="stack">
@@ -455,7 +463,7 @@
             </div>
           {/if}
           {#if settings.microphone}
-            <div class="line quiet">
+            <div class="line quiet" title="Microphone">
               {#if status.micMuted}
                 <MicOffIcon size={16} />
                 <span>Microphone muted</span>
@@ -509,7 +517,7 @@
         {:else if view === "capture"}
           <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
         {:else if view === "games" && settings.gameFeatures}
-          <Games {settings} running={status.game} onchange={change} />
+          <Games {settings} running={status.game} {played} onchange={change} />
         {:else}
           <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} onreset={reset} />
         {/if}

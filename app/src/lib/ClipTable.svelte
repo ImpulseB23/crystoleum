@@ -6,6 +6,8 @@
   let { clips }: { clips: Clip[] } = $props();
 
   type Column = "name" | "game" | "date" | "kind" | "length" | "size";
+  /** The clip whose menu a right-click opened. */
+  let menu = $state<string | null>(null);
   let sort = $state<{ column: Column; descending: boolean }>({ column: "date", descending: true });
 
   const hasGames = $derived(clips.some((c) => c.game));
@@ -87,7 +89,13 @@
   </thead>
   <tbody>
     {#each sorted as clip (clip.path)}
-      <tr use:lazyLength={clip}>
+      <tr
+        use:lazyLength={clip}
+        oncontextmenu={(event) => {
+          event.preventDefault();
+          menu = clip.path;
+        }}
+      >
         <td class="name">
           <button
             draggable="true"
@@ -106,7 +114,9 @@
         <td>{kindOf(clip)}</td>
         <td class="numeric right">{durations[clip.path] === undefined ? "" : clock(durations[clip.path])}</td>
         <td class="numeric right">{fileSize(clip.bytes)}</td>
-        <td class="tools"><ClipActions {clip} /></td>
+        <td class="tools">
+          <ClipActions {clip} bind:open={() => menu === clip.path, (open) => (menu = open ? clip.path : null)} />
+        </td>
       </tr>
     {/each}
   </tbody>

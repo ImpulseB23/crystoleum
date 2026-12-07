@@ -16,9 +16,11 @@
     settings: Settings;
     /** The game that's open right now, if any. */
     running: string | null;
+    /** When each game last had a clip saved, by name. */
+    played: Record<string, number>;
     onchange: (settings: Settings) => void;
   }
-  let { settings, running, onchange }: Props = $props();
+  let { settings, running, played, onchange }: Props = $props();
 
   let installed = $state<string[] | null>(null);
   let query = $state("");
@@ -59,12 +61,17 @@
   const names = $derived(
 [...new Set([...(installed ?? []), ...added.keys(), ...Object.keys(settings.gameRules)])].sort((a, b) => a.localeCompare(b)),
   );
-  // Games with something set come first: they're the ones being managed.
-  const managed = (name: string) => name in settings.gameRules || added.has(name) || name === running;
+  // The running game first, then the ones with something set, then the most recently played.
+  const managed = (name: string) => name in settings.gameRules || added.has(name);
   const shown = $derived(
     names
       .filter((name) => name.toLowerCase().includes(query.trim().toLowerCase()))
-      .sort((a, b) => Number(managed(b)) - Number(managed(a))),
+      .sort(
+        (a, b) =>
+          Number(b === running) - Number(a === running) ||
+          Number(managed(b)) - Number(managed(a)) ||
+          (played[b] ?? 0) - (played[a] ?? 0),
+      ),
   );
 
   function set<K extends keyof GameRule>(name: string, key: K, value: GameRule[K]) {
@@ -110,14 +117,16 @@
 
       <label class="row">
         <span>Instant replay</span>
-        <input
-          type="checkbox"
-          role="switch"
-          title={settings.replayEnabled ? "On for everything" : undefined}
-          checked={settings.replayEnabled || rule?.replay}
-          disabled={settings.replayEnabled}
-          onchange={(e) => set(name, "replay", e.currentTarget.checked)}
-        />
+        {#if settings.replayEnabled}
+          <span class="always">On</span>
+        {:else}
+          <input
+            type="checkbox"
+            role="switch"
+            checked={rule?.replay}
+            onchange={(e) => set(name, "replay", e.currentTarget.checked)}
+          />
+        {/if}
       </label>
 
       <div class="row">
@@ -202,15 +211,17 @@
                 {#if name === running}<small class="live">Running</small>{/if}
               </td>
               <td>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="Instant replay for {name}"
-                  title={settings.replayEnabled ? "On for everything" : undefined}
-                  checked={settings.replayEnabled || rule?.replay}
-                  disabled={settings.replayEnabled}
-                  onchange={(e) => set(name, "replay", e.currentTarget.checked)}
-                />
+                {#if settings.replayEnabled}
+                  <span class="always">On</span>
+                {:else}
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label="Instant replay for {name}"
+                    checked={rule?.replay}
+                    onchange={(e) => set(name, "replay", e.currentTarget.checked)}
+                  />
+                {/if}
               </td>
               <td>
                 <button class="summary" onclick={() => (open_game = name)}>
@@ -234,6 +245,9 @@
 </div>
 
 <style>
+  .always {
+    color: var(--dim);
+  }
   .top {
     display: flex;
     align-items: center;

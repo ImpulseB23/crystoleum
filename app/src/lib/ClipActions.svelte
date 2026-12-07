@@ -14,10 +14,11 @@
     clip: Clip;
     /** Sits on top of a thumbnail instead of in a row of text. */
     overlay?: boolean;
+    /** The menu is showing. A right-click on the clip opens it from outside. */
+    open?: boolean;
   }
-  let { clip, overlay = false }: Props = $props();
+  let { clip, overlay = false, open = $bindable(false) }: Props = $props();
 
-  let open = $state(false);
   let root: HTMLElement;
 
   function pick(action: () => void) {

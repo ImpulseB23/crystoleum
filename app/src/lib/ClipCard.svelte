@@ -4,7 +4,7 @@
   import ClipActions from "./ClipActions.svelte";
   import GameIcon from "./GameIcon.svelte";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
-  import { clipThumbnail, clipUrl, clock, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
+  import { clipThumbnail, clipUrl, clock, deleteClip, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
   import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
 
   interface Props {
@@ -21,6 +21,17 @@
   let hover: ReturnType<typeof setTimeout> | undefined;
 
   const picked = $derived(selected.has(clip.path));
+  let menu = $state(false);
+
+  async function remove(event: KeyboardEvent) {
+    if (event.key !== "Delete" || selected.size) return;
+    try {
+      await deleteClip(clip.path);
+      library.version++;
+    } catch (error) {
+      library.failure = String(error);
+    }
+  }
 
   function pick() {
     if (picked) selected.delete(clip.path);
@@ -61,7 +72,18 @@
   });
 </script>
 
-<article bind:this={element} class:row class:picked class:selecting={selected.size > 0}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<article
+  bind:this={element}
+  class:row
+  class:picked
+  class:selecting={selected.size > 0}
+  oncontextmenu={(event) => {
+    event.preventDefault();
+    menu = true;
+  }}
+  onkeydown={remove}
+>
   <button
     class="frame"
     draggable="true"
@@ -100,7 +122,7 @@
     {/if}
     <span class="size numeric">{fileSize(clip.bytes)}</span>
   </div>
-  <div class="tools"><ClipActions {clip} overlay={!row} /></div>
+  <div class="tools"><ClipActions {clip} overlay={!row} bind:open={menu} /></div>
   <div class="marks">
     <button class="mark" class:on={clip.favourite} aria-pressed={clip.favourite} aria-label="Favourite" title="Favourite" onclick={star}>
       <StarIcon size={15} fill={clip.favourite ? "currentColor" : "none"} />

@@ -135,6 +135,13 @@
   ];
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (event.key === "Delete" && selected.size && !player.clip && !typing) deleteSelected();
+  }}
+/>
+
 <ShareDialog />
 <CompressDialog />
 <RenameDialog />
