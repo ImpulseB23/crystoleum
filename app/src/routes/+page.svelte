@@ -376,7 +376,7 @@
                 <VolumeOffIcon size={16} />
                 <div class="stack">
                   <span>Desktop audio muted</span>
-                  {#if settings.keepMutedHours && !settings.separateTracks}
+                  {#if settings.keepMutedHours}
                     <small>Kept for {settings.keepMutedHours === 1 ? "1 hour" : settings.keepMutedHours === 168 ? "7 days" : `${settings.keepMutedHours} hours`}</small>
                   {/if}
                 </div>

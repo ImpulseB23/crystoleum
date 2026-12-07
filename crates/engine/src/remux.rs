@@ -26,22 +26,20 @@ struct Stream {
 }
 
 impl Stream {
-    /// Opens the first stream of `kind` in `path` and adds a matching stream to `writer`.
-    unsafe fn open(path: &Path, kind: windows::core::GUID, writer: &IMFSinkWriter) -> Result<Self> {
+    /// Opens the `nth` stream of `kind` in `path` and adds a matching stream to `writer`.
+    unsafe fn open(
+        path: &Path,
+        kind: windows::core::GUID,
+        nth: usize,
+        writer: &IMFSinkWriter,
+    ) -> Result<Self> {
         unsafe {
             let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None)?;
-            let mut found = None;
-            for index in 0.. {
-                let Ok(native) = reader.GetNativeMediaType(index, 0) else {
-                    break;
-                };
-                if native.GetGUID(&MF_MT_MAJOR_TYPE)? == kind {
-                    found = Some((index, native));
-                    break;
-                }
-            }
-            let (index, native) =
-                found.ok_or_else(|| Error::new(E_FAIL, "the file has no such track"))?;
+            let (index, native) = (0..)
+                .map_while(|index| reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)))
+                .filter(|(_, native)| native.GetGUID(&MF_MT_MAJOR_TYPE) == Ok(kind))
+                .nth(nth)
+                .ok_or_else(|| Error::new(E_FAIL, "the file has no such track"))?;
             reader.SetStreamSelection(ALL_STREAMS, false)?;
             reader.SetStreamSelection(index, true)?;
             // The same type in and out: the samples pass through as they are.
@@ -80,8 +78,8 @@ impl Stream {
     }
 }
 
-/// Writes `video` to `dst` with the sound from `audio` in place of its own. Neither is
-/// re-encoded, so the picture is exactly what it was.
+/// Writes `video` to `dst` with the sound tracks of `audio`, all of them, in place of its own.
+/// Neither is re-encoded, so the picture is exactly what it was.
 pub fn replace_audio(video: &Path, audio: &Path, dst: &Path) -> Result<()> {
     let _runtime = Runtime::start()?;
     unsafe {
@@ -91,10 +89,13 @@ pub fn replace_audio(video: &Path, audio: &Path, dst: &Path) -> Result<()> {
         attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
         let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
 
-        let mut streams = [
-            Stream::open(video, MFMediaType_Video, &writer)?,
-            Stream::open(audio, MFMediaType_Audio, &writer)?,
-        ];
+        let mut streams = vec![Stream::open(video, MFMediaType_Video, 0, &writer)?];
+        while let Ok(stream) = Stream::open(audio, MFMediaType_Audio, streams.len() - 1, &writer) {
+            streams.push(stream);
+        }
+        if streams.len() < 2 {
+            return Err(Error::new(E_FAIL, "there is no sound to put in"));
+        }
         writer.BeginWriting()?;
         for stream in &mut streams {
             stream.advance()?;

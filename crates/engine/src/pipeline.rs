@@ -52,9 +52,27 @@ pub struct VideoFormat {
 pub struct Formats {
     pub video: VideoFormat,
     pub audio: Vec<AudioFormat>,
-    /// Which of the audio tracks, if any, holds the sound as it would be with nothing muted.
-    /// It never goes into a clip; it's what muted sound is recovered from.
-    pub kept: Option<usize>,
+    /// Audio tracks that have a twin holding the same sound as it would be with nothing muted,
+    /// as (track, twin). Twins never go into a clip; they're what muted sound is recovered from.
+    pub kept: Vec<(usize, usize)>,
+}
+
+impl Formats {
+    /// The audio tracks a clip has, in order: all but the twins.
+    pub fn clip_tracks(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.audio.len()).filter(|index| !self.kept.iter().any(|(_, twin)| twin == index))
+    }
+
+    /// For each of a clip's tracks, the track holding its sound with nothing muted: its twin,
+    /// or itself if it has none.
+    pub fn unmuted_tracks(&self) -> impl Iterator<Item = usize> + '_ {
+        self.clip_tracks().map(|index| {
+            self.kept
+                .iter()
+                .find(|(track, _)| *track == index)
+                .map_or(index, |(_, twin)| *twin)
+        })
+    }
 }
 
 /// The moment a session starts. Video frames and audio packets are both timestamped against it,
@@ -99,7 +117,7 @@ fn qpc_now() -> i64 {
 pub struct Pipeline {
     audio: Vec<AudioTrack>,
     audio_notes: Vec<String>,
-    kept: Option<usize>,
+    kept: Vec<(usize, usize)>,
     epoch: Epoch,
     capture: ScreenCapture,
     converter: Converter,
@@ -148,10 +166,10 @@ impl Pipeline {
             AudioLayout::Mixed => Vec::new(),
             AudioLayout::Separate => opts.audio.iter().map(|input| vec![input.clone()]).collect(),
         };
-        for sources in groups {
+        for sources in &groups {
             let track = Track::Audio(audio.len());
             let track = AudioTrack::start(
-                sources,
+                sources.clone(),
                 track,
                 epoch,
                 opts.mic_muted.clone(),
@@ -161,20 +179,23 @@ impl Pipeline {
             audio_notes.push(track.notes.join(" + "));
             audio.push(track);
         }
-        // The same mix again, deaf to the desktop mute, for recovering muted sound later.
-        let kept = (opts.keep_muted
-            && opts.audio_layout == AudioLayout::Mixed
-            && opts.audio.iter().any(|input| !matches!(input.source, AudioSource::Microphone(_))))
-        .then_some(audio.len());
-        if let Some(index) = kept {
+        // Every track with desktop sound in it again, deaf to the desktop mute, for recovering
+        // muted sound later.
+        let mut kept = Vec::new();
+        for (index, sources) in groups.iter().enumerate().filter(|_| opts.keep_muted) {
+            if sources.iter().all(|input| matches!(input.source, AudioSource::Microphone(_))) {
+                continue;
+            }
+            let twin = audio.len();
             audio.push(AudioTrack::start(
-                opts.audio.clone(),
-                Track::Audio(index),
+                sources.clone(),
+                Track::Audio(twin),
                 epoch,
                 opts.mic_muted.clone(),
                 Arc::default(),
                 Arc::default(),
             )?);
+            kept.push((index, twin));
         }
 
         Ok(Self {
@@ -248,7 +269,7 @@ impl Pipeline {
                                 let f = formats.insert(Formats {
                                     video: self.video_format(&packet)?,
                                     audio: self.audio.iter().map(|t| t.format.clone()).collect(),
-                                    kept: self.kept,
+                                    kept: self.kept.clone(),
                                 });
                                 for packet in early.drain(..) {
                                     sink(f, packet)?;

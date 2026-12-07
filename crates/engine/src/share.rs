@@ -18,7 +18,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
+    MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
     MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_MEDIASOURCE,
     MF_TRANSCODE_CONTAINERTYPE,
 };
@@ -494,99 +494,111 @@ pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result
         .map_err(|e| Error::new(E_FAIL, e.to_string()))
 }
 
-/// Writes the sound of the parts one after another into `dst` as a sound-only file, in the
-/// first part's format. A part takes up its whole length whether or not it has sound for all
-/// of it, so the result lines up with a video joined from the same parts.
+/// Indexes of a file's sound tracks, in order.
+fn audio_streams(reader: &IMFSourceReader) -> Vec<u32> {
+    (0..)
+        .map_while(|index| unsafe { reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)) })
+        .filter(|(_, native)| unsafe { native.GetGUID(&MF_MT_MAJOR_TYPE) } == Ok(MFMediaType_Audio))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Writes the sound of the parts one after another into `dst` as a sound-only file, track by
+/// track, in the format and with as many tracks as the first part that has sound. A part takes
+/// up its whole length whether or not it has sound for all of it, so the result lines up with
+/// a video joined from the same parts.
 pub fn join_audio(parts: &[Part], dst: &Path) -> Result<()> {
     let _runtime = Runtime::start()?;
     unsafe {
         let mut attrs = None;
-        MFCreateAttributes(&mut attrs, 1)?;
+        MFCreateAttributes(&mut attrs, 2)?;
         let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
         attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        // Tracks are written one after the other, not side by side.
+        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
         let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
-        // The stream written to and the format every part is decoded to, from the first part
-        // that has sound.
-        let mut output: Option<(u32, IMFMediaType)> = None;
-        let mut offset = 0i64;
 
+        // The stream each track is written to and the format it's decoded to.
+        let mut outputs: Vec<(u32, IMFMediaType)> = Vec::new();
         for part in parts {
             let (reader, _) = open(&part.src, None)?;
-            let whole = reader
-                .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
-            let whole = u64::try_from(&whole)? as i64;
-            let (start, end) = part.range.map_or((0, whole), |(start, end)| {
-                let ticks = |time: Duration| (time.as_nanos() / 100) as i64;
-                (ticks(start), ticks(end).min(whole))
-            });
-            let length = (end - start).max(0);
-
-            let sound = (0..).map_while(|index| reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)))
-                .find(|(_, native)| native.GetGUID(&MF_MT_MAJOR_TYPE) == Ok(MFMediaType_Audio))
-                .map(|(index, _)| index);
-            if let Some(index) = sound {
-                reader.SetStreamSelection(ALL_STREAMS, false)?;
-                reader.SetStreamSelection(index, true)?;
-                let out = match &output {
-                    Some((out, format)) => {
-                        reader.SetCurrentMediaType(index, None, format)?;
-                        *out
-                    }
-                    None => {
-                        let pcm = MFCreateMediaType()?;
-                        pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-                        pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
-                        reader.SetCurrentMediaType(index, None, &pcm)?;
-                        let format = reader.GetCurrentMediaType(index)?;
-                        let out = add_audio(&writer, AUDIO_BPS, &format)?;
-                        writer.BeginWriting()?;
-                        output = Some((out, format));
-                        out
-                    }
-                };
-                if start > 0 {
-                    reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
-                }
-                loop {
-                    let (mut flags, mut time, mut sample) = (0, 0, None);
-                    reader.ReadSample(
-                        index,
-                        0,
-                        None,
-                        Some(&mut flags),
-                        Some(&mut time),
-                        Some(&mut sample),
-                    )?;
-                    if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                        break;
-                    }
-                    let Some(sample): Option<IMFSample> = sample else {
-                        continue;
-                    };
-                    let time = time - start;
-                    if time < 0 {
-                        continue;
-                    }
-                    if time >= length {
-                        break;
-                    }
-                    let buffer = sample.ConvertToContiguousBuffer()?;
-                    let mut data = std::ptr::null_mut();
-                    let mut len = 0;
-                    buffer.Lock(&mut data, None, Some(&mut len))?;
-                    let copy = crate::mux::memory_sample(
-                        std::slice::from_raw_parts(data, len as usize),
-                        offset + time,
-                        sample.GetSampleDuration()?,
-                    );
-                    buffer.Unlock()?;
-                    writer.WriteSample(out, &copy?)?;
-                }
+            for index in audio_streams(&reader) {
+                let pcm = MFCreateMediaType()?;
+                pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+                reader.SetCurrentMediaType(index, None, &pcm)?;
+                let format = reader.GetCurrentMediaType(index)?;
+                outputs.push((add_audio(&writer, AUDIO_BPS, &format)?, format));
             }
-            offset += length;
+            if !outputs.is_empty() {
+                break;
+            }
         }
-        if output.is_none() {
+        if outputs.is_empty() {
             return Err(Error::new(E_FAIL, "none of the parts has sound"));
+        }
+        writer.BeginWriting()?;
+
+        for (track, (out, format)) in outputs.iter().enumerate() {
+            let mut offset = 0i64;
+            for part in parts {
+                let (reader, _) = open(&part.src, None)?;
+                let whole = reader.GetPresentationAttribute(
+                    MF_SOURCE_READER_MEDIASOURCE.0 as u32,
+                    &MF_PD_DURATION,
+                )?;
+                let whole = u64::try_from(&whole)? as i64;
+                let (start, end) = part.range.map_or((0, whole), |(start, end)| {
+                    let ticks = |time: Duration| (time.as_nanos() / 100) as i64;
+                    (ticks(start), ticks(end).min(whole))
+                });
+                let length = (end - start).max(0);
+
+                if let Some(index) = audio_streams(&reader).get(track).copied() {
+                    reader.SetStreamSelection(ALL_STREAMS, false)?;
+                    reader.SetStreamSelection(index, true)?;
+                    reader.SetCurrentMediaType(index, None, format)?;
+                    if start > 0 {
+                        reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
+                    }
+                    loop {
+                        let (mut flags, mut time, mut sample) = (0, 0, None);
+                        reader.ReadSample(
+                            index,
+                            0,
+                            None,
+                            Some(&mut flags),
+                            Some(&mut time),
+                            Some(&mut sample),
+                        )?;
+                        if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                            break;
+                        }
+                        let Some(sample): Option<IMFSample> = sample else {
+                            continue;
+                        };
+                        let time = time - start;
+                        if time < 0 {
+                            continue;
+                        }
+                        if time >= length {
+                            break;
+                        }
+                        let buffer = sample.ConvertToContiguousBuffer()?;
+                        let mut data = std::ptr::null_mut();
+                        let mut len = 0;
+                        buffer.Lock(&mut data, None, Some(&mut len))?;
+                        let copy = crate::mux::memory_sample(
+                            std::slice::from_raw_parts(data, len as usize),
+                            offset + time,
+                            sample.GetSampleDuration()?,
+                        );
+                        buffer.Unlock()?;
+                        writer.WriteSample(*out, &copy?)?;
+                    }
+                }
+                offset += length;
+            }
         }
         writer.Finalize()
     }

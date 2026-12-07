@@ -27,24 +27,26 @@ pub struct Mp4Writer {
 }
 
 impl Mp4Writer {
-    /// A clip: the video and every audio track except the kept one.
+    /// A clip: the video and every audio track that isn't an unmuted twin.
     pub fn create(path: &Path, formats: &Formats) -> Result<Self> {
-        Self::with_tracks(path, formats, true, |index| Some(index) != formats.kept)
+        Self::with_tracks(path, formats, true, formats.clip_tracks())
     }
 
-    /// The kept track on its own, as a sound-only file, if the session has one.
+    /// The sound of a clip as it would be with nothing muted, as a sound-only file with the
+    /// same tracks in the same order, if the session keeps muted sound.
     pub fn kept(path: &Path, formats: &Formats) -> Result<Option<Self>> {
-        formats
-            .kept
-            .map(|kept| Self::with_tracks(path, formats, false, |index| index == kept))
-            .transpose()
+        if formats.kept.is_empty() {
+            return Ok(None);
+        }
+        Self::with_tracks(path, formats, false, formats.unmuted_tracks()).map(Some)
     }
 
+    /// `tracks` are the audio tracks to write, in the order their streams should have.
     fn with_tracks(
         path: &Path,
         formats: &Formats,
         video: bool,
-        wanted: impl Fn(usize) -> bool,
+        tracks: impl Iterator<Item = usize>,
     ) -> Result<Self> {
         let mut attrs: Option<IMFAttributes> = None;
         unsafe { MFCreateAttributes(&mut attrs, 2)? };
@@ -64,12 +66,10 @@ impl Mp4Writer {
             Ok::<_, windows::core::Error>(stream)
         };
         let video = video.then(|| add(video_type(&formats.video)?)).transpose()?;
-        let audio = formats
-            .audio
-            .iter()
-            .enumerate()
-            .map(|(index, format)| wanted(index).then(|| add(audio_type(format)?)).transpose())
-            .collect::<Result<_>>()?;
+        let mut audio = vec![None; formats.audio.len()];
+        for index in tracks {
+            audio[index] = Some(add(audio_type(&formats.audio[index])?)?);
+        }
         unsafe { writer.BeginWriting()? };
         Ok(Self {
             writer,

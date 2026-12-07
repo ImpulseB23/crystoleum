@@ -281,7 +281,7 @@ mod tests {
                 sequence_header: Vec::new(),
             },
             audio: Vec::new(),
-            kept: None,
+            kept: Vec::new(),
         }
     }
 
