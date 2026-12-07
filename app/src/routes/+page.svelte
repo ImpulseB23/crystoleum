@@ -1,5 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import CpuIcon from "@lucide/svelte/icons/cpu";
+  import FilmIcon from "@lucide/svelte/icons/film";
+  import GamepadIcon from "@lucide/svelte/icons/gamepad-2";
+  import GaugeIcon from "@lucide/svelte/icons/gauge";
+  import MicIcon from "@lucide/svelte/icons/mic";
+  import MicOffIcon from "@lucide/svelte/icons/mic-off";
+  import MonitorIcon from "@lucide/svelte/icons/monitor";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
+  import VideoIcon from "@lucide/svelte/icons/video";
+  import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import "../app.css";
   import Clips from "$lib/Clips.svelte";
   import Loop from "$lib/Loop.svelte";
@@ -159,25 +169,26 @@
           {/if}
         </button>
         {#if settings.microphone}
-          <button class="mic" aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
-            {status.micMuted ? "Unmute microphone" : "Mute microphone"}
+          {@const micLabel = status.micMuted ? "Unmute microphone" : "Mute microphone"}
+          <button class="mic" aria-pressed={status.micMuted} aria-label={micLabel} title={micLabel} onclick={() => run(toggleMic)}>
+            {#if status.micMuted}<MicOffIcon size={18} />{:else}<MicIcon size={18} />{/if}
           </button>
         {/if}
       </div>
 
       {#if status.video}
         <dl class="facts">
-          <dt>Video</dt>
+          <dt title="Video"><MonitorIcon size={15} aria-label="Video" /></dt>
           <dd class="numeric">{status.video.width} × {status.video.height} at {status.video.fps} fps</dd>
-          <dt>Quality</dt>
+          <dt title="Quality"><GaugeIcon size={15} aria-label="Quality" /></dt>
           <dd class="numeric">{qualityName}, {megabytes(app.quality.current.mbps, 60)}/min max</dd>
           {#if status.game}
-            <dt>Game</dt>
+            <dt title="Game"><GamepadIcon size={15} aria-label="Game" /></dt>
             <dd>{status.game}</dd>
           {/if}
-          <dt>Audio</dt>
+          <dt title="Audio"><VolumeIcon size={15} aria-label="Audio" /></dt>
           <dd>{sound}</dd>
-          <dt>Encoder</dt>
+          <dt title="Encoder"><CpuIcon size={15} aria-label="Encoder" /></dt>
           <dd>{status.video.encoder.replace(/ MFT$/, "")}</dd>
         </dl>
       {/if}
@@ -197,10 +208,10 @@
 
     <section class="content">
       <nav aria-label="Sections">
-        <button aria-current={view === "clips"} onclick={() => (view = "clips")}>Clips</button>
-        <button aria-current={view === "capture"} onclick={() => (view = "capture")}>Capture</button>
+        <button aria-current={view === "clips"} onclick={() => (view = "clips")}><FilmIcon size={16} />Clips</button>
+        <button aria-current={view === "capture"} onclick={() => (view = "capture")}><VideoIcon size={16} />Capture</button>
         <button aria-current={view === "settings"} onclick={() => (view = "settings")}>
-          Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{/if}
+          <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{/if}
         </button>
       </nav>
       <div class="scroll">
@@ -241,8 +252,10 @@
 
   .controls {
     display: flex;
-    flex-direction: column;
     gap: 0.6rem;
+  }
+  .record {
+    flex: 1;
   }
   .controls button {
     display: flex;
@@ -290,6 +303,8 @@
     font-size: var(--step--1);
   }
   dt {
+    display: flex;
+    align-items: center;
     color: var(--dim);
   }
   dd {
@@ -371,6 +386,9 @@
   }
   nav button {
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
     padding: 0 0 0.6rem;
     border: 0;
     border-bottom: 2px solid transparent;

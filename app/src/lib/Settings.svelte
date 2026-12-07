@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrowseIcon from "@lucide/svelte/icons/folder-open";
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
@@ -54,7 +55,7 @@
         Output folder
         <small class="path">{settings.outputDir}</small>
       </span>
-      <button class="plain" onclick={browse}>Browse</button>
+      <button class="plain" aria-label="Browse" title="Browse" onclick={browse}><BrowseIcon size={17} /></button>
     </div>
   </section>
 

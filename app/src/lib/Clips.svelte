@@ -1,4 +1,9 @@
 <script lang="ts">
+  import FolderIcon from "@lucide/svelte/icons/folder";
+  import LargeIcon from "@lucide/svelte/icons/grid-2x2";
+  import SmallIcon from "@lucide/svelte/icons/grid-3x3";
+  import ListIcon from "@lucide/svelte/icons/list";
+  import DetailsIcon from "@lucide/svelte/icons/table-2";
   import ClipCard from "./ClipCard.svelte";
   import ClipTable from "./ClipTable.svelte";
   import RenameDialog from "./RenameDialog.svelte";
@@ -17,12 +22,12 @@
   let filter = $state<Filter>("all");
 
   let view = $state<ClipView>(savedView());
-  const views: { value: ClipView; label: string }[] = [
-    { value: "large", label: "Large" },
-    { value: "small", label: "Small" },
-    { value: "list", label: "List" },
-    { value: "details", label: "Details" },
-  ];
+  const views = [
+    { value: "large", label: "Large", icon: LargeIcon },
+    { value: "small", label: "Small", icon: SmallIcon },
+    { value: "list", label: "List", icon: ListIcon },
+    { value: "details", label: "Details", icon: DetailsIcon },
+  ] as const;
 
   function show(next: ClipView) {
     view = next;
@@ -91,7 +96,9 @@
     {/if}
     <div class="views" role="radiogroup" aria-label="View">
       {#each views as v}
-        <button role="radio" aria-checked={view === v.value} onclick={() => show(v.value)}>{v.label}</button>
+        <button role="radio" aria-checked={view === v.value} aria-label={v.label} title={v.label} onclick={() => show(v.value)}>
+          <v.icon size={16} />
+        </button>
       {/each}
     </div>
   </header>
@@ -112,6 +119,7 @@
   {/if}
 
   <button class="folder-link" onclick={openFolder} title={folder}>
+    <FolderIcon size={15} />
     {folder} <span class="numeric">({fileSize(total)})</span>
   </button>
 {/if}
@@ -164,7 +172,8 @@
     overflow: hidden;
   }
   .views button {
-    padding: 0.3rem 0.7rem;
+    display: flex;
+    padding: 0.4rem 0.6rem;
     border: 0;
     background: transparent;
     color: var(--dim);
@@ -179,7 +188,9 @@
   }
 
   .folder-link {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
     margin-top: 1.75rem;
     padding: 0;
     text-align: left;

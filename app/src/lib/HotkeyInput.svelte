@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ClearIcon from "@lucide/svelte/icons/x";
   interface Props {
     value: string;
     label: string;
@@ -48,7 +49,7 @@
     {listening ? "Press keys" : value || "Not set"}
   </button>
   {#if value}
-    <button class="clear" aria-label="Clear {label} shortcut" onclick={() => onchange("")}>Clear</button>
+    <button class="clear" aria-label="Clear {label} shortcut" title="Clear" onclick={() => onchange("")}><ClearIcon size={15} /></button>
   {/if}
 </span>
 
@@ -60,7 +61,8 @@
     flex: none;
   }
   .clear {
-    padding: 0.2rem 0.3rem;
+    display: flex;
+    padding: 0.3rem;
     border: 0;
     background: transparent;
     color: var(--dim);

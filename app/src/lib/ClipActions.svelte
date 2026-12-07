@@ -1,4 +1,9 @@
 <script lang="ts">
+  import MoreIcon from "@lucide/svelte/icons/ellipsis";
+  import FolderIcon from "@lucide/svelte/icons/folder-open";
+  import RenameIcon from "@lucide/svelte/icons/pencil";
+  import ShareIcon from "@lucide/svelte/icons/share-2";
+  import DeleteIcon from "@lucide/svelte/icons/trash";
   import { deleteClip, revealClip, type Clip } from "./api";
   import { library, rename, share } from "./clipStore.svelte";
 
@@ -37,13 +42,15 @@
 />
 
 <div class="actions" class:overlay class:open bind:this={root}>
-  <button onclick={() => (share.clip = clip)}>Share</button>
-  <button aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>More</button>
+  <button aria-label="Share" title="Share" onclick={() => (share.clip = clip)}><ShareIcon size={15} /></button>
+  <button aria-label="More" title="More" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
+    <MoreIcon size={15} />
+  </button>
   {#if open}
     <div class="menu" role="menu">
-      <button role="menuitem" onclick={() => pick(() => (rename.clip = clip))}>Rename</button>
-      <button role="menuitem" onclick={() => pick(() => revealClip(clip.path))}>Show in folder</button>
-      <button role="menuitem" onclick={() => pick(remove)}>Delete</button>
+      <button role="menuitem" onclick={() => pick(() => (rename.clip = clip))}><RenameIcon size={14} />Rename</button>
+      <button role="menuitem" onclick={() => pick(() => revealClip(clip.path))}><FolderIcon size={14} />Show in folder</button>
+      <button role="menuitem" onclick={() => pick(remove)}><DeleteIcon size={14} />Delete</button>
     </div>
   {/if}
 </div>
@@ -55,7 +62,8 @@
     gap: 4px;
   }
   .actions > button {
-    padding: 0.2rem 0.5rem;
+    display: flex;
+    padding: 0.35rem 0.45rem;
     border: 0;
     border-radius: 4px;
     background: transparent;
@@ -89,6 +97,9 @@
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
   }
   .menu button {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     padding: 0.4rem 0.6rem;
     border: 0;
     border-radius: 5px;

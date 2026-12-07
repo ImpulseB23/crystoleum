@@ -3,9 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iterum_engine::{
-    AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Session, WindowInfo,
-};
+use iterum_engine::{AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Session, WindowInfo};
 use serde::Serialize;
 use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -147,10 +145,8 @@ impl Capture {
         match source {
             Source::Screen { monitor: index } => monitor(*index).1,
             Source::Games => monitor(self.monitor.unwrap_or(0)).1,
-            Source::Window { exe, title } => {
-                find_window(&iterum_engine::windows(), exe, title)
-                    .map_or_else(|| monitor(0).1, |w| (w.width, w.height))
-            }
+            Source::Window { exe, title } => find_window(&iterum_engine::windows(), exe, title)
+                .map_or_else(|| monitor(0).1, |w| (w.width, w.height)),
         }
     }
 
