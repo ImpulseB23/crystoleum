@@ -1,7 +1,7 @@
 <script lang="ts">
   import ClipActions from "./ClipActions.svelte";
-  import { clock, fileSize, openClip, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, whenVisible } from "./clipStore.svelte";
+  import { clock, fileSize, type Clip } from "./api";
+  import { durations, kindOf, loadDuration, player, whenVisible } from "./clipStore.svelte";
 
   let { clips }: { clips: Clip[] } = $props();
 
@@ -89,7 +89,7 @@
     {#each sorted as clip (clip.path)}
       <tr use:lazyLength={clip}>
         <td class="name">
-          <button onclick={() => openClip(clip.path)} title="Play {clip.name}">{clip.name}</button>
+          <button onclick={() => (player.clip = clip)} title="Play {clip.name}">{clip.name}</button>
         </td>
         {#if hasGames}<td>{clip.game ?? ""}</td>{/if}
         <td class="numeric">{date.format(clip.modified)}</td>

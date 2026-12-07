@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type Quality = "low" | "medium" | "high" | "ultra" | "custom";
@@ -170,10 +170,18 @@ export interface Shared {
 
 export type ShareLevel = "original" | "high" | "balanced" | "small" | "smallest";
 
-export const sharePlan = (path: string, level: ShareLevel, lastSeconds: number | null) =>
-  invoke<ShareInfo>("share_plan", { path, level, lastSeconds });
-export const shareClip = (path: string, level: ShareLevel, lastSeconds: number | null) =>
-  invoke<Shared>("share_clip", { path, level, lastSeconds });
+/** Start and end of the part of a clip to keep, in seconds. */
+export type Range = [number, number];
+
+export const sharePlan = (path: string, level: ShareLevel, range: Range | null) =>
+  invoke<ShareInfo>("share_plan", { path, level, range });
+export const shareClip = (path: string, level: ShareLevel, range: Range | null) =>
+  invoke<Shared>("share_clip", { path, level, range });
+/** Saves part of a clip as a new clip next to it and returns the new file's path. */
+export const trimClip = (path: string, start: number, end: number) =>
+  invoke<string>("trim_clip", { path, start, end });
+/** Address the window can play a clip from. */
+export const clipUrl = (clip: Clip) => convertFileSrc(clip.path);
 export const onShareProgress = (handler: (fraction: number) => void) =>
   listen<number>("share-progress", (event) => handler(event.payload));
 export const clipSeconds = (path: string) => invoke<number>("clip_seconds", { path });

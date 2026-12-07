@@ -1,7 +1,7 @@
 <script lang="ts">
   import ClipActions from "./ClipActions.svelte";
-  import { clipThumbnail, clock, fileSize, openClip, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, whenVisible } from "./clipStore.svelte";
+  import { clipThumbnail, clock, fileSize, type Clip } from "./api";
+  import { durations, kindOf, loadDuration, player, whenVisible } from "./clipStore.svelte";
 
   interface Props {
     clip: Clip;
@@ -29,7 +29,7 @@
 <article bind:this={element} class:row>
   <button
     class="frame"
-    onclick={() => openClip(clip.path)}
+    onclick={() => (player.clip = clip)}
     aria-label="Play {kind.toLowerCase()} from {time.format(clip.modified)}"
   >
     {#if thumbnail}

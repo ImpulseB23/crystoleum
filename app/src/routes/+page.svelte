@@ -310,6 +310,7 @@
   main {
     display: grid;
     grid-template-columns: 340px 1fr;
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
 
@@ -319,10 +320,11 @@
     --glow: transparent;
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
-    padding: 1.5rem 1.75rem;
+    gap: 1rem;
+    padding: 1.25rem 1.5rem;
+    overflow-y: auto;
     background:
-      radial-gradient(circle at 50% 11rem, color-mix(in srgb, var(--glow) 13%, transparent), transparent 17rem),
+      radial-gradient(circle at 50% 9.5rem, color-mix(in srgb, var(--glow) 13%, transparent), transparent 17rem),
       var(--surface);
     border-right: 1px solid var(--line);
     transition: --glow 600ms ease;
@@ -336,6 +338,13 @@
 
   .page {
     animation: arrive 160ms ease-out;
+  }
+  /* The player fills the page instead of scrolling it. */
+  .scroll:has(:global(.player)) {
+    overflow: hidden;
+  }
+  .page:has(:global(.player)) {
+    height: 100%;
   }
   @keyframes arrive {
     from {

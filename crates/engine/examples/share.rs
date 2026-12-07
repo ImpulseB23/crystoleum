@@ -1,4 +1,4 @@
-//! cargo run --release --example share -- in.mp4 out.mp4 <original|high|balanced|small|smallest> [last seconds]
+//! cargo run --release --example share -- in.mp4 out.mp4 <original|high|balanced|small|smallest> [start seconds] [end seconds]
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use iterum_engine::{Compression, ShareOptions, share};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(src), Some(dst), Some(level)) = (args.first(), args.get(1), args.get(2)) else {
-        eprintln!("usage: share in.mp4 out.mp4 <original|high|balanced|small|smallest> [last seconds]");
+        eprintln!("usage: share in.mp4 out.mp4 <original|high|balanced|small|smallest> [start seconds] [end seconds]");
         std::process::exit(2);
     };
     let compression = match level.as_str() {
@@ -24,7 +24,10 @@ fn main() {
     };
     let opts = ShareOptions {
         compression,
-        last: args.get(3).and_then(|s| s.parse().ok()).map(Duration::from_secs),
+        range: {
+            let seconds = |i: usize| args.get(i).and_then(|s| s.parse().ok()).map(Duration::from_secs_f64);
+            seconds(3).zip(seconds(4))
+        },
     };
 
     let started = Instant::now();

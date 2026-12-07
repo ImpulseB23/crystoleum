@@ -8,6 +8,7 @@
     sharePlan,
     type ShareInfo,
     type ShareLevel,
+    type Range,
     type Shared,
   } from "./api";
   import { durations, share } from "./clipStore.svelte";
@@ -36,6 +37,12 @@
   const clip = $derived(share.clip);
   const length = $derived(clip ? durations[clip.path] : undefined);
   const info = $derived(plans[level]);
+  // A part picked in the player wins; otherwise the whole clip or its last few seconds.
+  const range = $derived.by((): Range | null => {
+    if (share.range) return share.range;
+    if (last === null || length === undefined) return null;
+    return [Math.max(0, length - last), length];
+  });
 
   $effect(() => {
     if (clip) {
@@ -51,13 +58,13 @@
 
   $effect(() => {
     if (!clip) return;
-    const request = { path: clip.path, last };
+    const request = { path: clip.path, range };
     plans = {};
     error = null;
     for (const { value } of levels) {
-      sharePlan(request.path, value, request.last).then(
+      sharePlan(request.path, value, request.range).then(
         (plan) => {
-          if (share.clip?.path === request.path && last === request.last) plans[value] = plan;
+          if (share.clip?.path === request.path && range === request.range) plans[value] = plan;
         },
         (message) => (error = String(message)),
       );
@@ -87,7 +94,7 @@
     progress = 0;
     error = null;
     try {
-      done = await shareClip(clip.path, level, last);
+      done = await shareClip(clip.path, level, range);
     } catch (message) {
       error = String(message);
     } finally {
@@ -115,6 +122,9 @@
 
     <div class="field">
       <span class="label">Length</span>
+      {#if share.range}
+        <p class="numeric">Selection, {clock(share.range[1] - share.range[0])}</p>
+      {:else}
       <div class="options" role="radiogroup" aria-label="Length">
         <button role="radio" aria-checked={last === null} disabled={progress !== null} onclick={() => cut(null)}>
           <span class="numeric">Full{length === undefined ? "" : ` (${clock(length)})`}</span>
@@ -125,6 +135,7 @@
           </button>
         {/each}
       </div>
+      {/if}
     </div>
 
     <p class="result" class:failed={error} role="status">

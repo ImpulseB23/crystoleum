@@ -6,10 +6,11 @@
   import DetailsIcon from "@lucide/svelte/icons/table-2";
   import ClipCard from "./ClipCard.svelte";
   import ClipTable from "./ClipTable.svelte";
+  import Player from "./Player.svelte";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import { fileSize, openFolder, type Clip } from "./api";
-  import { savedView, saveView, type ClipView } from "./clipStore.svelte";
+  import { player, savedView, saveView, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -17,6 +18,12 @@
     saveKey: string;
   }
   let { clips, folder, saveKey }: Props = $props();
+
+  // The player follows its clip: renamed or deleted elsewhere, it goes back to the list.
+  $effect(() => {
+    const open = player.clip;
+    if (open && !clips.some((c) => c.path === open.path)) player.clip = null;
+  });
 
   type Filter = "all" | "replays" | "recordings" | "shared";
   let filter = $state<Filter>("all");
@@ -72,7 +79,9 @@
 <ShareDialog />
 <RenameDialog />
 
-{#if clips.length === 0}
+{#if player.clip}
+  <Player clip={player.clip} />
+{:else if clips.length === 0}
   <div class="empty">
     <p class="lead">No clips yet</p>
     {#if saveKey}<p><kbd>{saveKey}</kbd> saves a replay.</p>{/if}

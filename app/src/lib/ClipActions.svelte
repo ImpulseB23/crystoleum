@@ -5,7 +5,7 @@
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import { deleteClip, revealClip, type Clip } from "./api";
-  import { library, rename, share } from "./clipStore.svelte";
+  import { library, openShare, rename } from "./clipStore.svelte";
 
   interface Props {
     clip: Clip;
@@ -42,7 +42,7 @@
 />
 
 <div class="actions" class:overlay class:open bind:this={root}>
-  <button aria-label="Share" title="Share" onclick={() => (share.clip = clip)}><ShareIcon size={15} /></button>
+  <button aria-label="Share" title="Share" onclick={() => openShare(clip)}><ShareIcon size={15} /></button>
   <button aria-label="More" title="More" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
     <MoreIcon size={15} />
   </button>

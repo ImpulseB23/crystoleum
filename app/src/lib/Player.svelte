@@ -1,0 +1,399 @@
+<script lang="ts">
+  import BackIcon from "@lucide/svelte/icons/arrow-left";
+  import FolderIcon from "@lucide/svelte/icons/folder-open";
+  import PauseIcon from "@lucide/svelte/icons/pause";
+  import PlayIcon from "@lucide/svelte/icons/play";
+  import TrimIcon from "@lucide/svelte/icons/scissors";
+  import ShareIcon from "@lucide/svelte/icons/share-2";
+  import DeleteIcon from "@lucide/svelte/icons/trash";
+  import VolumeIcon from "@lucide/svelte/icons/volume-2";
+  import MutedIcon from "@lucide/svelte/icons/volume-x";
+  import { clipUrl, clock, deleteClip, fileSize, onShareProgress, revealClip, trimClip, type Clip } from "./api";
+  import { kindOf, library, openShare, player } from "./clipStore.svelte";
+
+  let { clip }: { clip: Clip } = $props();
+
+  /** The shortest part that can be kept, in seconds. */
+  const SHORTEST = 0.5;
+
+  let video = $state<HTMLVideoElement>();
+  let track = $state<HTMLElement>();
+  let duration = $state(0);
+  let time = $state(0);
+  let paused = $state(true);
+  let volume = $state(1);
+  let muted = $state(false);
+  // The part to keep. It's the whole clip until a handle is moved.
+  let start = $state(0);
+  let end = $state(0);
+  let dragging = $state<"start" | "end" | "playhead" | null>(null);
+  /** How far a trim being saved has got, as a fraction. */
+  let saving = $state<number | null>(null);
+  let note = $state<{ text: string; failed: boolean } | null>(null);
+
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const trimmed = $derived(duration > 0 && (start > 0.05 || end < duration - 0.05));
+  const percent = (seconds: number) => `${duration ? (seconds / duration) * 100 : 0}%`;
+
+  // A different clip starts from scratch.
+  $effect(() => {
+    void clip.path;
+    start = 0;
+    end = 0;
+    note = null;
+  });
+
+  $effect(() => {
+    const stop = onShareProgress((fraction) => {
+      if (saving !== null) saving = fraction;
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  });
+
+  function loaded() {
+    end = duration;
+  }
+
+  // Playback stays inside the part being kept.
+  function tick() {
+    if (!paused && time >= end) {
+      paused = true;
+      time = end;
+    }
+  }
+
+  function toggle() {
+    if (paused && (time >= end - 0.05 || time < start)) time = start;
+    paused = !paused;
+  }
+
+  function seek(seconds: number) {
+    time = Math.min(end, Math.max(start, seconds));
+  }
+
+  function at(event: PointerEvent): number {
+    const box = track!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * duration;
+  }
+
+  function down(event: PointerEvent) {
+    if (!duration) return;
+    const seconds = at(event);
+    // A handle is grabbed from a few pixels either side of it.
+    const reach = (10 / track!.getBoundingClientRect().width) * duration;
+    if (Math.abs(seconds - start) <= reach && Math.abs(seconds - start) <= Math.abs(seconds - end)) {
+      dragging = "start";
+    } else if (Math.abs(seconds - end) <= reach) {
+      dragging = "end";
+    } else {
+      dragging = "playhead";
+    }
+    track!.setPointerCapture(event.pointerId);
+    move(event);
+  }
+
+  function move(event: PointerEvent) {
+    if (!dragging) return;
+    const seconds = at(event);
+    if (dragging === "start") {
+      start = Math.min(seconds, end - SHORTEST);
+      time = start;
+    } else if (dragging === "end") {
+      end = Math.max(seconds, start + SHORTEST);
+      time = end;
+    } else {
+      seek(seconds);
+    }
+  }
+
+  function key(event: KeyboardEvent) {
+    // Buttons and sliders keep their own keys.
+    if ((event.target as Element).closest("button, input, dialog")) return;
+    if (event.key === " ") toggle();
+    else if (event.key === "ArrowLeft") seek(time - 5);
+    else if (event.key === "ArrowRight") seek(time + 5);
+    else if (event.key === "Escape") player.clip = null;
+    else return;
+    event.preventDefault();
+  }
+
+  async function saveTrim() {
+    saving = 0;
+    note = null;
+    paused = true;
+    try {
+      await trimClip(clip.path, start, end);
+      library.version++;
+      note = { text: `Saved ${clock(end - start)} as a new clip`, failed: false };
+    } catch (error) {
+      note = { text: String(error), failed: true };
+    } finally {
+      saving = null;
+    }
+  }
+
+  async function remove() {
+    paused = true;
+    try {
+      await deleteClip(clip.path);
+      player.clip = null;
+      library.version++;
+    } catch (error) {
+      note = { text: String(error), failed: true };
+    }
+  }
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="player">
+  <header>
+    <button class="icon" aria-label="Back to clips" title="Back to clips" onclick={() => (player.clip = null)}>
+      <BackIcon size={18} />
+    </button>
+    <div class="title">
+      <h2>{clip.name}</h2>
+      <small class="numeric">{clip.game ?? kindOf(clip)}, {date.format(clip.modified)}, {fileSize(clip.bytes)}</small>
+    </div>
+    <div class="tools">
+      <button class="icon" aria-label="Show in folder" title="Show in folder" onclick={() => revealClip(clip.path)}>
+        <FolderIcon size={17} />
+      </button>
+      <button class="icon" aria-label="Delete" title="Delete" onclick={remove}><DeleteIcon size={17} /></button>
+    </div>
+  </header>
+
+  <!-- svelte-ignore a11y_media_has_caption -->
+  <video
+    bind:this={video}
+    src={clipUrl(clip)}
+    bind:duration
+    bind:currentTime={time}
+    bind:paused
+    bind:volume
+    bind:muted
+    onloadedmetadata={loaded}
+    ontimeupdate={tick}
+    onclick={toggle}
+    preload="auto"
+  ></video>
+
+  <div
+    class="track"
+    class:dragging
+    bind:this={track}
+    role="slider"
+    tabindex="-1"
+    aria-label="Position"
+    aria-valuemin={0}
+    aria-valuemax={Math.round(duration)}
+    aria-valuenow={Math.round(time)}
+    aria-valuetext={clock(time)}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={() => (dragging = null)}
+    onpointercancel={() => (dragging = null)}
+  >
+    <div class="rail"></div>
+    <div class="kept" style:left={percent(start)} style:width={percent(end - start)}>
+      <span class="handle"></span>
+      <span class="handle"></span>
+    </div>
+    <div class="playhead" style:left={percent(time)}></div>
+  </div>
+
+  <div class="bar">
+    <button class="icon play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>
+      {#if paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
+    </button>
+    <span class="time numeric">{clock(time)} / {clock(duration)}</span>
+    <button class="icon" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
+      {#if muted || volume === 0}<MutedIcon size={17} />{:else}<VolumeIcon size={17} />{/if}
+    </button>
+    <input class="volume" type="range" min="0" max="1" step="0.05" aria-label="Volume" bind:value={volume} />
+
+    <span class="note" class:failed={note?.failed} role="status">
+      {#if saving !== null}
+        <progress value={saving} max="1"></progress>
+      {:else if note}
+        {note.text}
+      {:else if trimmed}
+        <span class="numeric">Selection {clock(end - start)}</span>
+      {/if}
+    </span>
+
+    <button class="action" disabled={!trimmed || saving !== null} onclick={saveTrim}>
+      <TrimIcon size={16} />Save trim
+    </button>
+    <button
+      class="action primary"
+      disabled={saving !== null || !duration}
+      onclick={() => openShare(clip, trimmed ? [start, end] : null)}
+    >
+      <ShareIcon size={16} />Share
+    </button>
+  </div>
+</div>
+
+<style>
+  .player {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    height: 100%;
+    min-height: 0;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+  }
+  h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--step-1);
+    font-weight: 600;
+  }
+  small {
+    color: var(--dim);
+    font-size: var(--step--1);
+  }
+  .tools {
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--dim);
+  }
+  .icon:hover {
+    background: var(--raised);
+    color: var(--bone);
+  }
+  .play {
+    background: var(--raised);
+    color: var(--bone);
+  }
+
+  video {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border-radius: 10px;
+    background: #000;
+    object-fit: contain;
+    cursor: pointer;
+  }
+
+  .track {
+    position: relative;
+    height: 2.25rem;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .rail,
+  .kept {
+    position: absolute;
+    top: 0.5rem;
+    bottom: 0.5rem;
+    border-radius: 5px;
+  }
+  .rail {
+    inset-inline: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .kept {
+    display: flex;
+    justify-content: space-between;
+    background: color-mix(in srgb, var(--amber) 22%, transparent);
+    border: 1px solid var(--amber);
+  }
+  .handle {
+    width: 7px;
+    margin: -1px;
+    border-radius: 4px;
+    background: var(--amber);
+    cursor: ew-resize;
+  }
+  .playhead {
+    position: absolute;
+    top: 0.15rem;
+    bottom: 0.15rem;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--bone);
+    pointer-events: none;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .time {
+    font-size: var(--step--1);
+    color: var(--dim);
+  }
+  .volume {
+    width: 5rem;
+    accent-color: var(--amber);
+  }
+  .note {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+    font-size: var(--step--1);
+    color: var(--dim);
+  }
+  .note.failed {
+    color: var(--coral);
+  }
+  progress {
+    width: 8rem;
+    height: 6px;
+    accent-color: var(--amber);
+  }
+
+  .action {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex: none;
+    padding: 0.5rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+  }
+  .action:hover:not(:disabled) {
+    border-color: var(--dim);
+  }
+  .action.primary {
+    border-color: var(--amber);
+    background: var(--amber);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .action:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+</style>

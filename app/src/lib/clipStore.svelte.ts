@@ -1,4 +1,4 @@
-import { clipSeconds, type Clip } from "./api";
+import { clipSeconds, type Clip, type Range } from "./api";
 
 export type ClipView = "large" | "small" | "list" | "details";
 
@@ -15,8 +15,16 @@ export function saveView(view: ClipView) {
   localStorage.setItem(VIEW_KEY, view);
 }
 
-/** The clip the share dialog is open for. */
-export const share = $state<{ clip: Clip | null }>({ clip: null });
+/** The clip the share dialog is open for, and the part of it picked in the player, if any. */
+export const share = $state<{ clip: Clip | null; range: Range | null }>({ clip: null, range: null });
+
+export function openShare(clip: Clip, range: Range | null = null) {
+  share.range = range;
+  share.clip = clip;
+}
+
+/** The clip open in the player. */
+export const player = $state<{ clip: Clip | null }>({ clip: null });
 
 /** Clip lengths in seconds by path, filled in as they're looked up. */
 export const durations = $state<Record<string, number>>({});

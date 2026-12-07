@@ -19,7 +19,7 @@ iterum-engine = { path = "../../crates/engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-registry = "0.6"
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"

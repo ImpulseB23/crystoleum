@@ -15,10 +15,10 @@
         "label": "main",
         "create": false,
         "title": "Iterum",
-        "width": 960,
-        "height": 660,
-        "minWidth": 760,
-        "minHeight": 520,
+        "width": 1040,
+        "height": 760,
+        "minWidth": 820,
+        "minHeight": 560,
         "center": true,
         "decorations": false,
         "theme": "Dark",
@@ -26,7 +26,11 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
     }
   },
   "bundle": {

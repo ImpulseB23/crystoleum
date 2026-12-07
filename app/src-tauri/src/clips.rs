@@ -146,7 +146,7 @@ impl Level {
     }
 }
 
-fn share_options(level: Level, last_seconds: Option<u32>) -> ShareOptions {
+fn share_options(level: Level, range: Option<(f64, f64)>) -> ShareOptions {
     ShareOptions {
         compression: match level {
             Level::Original => Compression::Original,
@@ -155,7 +155,13 @@ fn share_options(level: Level, last_seconds: Option<u32>) -> ShareOptions {
             Level::Small => Compression::Small,
             Level::Smallest => Compression::Smallest,
         },
-        last: last_seconds.map(|s| Duration::from_secs(s as u64)),
+        range: range.map(|(start, end)| {
+            let start = start.max(0.0);
+            (
+                Duration::from_secs_f64(start),
+                Duration::from_secs_f64(end.max(start)),
+            )
+        }),
     }
 }
 
@@ -163,9 +169,9 @@ fn share_options(level: Level, last_seconds: Option<u32>) -> ShareOptions {
 pub fn share_plan(
     path: PathBuf,
     level: Level,
-    last_seconds: Option<u32>,
+    range: Option<(f64, f64)>,
 ) -> Result<ShareInfo, String> {
-    let plan = iterum_engine::plan_share(&path, &share_options(level, last_seconds))
+    let plan = iterum_engine::plan_share(&path, &share_options(level, range))
         .map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
@@ -184,28 +190,21 @@ pub fn share_clip(
     state: State<'_, App>,
     path: PathBuf,
     level: Level,
-    last_seconds: Option<u32>,
+    range: Option<(f64, f64)>,
 ) -> Result<Shared, String> {
     let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let cut = last_seconds.map_or(String::new(), |s| format!(", last {s}s"));
+    let cut = range.map_or(String::new(), |(start, end)| {
+        format!(", {:.0}-{:.0}s", start, end)
+    });
     let target = dir.join(format!("{stem} ({}{cut}).mp4", level.name()));
 
-    let mut last_percent = -1;
-    let progress = |fraction: f64| {
-        // One event per percent is plenty for a progress bar.
-        let percent = (fraction * 100.0) as i32;
-        if percent != last_percent {
-            last_percent = percent;
-            let _ = app.emit("share-progress", fraction);
-        }
-    };
     let (_, bytes) = iterum_engine::share(
         &path,
         &target,
-        &share_options(level, last_seconds),
-        progress,
+        &share_options(level, range),
+        progress(&app),
     )
     .map_err(|e| e.message())?;
     clipboard::copy_file(&target)
@@ -214,6 +213,43 @@ pub fn share_clip(
         path: target,
         bytes,
     })
+}
+
+/// Reports how far a copy has got, as a fraction, to the window.
+fn progress(app: &AppHandle) -> impl FnMut(f64) + use<'_> {
+    let mut last_percent = -1;
+    move |fraction| {
+        // One event per percent is plenty for a progress bar.
+        let percent = (fraction * 100.0) as i32;
+        if percent != last_percent {
+            last_percent = percent;
+            let _ = app.emit("share-progress", fraction);
+        }
+    }
+}
+
+/// Saves the part of a clip between two times as a new clip next to it. Returns its path.
+#[tauri::command(async)]
+pub fn trim_clip(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+    start: f64,
+    end: f64,
+) -> Result<PathBuf, String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut target = path.with_file_name(format!("{stem} (trimmed).mp4"));
+    let mut n = 2;
+    while target.exists() {
+        target = path.with_file_name(format!("{stem} (trimmed {n}).mp4"));
+        n += 1;
+    }
+    let options = share_options(Level::Original, Some((start, end)));
+    iterum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
+    Ok(target)
 }
 
 #[tauri::command]

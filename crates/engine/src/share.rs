@@ -1,5 +1,5 @@
-//! Makes a smaller copy of a clip for sending to people: cut to its last few seconds and
-//! re-encoded at one of a few compression levels.
+//! Makes a copy of a clip: cut to a part of it, re-encoded at one of a few compression levels,
+//! or both.
 
 use std::path::Path;
 use std::time::Duration;
@@ -59,8 +59,8 @@ impl Compression {
 #[derive(Clone, Copy, Debug)]
 pub struct ShareOptions {
     pub compression: Compression,
-    /// Keep only this much from the end of the clip.
-    pub last: Option<Duration>,
+    /// Keep only the part of the clip between these two times.
+    pub range: Option<(Duration, Duration)>,
 }
 
 /// What the shared copy will be.
@@ -69,6 +69,8 @@ pub struct SharePlan {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// Where in the clip the copy starts, in seconds.
+    pub start: f64,
     pub seconds: f64,
     pub video_bps: u32,
     pub audio_bps: u32,
@@ -108,8 +110,7 @@ pub fn share(
     if plan.copy {
         std::fs::copy(src, dst).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
     } else {
-        let start = ((source.seconds - plan.seconds).max(0.0) * 1e7) as i64;
-        transcode(src, dst, &plan, start, source.has_audio, &mut progress)?;
+        transcode(src, dst, &plan, source.has_audio, &mut progress)?;
     }
     progress(1.0);
     let bytes = std::fs::metadata(dst)
@@ -119,9 +120,10 @@ pub fn share(
 }
 
 fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
-    let seconds = opts
-        .last
-        .map_or(source.seconds, |last| last.as_secs_f64().min(source.seconds));
+    let (start, end) = opts.range.map_or((0.0, source.seconds), |(start, end)| {
+        (start.as_secs_f64(), end.as_secs_f64().min(source.seconds))
+    });
+    let seconds = end - start;
     if seconds <= 0.0 {
         return Err(Error::new(E_FAIL, "the clip is empty"));
     }
@@ -148,6 +150,7 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
         width,
         height,
         fps,
+        start,
         seconds,
         video_bps: video_bps as u32,
         audio_bps,
@@ -222,7 +225,6 @@ fn transcode(
     src: &Path,
     dst: &Path,
     plan: &SharePlan,
-    start: i64,
     has_audio: bool,
     mut progress: impl FnMut(f64),
 ) -> Result<()> {
@@ -272,6 +274,7 @@ fn transcode(
         };
         writer.BeginWriting()?;
 
+        let start = (plan.start * 1e7) as i64;
         if start > 0 {
             // Lands on the keyframe before `start`; frames up to it are decoded and dropped.
             reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
@@ -306,6 +309,13 @@ fn transcode(
             };
             let time = time - start;
             if time < 0 {
+                continue;
+            }
+            if time >= length {
+                // Video past the end of the cut means everything wanted has been read.
+                if stream == video {
+                    break;
+                }
                 continue;
             }
             sample.SetSampleTime(time)?;
@@ -387,7 +397,8 @@ mod tests {
     }
 
     fn at(compression: Compression, last: Option<u64>) -> SharePlan {
-        let opts = ShareOptions { compression, last: last.map(Duration::from_secs) };
+        let range = last.map(|n| (Duration::from_secs(60 - n), Duration::from_secs(60)));
+        let opts = ShareOptions { compression, range };
         plan(&source(), &opts).unwrap()
     }
 
@@ -402,7 +413,7 @@ mod tests {
     fn cutting_the_original_re_encodes_at_its_own_bitrate() {
         let p = at(Compression::Original, Some(15));
         assert!(!p.copy);
-        assert_eq!((p.height, p.fps, p.seconds), (1440, 60, 15.0));
+        assert_eq!((p.height, p.fps, p.start, p.seconds), (1440, 60, 45.0, 15.0));
         assert!((p.bytes as f64 - 225.0 * MB as f64 / 4.0).abs() < MB as f64);
     }
 
@@ -434,7 +445,7 @@ mod tests {
     #[test]
     fn never_scales_up_or_spends_more_than_the_original() {
         let small = Source { width: 1280, height: 720, fps: 30, seconds: 10.0, bytes: MB, has_audio: false };
-        let opts = ShareOptions { compression: Compression::High, last: None };
+        let opts = ShareOptions { compression: Compression::High, range: None };
         let p = plan(&small, &opts).unwrap();
         assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
         // Already below what High would spend, so it's left alone.

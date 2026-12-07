@@ -312,6 +312,9 @@ fn set_settings(
     }
     new.save(&state.settings_path)
         .map_err(|e| format!("Can't save settings: {e}"))?;
+    if old.output_dir != new.output_dir {
+        allow_playback(&app, &new.output_dir);
+    }
     *lock(&state.settings) = new.clone();
 
     if old.capture_differs(&new) {
@@ -410,6 +413,12 @@ fn list_games() -> Vec<String> {
     games::installed()
 }
 
+/// Lets the window play the clips in `dir`. The window can only load files from folders it has
+/// been given this way.
+fn allow_playback(app: &AppHandle, dir: &std::path::Path) {
+    let _ = app.asset_protocol_scope().allow_directory(dir, true);
+}
+
 /// Shows what a capture check did by itself, such as a recording that started or ended with
 /// its game.
 fn report(app: &AppHandle, tick: Tick) {
@@ -467,6 +476,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         toast: Toast::start().ok(),
     });
     register_hotkeys(&handle);
+    allow_playback(&handle, &settings.output_dir);
 
     let args: Vec<String> = std::env::args().collect();
     let startup_action = cli_action(&args);
@@ -565,6 +575,7 @@ pub fn run() {
             clips::clip_seconds,
             clips::share_plan,
             clips::share_clip,
+            clips::trim_clip,
             clips::open_clip,
             clips::reveal_clip,
             clips::open_folder,
