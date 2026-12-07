@@ -26,9 +26,14 @@ const FIRST_VIDEO_STREAM: u32 = 0xFFFF_FFFC;
 /// at one keyframe a second and 120 fps, with room to spare.
 const MOST_FRAMES: usize = 300;
 
-/// Saves the frame `from_end` before the end of `video` (or the middle one, with `None`) to
-/// `jpeg`, scaled down to `width` pixels across.
-pub fn poster(video: &Path, from_end: Option<Duration>, width: u32, jpeg: &Path) -> Result<()> {
+/// Saves one frame of `video` to `jpeg`, scaled down to `width` pixels across. `moment` is given
+/// the video's length and answers how far in the frame should be taken from.
+pub fn poster(
+    video: &Path,
+    moment: impl FnOnce(Duration) -> Duration,
+    width: u32,
+    jpeg: &Path,
+) -> Result<()> {
     let _runtime = Runtime::start()?;
     unsafe {
         let mut attrs = None;
@@ -46,14 +51,8 @@ pub fn poster(video: &Path, from_end: Option<Duration>, width: u32, jpeg: &Path)
         let duration = reader
             .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
         let length = u64::try_from(&duration)? as i64;
-        let wanted = match from_end {
-            Some(from_end) => {
-                // Never further back than the middle, so a short clip isn't shown by its start.
-                let back = ((from_end.as_nanos() / 100) as i64).min(length / 2);
-                length - back
-            }
-            None => length / 2,
-        };
+        let asked = moment(Duration::from_nanos(length.max(0) as u64 * 100));
+        let wanted = ((asked.as_nanos() / 100) as i64).clamp(0, length);
         reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(wanted))?;
 
         let mut frame: Option<IMFSample> = None;

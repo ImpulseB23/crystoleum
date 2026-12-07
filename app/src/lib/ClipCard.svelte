@@ -2,7 +2,7 @@
   import SelectedIcon from "@lucide/svelte/icons/check";
   import StarIcon from "@lucide/svelte/icons/star";
   import ClipActions from "./ClipActions.svelte";
-  import { clipThumbnail, clipUrl, clock, fileSize, setFavourite, type Clip } from "./api";
+  import { clipThumbnail, clipUrl, clock, dragClip, fileSize, setFavourite, type Clip } from "./api";
   import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
 
   interface Props {
@@ -62,6 +62,13 @@
 <article bind:this={element} class:row class:picked class:selecting={selected.size > 0}>
   <button
     class="frame"
+    draggable="true"
+    ondragstart={(event) => {
+      // The browser's own drag only works inside the window; Windows takes over to carry the file.
+      event.preventDefault();
+      leave();
+      dragClip(clip.path).catch(() => {});
+    }}
     onpointerenter={enter}
     onpointerleave={leave}
     onclick={() => (player.clip = clip)}

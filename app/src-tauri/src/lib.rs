@@ -642,7 +642,7 @@ pub fn run() {
             clips::clip_seconds,
             clips::share_plan,
             clips::export_clip,
-            clips::open_destination,
+            clips::drag_clip,
             clips::trim_clip,
             clips::open_clip,
             clips::reveal_clip,

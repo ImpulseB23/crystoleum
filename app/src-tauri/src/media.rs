@@ -53,14 +53,25 @@ pub fn thumbnail(path: &Path, cache_dir: &Path) -> std::result::Result<Vec<u8>, 
     let recording = path
         .file_stem()
         .is_some_and(|stem| stem.to_string_lossy().contains("Recording"));
-    let from_end = (!recording).then_some(Duration::from_secs(3));
+    let moment = |length| thumbnail_moment(length, recording);
     let picked =
-        video && iterum_engine::poster(path, from_end, THUMB_WIDTH as u32, &cached).is_ok();
+        video && iterum_engine::poster(path, moment, THUMB_WIDTH as u32, &cached).is_ok();
     // Screenshots, and any video that couldn't be read, get the picture Explorer shows.
     if !picked {
         render(path, &cached).map_err(|e| e.message())?;
     }
     std::fs::read(&cached).map_err(|e| e.to_string())
+}
+
+/// Where in a clip its thumbnail comes from. A replay is saved a little after the moment worth
+/// keeping, and the longer the replay the longer that delay tends to be, so the frame is taken a
+/// quarter of the clip's length before its end, though never more than half a minute. A
+/// recording has no such moment and shows its middle.
+fn thumbnail_moment(length: Duration, recording: bool) -> Duration {
+    if recording {
+        return length / 2;
+    }
+    length - (length / 4).min(Duration::from_secs(30))
 }
 
 /// The cache key includes the modification time, so a replaced file gets a new thumbnail.
@@ -70,7 +81,7 @@ fn cache_path(path: &Path, cache_dir: &Path) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    Ok(cache_dir.join(format!("{stem}-{modified}-2.jpg")))
+    Ok(cache_dir.join(format!("{stem}-{modified}-3.jpg")))
 }
 
 fn render(video: &Path, jpeg: &Path) -> Result<()> {
@@ -114,5 +125,20 @@ fn render(video: &Path, jpeg: &Path) -> Result<()> {
             let _ = std::fs::remove_file(jpeg);
         }
         written
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_thumbnails_come_from_a_quarter_before_the_end() {
+        let at = |seconds, recording| thumbnail_moment(Duration::from_secs(seconds), recording).as_secs_f64();
+        assert_eq!(at(10, false), 7.5);
+        assert_eq!(at(60, false), 45.0);
+        // Long replays stop at half a minute before the end.
+        assert_eq!(at(1200, false), 1170.0);
+        assert_eq!(at(60, true), 30.0);
     }
 }

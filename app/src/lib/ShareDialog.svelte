@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { save } from "@tauri-apps/plugin-dialog";
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import FolderIcon from "@lucide/svelte/icons/folder-open";
   import {
     clock,
     fileSize,
     onShareProgress,
     copyClip,
     exportClip,
-    openDestination,
     revealClip,
     sharePlan,
     type ShareInfo,
@@ -54,6 +54,8 @@
       error = null;
       progress = null;
       dialog.showModal();
+      // Otherwise the first option takes the focus ring and looks picked as well.
+      dialog.focus();
     } else if (dialog.open) {
       dialog.close();
     }
@@ -92,41 +94,17 @@
     done = null;
   }
 
-  type Destination = "clipboard" | "file" | "discord" | "x" | "youtube";
-  const apps: { value: Destination; label: string }[] = [
-    { value: "discord", label: "Discord" },
-    { value: "x", label: "X" },
-    { value: "youtube", label: "YouTube" },
-  ];
-  const outcomes: Record<Destination, string> = {
-    clipboard: "Copied to clipboard",
-    file: "Saved",
-    discord: "Copied. Paste it into Discord with Ctrl+V",
-    x: "Copied. Paste it into the post with Ctrl+V",
-    youtube: "Drag the file into the upload page",
-  };
+  type Destination = "clipboard" | "folder";
 
   async function run(destination: Destination) {
     if (!clip) return;
-    let target: string | null = null;
-    if (destination === "file") {
-      target = await save({
-        defaultPath: `${clip.name}.mp4`,
-        filters: [{ name: "Video", extensions: ["mp4"] }],
-      });
-      if (!target) return;
-    }
     progress = 0;
     error = null;
     try {
-      const copy = await exportClip(clip.path, level, range, target);
-      if (destination !== "file") await copyClip(copy.path);
-      if (destination === "discord" || destination === "x" || destination === "youtube") {
-        await openDestination(destination);
-      }
-      // YouTube only takes a file that's dropped or picked, so it's put where it can be dragged from.
-      if (destination === "youtube") await revealClip(copy.path);
-      done = { copy, text: outcomes[destination] };
+      const copy = await exportClip(clip.path, level, range);
+      if (destination === "clipboard") await copyClip(copy.path);
+      else await revealClip(copy.path);
+      done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved" };
     } catch (message) {
       error = String(message);
     } finally {
@@ -135,7 +113,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (share.clip = null)} aria-labelledby="share-title">
+<dialog bind:this={dialog} tabindex="-1" onclose={() => (share.clip = null)} aria-labelledby="share-title">
   {#if clip}
     <h2 id="share-title">Share</h2>
 
@@ -170,15 +148,6 @@
       {/if}
     </div>
 
-    <div class="field">
-      <span class="label">Send to</span>
-      <div class="options">
-        {#each apps as app}
-          <button disabled={!info || progress !== null} onclick={() => run(app.value)}>{app.label}</button>
-        {/each}
-      </div>
-    </div>
-
     <p class="result" class:failed={error} role="status">
       {#if error}
         {error}
@@ -192,17 +161,27 @@
     </p>
 
     <div class="actions">
-      {#if done}
-        <button onclick={() => done && revealClip(done.copy.path)}>Show in folder</button>
-      {/if}
       <button onclick={() => dialog.close()}>{done ? "Done" : "Cancel"}</button>
-      {#if !done}
-        <button disabled={!info || progress !== null} onclick={() => run("file")}>Save as</button>
-        <!-- svelte-ignore a11y_autofocus -->
-        <button class="primary" disabled={!info || progress !== null} onclick={() => run("clipboard")} autofocus>
-          Copy to clipboard
-        </button>
-      {/if}
+      <button
+        class="icon"
+        aria-label="Show in folder"
+        title="Show in folder"
+        disabled={!info || progress !== null}
+        onclick={() => run("folder")}
+      >
+        <FolderIcon size={17} />
+      </button>
+      <!-- svelte-ignore a11y_autofocus -->
+      <button
+        class="icon primary"
+        aria-label="Copy"
+        title="Copy"
+        disabled={!info || progress !== null}
+        onclick={() => run("clipboard")}
+        autofocus
+      >
+        <CopyIcon size={17} />
+      </button>
     </div>
   {/if}
 </dialog>
@@ -215,6 +194,9 @@
     border-radius: 12px;
     background: var(--surface);
     color: var(--bone);
+  }
+  dialog:focus {
+    outline: none;
   }
   dialog::backdrop {
     background: rgb(13 10 16 / 0.7);
@@ -284,6 +266,11 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     background: transparent;
+  }
+  .actions .icon {
+    display: grid;
+    place-items: center;
+    padding: 0.5rem 0.75rem;
   }
   .actions .primary {
     border-color: var(--amber);

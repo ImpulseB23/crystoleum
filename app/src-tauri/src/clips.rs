@@ -8,8 +8,12 @@ use iterum_engine::{Codec, Compression, ShareOptions};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{IBindCtx, IDataObject};
+use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY};
 use windows::Win32::UI::Shell::{
+    BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
     SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
     SHFILEOPSTRUCTW,
 };
@@ -260,8 +264,7 @@ pub fn share_plan(
     })
 }
 
-/// Writes a compressed copy of the clip to `target`, or into the Shared folder if no place was
-/// picked.
+/// Writes a compressed copy of the clip into the Shared folder.
 #[tauri::command(async)]
 pub fn export_clip(
     app: AppHandle,
@@ -269,20 +272,14 @@ pub fn export_clip(
     path: PathBuf,
     level: Level,
     range: Option<(f64, f64)>,
-    target: Option<PathBuf>,
 ) -> Result<Shared, String> {
-    let target = match target {
-        Some(target) => target,
-        None => {
-            let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let cut = range.map_or(String::new(), |(start, end)| {
-                format!(", {:.0}-{:.0}s", start, end)
-            });
-            dir.join(format!("{stem} ({}{cut}).mp4", level.name()))
-        }
-    };
+    let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let cut = range.map_or(String::new(), |(start, end)| {
+        format!(", {:.0}-{:.0}s", start, end)
+    });
+    let target = dir.join(format!("{stem} ({}{cut}).mp4", level.name()));
 
     let (_, bytes) = iterum_engine::share(
         &path,
@@ -402,28 +399,46 @@ pub fn copy_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     clipboard::copy_file(&path).map_err(|e| e.message())
 }
 
-/// Somewhere a shared copy can be taken.
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Destination {
-    Discord,
-    X,
-    Youtube,
+/// Starts dragging a clip out of the window as a file, to be dropped into another program.
+/// Returns once it's been dropped or the drag was given up.
+#[tauri::command(async)]
+pub fn drag_clip(
+    window: tauri::WebviewWindow,
+    state: State<'_, App>,
+    path: PathBuf,
+) -> Result<(), String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    // Windows runs the drag on the thread that owns the window.
+    let (done, dropped) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = done.send(drag(hwnd, &path));
+        })
+        .map_err(|e| e.to_string())?;
+    dropped
+        .recv()
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.message())
 }
 
-/// Brings up the place a copied clip is going: the Discord app, a new post on X, or YouTube's
-/// upload page. None of them takes a file from another program directly, so the clip is pasted
-/// or dropped in from there.
-#[tauri::command]
-pub fn open_destination(app: AppHandle, destination: Destination) -> Result<(), String> {
-    let url = match destination {
-        Destination::Discord => "discord://",
-        Destination::X => "https://x.com/compose/post",
-        Destination::Youtube => "https://www.youtube.com/upload",
-    };
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
+/// Hands the file to the shell's own drag and drop, which also draws the picture that follows
+/// the pointer.
+fn drag(hwnd: isize, path: &Path) -> windows::core::Result<()> {
+    unsafe {
+        let item: IShellItem =
+            SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>)?;
+        let data: IDataObject = item.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)?;
+        SHDoDragDrop(
+            Some(HWND(hwnd as _)),
+            &data,
+            None::<&IDropSource>,
+            DROPEFFECT_COPY,
+        )?;
+    }
+    Ok(())
 }
 
 /// Renames a clip, keeping it in its folder. Returns the new path.

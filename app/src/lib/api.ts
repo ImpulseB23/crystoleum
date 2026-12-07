@@ -205,12 +205,11 @@ export type Range = [number, number];
 
 export const sharePlan = (path: string, level: ShareLevel, range: Range | null) =>
   invoke<ShareInfo>("share_plan", { path, level, range });
-/** Writes a compressed copy to `target`, or into the Shared folder if none is given. */
-export const exportClip = (path: string, level: ShareLevel, range: Range | null, target: string | null = null) =>
-  invoke<Shared>("export_clip", { path, level, range, target });
-export type Destination = "discord" | "x" | "youtube";
-/** Brings up the app or page a copied clip is going to. */
-export const openDestination = (destination: Destination) => invoke<void>("open_destination", { destination });
+/** Writes a compressed copy into the Shared folder. */
+export const exportClip = (path: string, level: ShareLevel, range: Range | null) =>
+  invoke<Shared>("export_clip", { path, level, range });
+/** Starts dragging a clip out of the window as a file. Resolves once it's dropped or given up. */
+export const dragClip = (path: string) => invoke<void>("drag_clip", { path });
 /** Saves part of a clip as a new clip next to it and returns the new file's path. */
 export const trimClip = (path: string, start: number, end: number) =>
   invoke<string>("trim_clip", { path, start, end });
