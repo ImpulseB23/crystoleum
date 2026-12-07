@@ -8,6 +8,7 @@ export interface Hotkeys {
   toggleRecording: string;
   toggleMic: string;
   screenshot: string;
+  bookmark: string;
 }
 
 /** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */
@@ -21,7 +22,7 @@ export interface Sources {
   windows: { exe: string; title: string }[];
 }
 
-export type Action = "saveReplay" | "toggleRecording" | "toggleMic" | "toggleDesktopAudio" | "screenshot";
+export type Action = "saveReplay" | "toggleRecording" | "toggleMic" | "toggleDesktopAudio" | "screenshot" | "bookmark";
 
 export interface HotkeyError {
   action: Action;
@@ -60,6 +61,8 @@ export interface Settings {
   addedGames: { name: string; exe: string }[];
   /** Most the clips folder may hold, in gigabytes. 0 for no limit. */
   storageLimitGb: number;
+  /** Show the confirmation that appears on screen after an action. */
+  notifications: boolean;
   hotkeys: Hotkeys;
   welcomed: boolean;
   trayNoticeShown: boolean;
@@ -135,6 +138,8 @@ export interface Clip {
   path: string;
   kind: ClipKind;
   favourite: boolean;
+  /** Moments bookmarked while it was recorded, in seconds. */
+  marks: number[];
   /** The game it was filed under. */
   game: string | null;
   bytes: number;

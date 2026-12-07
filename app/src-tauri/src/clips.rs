@@ -25,6 +25,8 @@ pub struct Clip {
     path: PathBuf,
     kind: Kind,
     favourite: bool,
+    /// Moments bookmarked while it was recorded, in seconds.
+    marks: Vec<f64>,
     /// The game it was filed under: the name of its folder.
     game: Option<String>,
     bytes: u64,
@@ -71,6 +73,7 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 path: entry.path(),
                 kind,
                 favourite: false,
+                marks: Vec::new(),
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -80,9 +83,13 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
 
 #[tauri::command(async)]
 pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
-    let (dir, favourites) = {
+    let (dir, favourites, bookmarks) = {
         let settings = lock(&state.settings);
-        (settings.output_dir.clone(), settings.favourites.clone())
+        (
+            settings.output_dir.clone(),
+            settings.favourites.clone(),
+            settings.bookmarks.clone(),
+        )
     };
     let mut clips: Vec<Clip> = clips_in(&dir, None, false).collect();
     // Every other folder in there holds the clips of one game.
@@ -95,6 +102,7 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
     }
     for clip in &mut clips {
         clip.favourite = favourites.contains(&clip.path);
+        clip.marks = bookmarks.get(&clip.path).cloned().unwrap_or_default();
     }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
     clips
@@ -131,10 +139,10 @@ pub fn enforce_limit(settings: &crate::settings::Settings) -> usize {
     removed
 }
 
-/// Changes which clips are marked as favourites and saves that.
-fn edit_favourites(state: &State<'_, App>, edit: impl FnOnce(&mut std::collections::BTreeSet<PathBuf>)) {
+/// Changes what's remembered about clips (favourites and bookmarks) and saves that.
+fn edit_notes(state: &State<'_, App>, edit: impl FnOnce(&mut crate::settings::Settings)) {
     let mut settings = lock(&state.settings);
-    edit(&mut settings.favourites);
+    edit(&mut settings);
     let _ = settings.save(&state.settings_path);
 }
 
@@ -143,11 +151,11 @@ pub fn set_favourite(state: State<'_, App>, path: PathBuf, favourite: bool) -> R
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    edit_favourites(&state, |favourites| {
+    edit_notes(&state, |settings| {
         if favourite {
-            favourites.insert(path);
+            settings.favourites.insert(path);
         } else {
-            favourites.remove(&path);
+            settings.favourites.remove(&path);
         }
     });
     Ok(())
@@ -375,8 +383,9 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     };
     match unsafe { SHFileOperationW(&mut operation) } {
         0 => {
-            edit_favourites(&state, |favourites| {
-                favourites.remove(&path);
+            edit_notes(&state, |settings| {
+                settings.favourites.remove(&path);
+                settings.bookmarks.remove(&path);
             });
             Ok(())
         }
@@ -437,9 +446,12 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
         return Err("A clip with that name already exists".into());
     }
     std::fs::rename(&path, &target).map_err(|e| e.to_string())?;
-    edit_favourites(&state, |favourites| {
-        if favourites.remove(&path) {
-            favourites.insert(target.clone());
+    edit_notes(&state, |settings| {
+        if settings.favourites.remove(&path) {
+            settings.favourites.insert(target.clone());
+        }
+        if let Some(marks) = settings.bookmarks.remove(&path) {
+            settings.bookmarks.insert(target.clone(), marks);
         }
     });
     Ok(target)

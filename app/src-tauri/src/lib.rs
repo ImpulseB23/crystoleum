@@ -42,6 +42,7 @@ enum Action {
     ToggleMic,
     ToggleDesktopAudio,
     Screenshot,
+    Bookmark,
 }
 
 #[derive(Clone, Serialize)]
@@ -136,7 +137,11 @@ fn notify(app: &AppHandle) {
 }
 
 fn toast(app: &AppHandle, text: &str, tone: Tone) {
-    if let Some(toast) = app.state::<App>().toast {
+    let state = app.state::<App>();
+    if !lock(&state.settings).notifications {
+        return;
+    }
+    if let Some(toast) = state.toast {
         toast.show(text, tone);
     }
 }
@@ -183,6 +188,9 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                 Ok(("Screenshot saved".to_string(), Tone::Info, None))
             })
         }
+        Action::Bookmark => lock(&state.capture)
+            .bookmark()
+            .map(|()| ("Bookmark added".to_string(), Tone::Info, None)),
         Action::ToggleDesktopAudio => {
             let muted = lock(&state.capture).toggle_desktop_audio();
             let text = if muted {
@@ -204,6 +212,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
         Ok((text, tone, saved)) => {
             toast(app, &text, tone);
             if let Some(saved) = saved {
+                keep_marks(app, &saved);
                 let _ = app.emit("saved", saved);
             }
             Ok(())
@@ -234,6 +243,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.toggle_recording, Action::ToggleRecording),
         (hotkeys.toggle_mic, Action::ToggleMic),
         (hotkeys.screenshot, Action::Screenshot),
+        (hotkeys.bookmark, Action::Bookmark),
     ] {
         if keys.trim().is_empty() {
             continue;
@@ -274,6 +284,7 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--toggle-recording" => Some(Action::ToggleRecording),
         "--toggle-mic" => Some(Action::ToggleMic),
         "--screenshot" => Some(Action::Screenshot),
+        "--bookmark" => Some(Action::Bookmark),
         "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
         _ => None,
     })
@@ -455,6 +466,19 @@ fn allow_playback(app: &AppHandle, dir: &std::path::Path) {
     let _ = app.asset_protocol_scope().allow_directory(dir, true);
 }
 
+/// Remembers the moments bookmarked in a recording that was just saved.
+fn keep_marks(app: &AppHandle, saved: &Saved) {
+    if saved.marks.is_empty() {
+        return;
+    }
+    let state = app.state::<App>();
+    let mut settings = lock(&state.settings);
+    settings
+        .bookmarks
+        .insert(saved.path.clone(), saved.marks.clone());
+    let _ = settings.save(&state.settings_path);
+}
+
 /// Shows what a capture check did by itself, such as a recording that started or ended with
 /// its game.
 fn report(app: &AppHandle, tick: Tick) {
@@ -470,6 +494,7 @@ fn report(app: &AppHandle, tick: Tick) {
         toast(app, "Recording started", Tone::Alert);
     }
     if let Some(saved) = tick.saved {
+        keep_marks(app, &saved);
         clips::enforce_limit(&lock(&state.settings).clone());
         let text = format!("Recording saved, {}", clock(saved.seconds));
         toast(app, &text, Tone::Info);

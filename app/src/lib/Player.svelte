@@ -325,6 +325,9 @@
       <span class="handle"></span>
       <span class="handle"></span>
     </div>
+    {#each clip.marks as mark}
+      <span class="mark" style:left={percent(mark)} title="Bookmark at {clock(mark)}"></span>
+    {/each}
     <div class="playhead" style:left={percent(time)}></div>
   </div>
 
@@ -490,6 +493,16 @@
     border-radius: 4px;
     background: var(--amber);
     cursor: ew-resize;
+  }
+  .mark {
+    position: absolute;
+    top: 0;
+    width: 8px;
+    height: 8px;
+    margin-left: -4px;
+    border-radius: 50%;
+    background: var(--coral);
+    pointer-events: none;
   }
   .playhead {
     position: absolute;

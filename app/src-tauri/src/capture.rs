@@ -39,6 +39,8 @@ pub struct Capture {
     in_front: Option<(String, Instant)>,
     /// When the recording in progress started.
     recording_since: Option<Instant>,
+    /// Moments bookmarked in the recording in progress, in seconds from its start.
+    marks: Vec<f64>,
     /// When the game being captured closed. Its replay stays for a while so that the last
     /// moments can still be saved.
     closed: Option<Instant>,
@@ -98,6 +100,8 @@ pub struct Video {
 pub struct Saved {
     pub path: PathBuf,
     pub seconds: f64,
+    /// Moments bookmarked during a recording, in seconds from its start.
+    pub marks: Vec<f64>,
 }
 
 /// What a periodic check did by itself, for the caller to show.
@@ -490,6 +494,7 @@ impl Capture {
         Ok(Saved {
             path,
             seconds: length.as_secs_f64(),
+            marks: Vec::new(),
         })
     }
 
@@ -540,9 +545,11 @@ impl Capture {
             if !self.replaying {
                 self.stop();
             }
+            let marks = std::mem::take(&mut self.marks);
             return Ok(length.map(|l| Saved {
                 path,
                 seconds: l.as_secs_f64(),
+                marks,
             }));
         }
 
@@ -575,6 +582,7 @@ impl Capture {
         }
         self.recording_path = Some(path);
         self.recording_since = Some(Instant::now());
+        self.marks.clear();
         Ok(None)
     }
 
@@ -590,6 +598,16 @@ impl Capture {
         let game = self.filed_under(settings, Duration::ZERO);
         let path = output_path(&settings.output_dir, game.as_deref(), "Screenshot", "png")?;
         Ok((found.target, path))
+    }
+
+    /// Marks this moment of the recording in progress, to find it again later.
+    pub fn bookmark(&mut self) -> Result<(), String> {
+        let since = self
+            .recording_since
+            .filter(|_| self.is_recording())
+            .ok_or("Bookmarks are for recordings")?;
+        self.marks.push(since.elapsed().as_secs_f64());
+        Ok(())
     }
 
     /// Flips the microphone mute and returns whether it's now muted.

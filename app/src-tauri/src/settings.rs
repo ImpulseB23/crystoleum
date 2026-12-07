@@ -35,6 +35,10 @@ pub struct Settings {
     pub game_rules: BTreeMap<String, GameRule>,
     /// Clips marked to keep. Automatic clean-up never removes them.
     pub favourites: BTreeSet<PathBuf>,
+    /// Moments marked while recording, in seconds from the start of each recording.
+    pub bookmarks: BTreeMap<PathBuf, Vec<f64>>,
+    /// Show the small confirmation that appears on screen after an action.
+    pub notifications: bool,
     /// Games the launchers don't list, recognised by their program's file name.
     pub added_games: Vec<AddedGame>,
     /// Most the clips folder may hold, in gigabytes; the oldest clips go first. 0 for no limit.
@@ -176,6 +180,7 @@ pub struct Hotkeys {
     pub toggle_recording: String,
     pub toggle_mic: String,
     pub screenshot: String,
+    pub bookmark: String,
 }
 
 impl Default for Settings {
@@ -200,6 +205,8 @@ impl Default for Settings {
             output_dir: PathBuf::new(),
             game_rules: BTreeMap::new(),
             favourites: BTreeSet::new(),
+            bookmarks: BTreeMap::new(),
+            notifications: true,
             added_games: Vec::new(),
             storage_limit_gb: 0,
             hotkeys: Hotkeys::default(),
@@ -226,6 +233,7 @@ impl Default for Hotkeys {
             toggle_recording: "Ctrl+Alt+F9".into(),
             toggle_mic: "Ctrl+Alt+F8".into(),
             screenshot: "Ctrl+Alt+F7".into(),
+            bookmark: "Ctrl+Alt+F6".into(),
         }
     }
 }

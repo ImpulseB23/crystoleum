@@ -17,6 +17,7 @@
     { action: "toggleRecording", key: "toggleRecording", label: "Toggle recording" },
     { action: "toggleMic", key: "toggleMic", label: "Toggle microphone" },
     { action: "screenshot", key: "screenshot", label: "Take screenshot" },
+    { action: "bookmark", key: "bookmark", label: "Bookmark while recording" },
   ];
 
   let autostart = $state(false);
@@ -58,6 +59,15 @@
       </span>
       <button class="plain" aria-label="Browse" title="Browse" onclick={browse}><BrowseIcon size={17} /></button>
     </div>
+    <label class="row">
+      <span>Notifications</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.notifications}
+        onchange={(e) => onchange({ ...settings, notifications: e.currentTarget.checked })}
+      />
+    </label>
     <label class="row">
       <span class="stack">
         Storage limit

@@ -4,9 +4,11 @@
 
   interface Props {
     settings: Settings;
+    /** The game that's open right now, if any. */
+    running: string | null;
     onchange: (settings: Settings) => void;
   }
-  let { settings, onchange }: Props = $props();
+  let { settings, running, onchange }: Props = $props();
 
   let installed = $state<string[] | null>(null);
   let query = $state("");
@@ -35,7 +37,13 @@
   const names = $derived(
 [...new Set([...(installed ?? []), ...added.keys(), ...Object.keys(settings.gameRules)])].sort((a, b) => a.localeCompare(b)),
   );
-  const shown = $derived(names.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())));
+  // Games with something set come first: they're the ones being managed.
+  const managed = (name: string) => name in settings.gameRules || added.has(name) || name === running;
+  const shown = $derived(
+    names
+      .filter((name) => name.toLowerCase().includes(query.trim().toLowerCase()))
+      .sort((a, b) => Number(managed(b)) - Number(managed(a))),
+  );
 
   function set(name: string, key: keyof GameRule, value: boolean) {
     const current = settings.gameRules[name] ?? { replay: false, record: false };
@@ -78,6 +86,7 @@
             <tr>
               <td>
                 {name}
+                {#if name === running}<small class="live">Running</small>{/if}
                 {#if added.has(name)}
                   <small>{added.get(name)}</small>
                   <button class="remove" aria-label="Remove {name}" title="Remove" onclick={() => remove(name)}>
@@ -123,6 +132,9 @@
   .top select {
     margin-left: auto;
     max-width: 16rem;
+  }
+  .live {
+    color: var(--amber);
   }
   .remove {
     display: inline-flex;

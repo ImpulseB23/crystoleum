@@ -311,7 +311,7 @@
         {:else if view === "capture"}
           <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
         {:else if view === "games"}
-          <Games {settings} onchange={change} />
+          <Games {settings} running={status.game} onchange={change} />
         {:else}
           <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} />
         {/if}
