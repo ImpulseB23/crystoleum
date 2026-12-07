@@ -18,7 +18,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
-    MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
     MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_MEDIASOURCE,
     MF_TRANSCODE_CONTAINERTYPE,
 };
@@ -118,7 +118,13 @@ pub fn share(
     if plan.copy {
         std::fs::copy(src, dst).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
     } else {
-        transcode(src, dst, &plan, source.has_audio, &mut progress)?;
+        let whole = Stretch {
+            src,
+            start: plan.start,
+            seconds: plan.seconds,
+            has_audio: source.has_audio,
+        };
+        transcode(&[whole], dst, &plan, &mut progress)?;
     }
     progress(1.0);
     let bytes = std::fs::metadata(dst)
@@ -270,124 +276,222 @@ fn av1_high_bitdepth(description: &[u8]) -> bool {
         .is_some_and(|flags| flags & 0x40 != 0)
 }
 
+/// A stretch of a file to transcode: where it starts and how long it is, in seconds.
+struct Stretch<'a> {
+    src: &'a Path,
+    start: f64,
+    seconds: f64,
+    has_audio: bool,
+}
+
+/// The file being written: its video stream, and its sound stream with the format sound is
+/// decoded to for it.
+struct Output {
+    writer: IMFSinkWriter,
+    video: u32,
+    audio: Option<(u32, IMFMediaType)>,
+}
+
+/// Writes the stretches one after another into `dst`, all in the format `plan` gives.
 fn transcode(
-    src: &Path,
+    stretches: &[Stretch],
     dst: &Path,
     plan: &SharePlan,
-    has_audio: bool,
     mut progress: impl FnMut(f64),
 ) -> Result<()> {
     let gpu = Gpu::new()?;
-    let (reader, _) = open(src, Some(&gpu))?;
-    let (video, audio) = streams(&reader)?;
-    let audio = audio.filter(|_| has_audio);
+    let total: f64 = stretches.iter().map(|s| s.seconds).sum();
+    let frame = 10_000_000 / plan.fps as i64;
+    // The output has one frame per tick; this is the first tick not written yet.
+    let mut next_tick = 0;
+    // Where in the output the stretch being read begins, in 100 ns units.
+    let mut offset = 0i64;
+    // The writer and its streams, and the sound format every stretch is decoded to: all taken
+    // from the first stretch.
+    let mut output: Option<Output> = None;
 
     unsafe {
-        reader.SetStreamSelection(ALL_STREAMS, false)?;
-        reader.SetStreamSelection(video, true)?;
+        for stretch in stretches {
+            let (reader, _) = open(stretch.src, Some(&gpu))?;
+            let (video, audio) = streams(&reader)?;
+            let audio = audio.filter(|_| stretch.has_audio);
+            reader.SetStreamSelection(ALL_STREAMS, false)?;
+            reader.SetStreamSelection(video, true)?;
 
-        // Decoded, scaled video straight from the reader.
-        let decoded = MFCreateMediaType()?;
-        decoded.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        let pixels = if plan.ten_bit { MFVideoFormat_P010 } else { MFVideoFormat_NV12 };
-        decoded.SetGUID(&MF_MT_SUBTYPE, &pixels)?;
-        decoded.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
-        reader.SetCurrentMediaType(video, None, &decoded)?;
-        let video_in = reader.GetCurrentMediaType(video)?;
-        video_in.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
+            // Decoded, scaled video straight from the reader.
+            let decoded = MFCreateMediaType()?;
+            decoded.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            let pixels = if plan.ten_bit { MFVideoFormat_P010 } else { MFVideoFormat_NV12 };
+            decoded.SetGUID(&MF_MT_SUBTYPE, &pixels)?;
+            decoded.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
+            reader.SetCurrentMediaType(video, None, &decoded)?;
 
-        let audio_in = match audio {
-            Some(index) => {
+            if output.is_none() {
+                let video_in = reader.GetCurrentMediaType(video)?;
+                video_in.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
+                let audio_in = match audio {
+                    Some(index) => {
+                        let pcm = MFCreateMediaType()?;
+                        pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                        pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+                        reader.SetCurrentMediaType(index, None, &pcm)?;
+                        Some(reader.GetCurrentMediaType(index)?)
+                    }
+                    None => None,
+                };
+
+                let mut attrs = None;
+                MFCreateAttributes(&mut attrs, 4)?;
+                let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
+                attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+                attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+                attrs.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &gpu.manager)?;
+                let writer =
+                    MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
+                let video_out = add_video(&writer, plan, &video_in)?;
+                let audio_out = match audio_in {
+                    Some(input) => Some((add_audio(&writer, plan, &input)?, input)),
+                    None => None,
+                };
+                writer.BeginWriting()?;
+                output = Some(Output {
+                    writer,
+                    video: video_out,
+                    audio: audio_out,
+                });
+            }
+            let Output {
+                writer,
+                video: video_out,
+                audio: audio_out,
+            } = output.as_ref().expect("the output was just created");
+            // A stretch without sound, or after a first one without, simply has none.
+            let audio = audio.filter(|_| audio_out.is_some());
+            if let (Some(index), Some((_, format))) = (audio, audio_out) {
                 reader.SetStreamSelection(index, true)?;
-                let pcm = MFCreateMediaType()?;
-                pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-                pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
-                reader.SetCurrentMediaType(index, None, &pcm)?;
-                Some(reader.GetCurrentMediaType(index)?)
+                reader.SetCurrentMediaType(index, None, format)?;
             }
-            None => None,
-        };
 
-        let mut attrs = None;
-        MFCreateAttributes(&mut attrs, 4)?;
-        let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
-        attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
-        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
-        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
-        attrs.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &gpu.manager)?;
-        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
-
-        let video_out = add_video(&writer, plan, &video_in)?;
-        let audio_out = match &audio_in {
-            Some(input) => Some(add_audio(&writer, plan, input)?),
-            None => None,
-        };
-        writer.BeginWriting()?;
-
-        let start = (plan.start * 1e7) as i64;
-        if start > 0 {
-            // Lands on the keyframe before `start`; frames up to it are decoded and dropped.
-            reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
-        }
-
-        let length = (plan.seconds * 1e7) as i64;
-        let frame = 10_000_000 / plan.fps as i64;
-        // The output has one frame per tick; this is the first tick not written yet.
-        let mut next_tick = 0;
-        loop {
-            let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0, None);
-            reader.ReadSample(
-                ANY_STREAM,
-                0,
-                Some(&mut stream),
-                Some(&mut flags),
-                Some(&mut time),
-                Some(&mut sample),
-            )?;
-            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                // One stream ending isn't the end of the file while the other is selected.
-                reader.SetStreamSelection(stream, false)?;
-                let video_done = !reader.GetStreamSelection(video)?.as_bool();
-                let audio_done =
-                    audio.is_none_or(|a| !reader.GetStreamSelection(a).is_ok_and(|s| s.as_bool()));
-                if video_done && audio_done {
-                    break;
-                }
-                continue;
+            let start = (stretch.start * 1e7) as i64;
+            if start > 0 {
+                // Lands on the keyframe before `start`; frames up to it are decoded and dropped.
+                reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
             }
-            let Some(sample): Option<IMFSample> = sample else {
-                continue;
-            };
-            let time = time - start;
-            if time < 0 {
-                continue;
-            }
-            if time >= length {
-                // Video past the end of the cut means everything wanted has been read.
-                if stream == video {
-                    break;
-                }
-                continue;
-            }
-            if stream == video {
-                // Each frame goes to the tick nearest to it, and a tick only takes one: that halves
-                // the frame rate where asked and keeps the timestamps evenly spaced either way.
-                let tick = (time + frame / 2) / frame;
-                if tick < next_tick {
+            let length = (stretch.seconds * 1e7) as i64;
+            loop {
+                let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0, None);
+                reader.ReadSample(
+                    ANY_STREAM,
+                    0,
+                    Some(&mut stream),
+                    Some(&mut flags),
+                    Some(&mut time),
+                    Some(&mut sample),
+                )?;
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    // One stream ending isn't the end of the file while the other is selected.
+                    reader.SetStreamSelection(stream, false)?;
+                    let video_done = !reader.GetStreamSelection(video)?.as_bool();
+                    let audio_done = audio
+                        .is_none_or(|a| !reader.GetStreamSelection(a).is_ok_and(|s| s.as_bool()));
+                    if video_done && audio_done {
+                        break;
+                    }
                     continue;
                 }
-                next_tick = tick + 1;
-                sample.SetSampleTime(tick * frame)?;
-                sample.SetSampleDuration(frame)?;
-                writer.WriteSample(video_out, &sample)?;
-                progress((time as f64 / length as f64).min(1.0));
-            } else if let Some(out) = audio_out {
-                sample.SetSampleTime(time)?;
-                writer.WriteSample(out, &sample)?;
+                let Some(sample): Option<IMFSample> = sample else {
+                    continue;
+                };
+                let time = time - start;
+                if time < 0 {
+                    continue;
+                }
+                if time >= length {
+                    // Video past the end of the cut means everything wanted has been read.
+                    if stream == video {
+                        break;
+                    }
+                    continue;
+                }
+                let time = offset + time;
+                if stream == video {
+                    // Each frame goes to the tick nearest to it, and a tick only takes one: that
+                    // halves the frame rate where asked and keeps the timestamps evenly spaced
+                    // either way, across the joins too.
+                    let tick = (time + frame / 2) / frame;
+                    if tick < next_tick {
+                        continue;
+                    }
+                    next_tick = tick + 1;
+                    sample.SetSampleTime(tick * frame)?;
+                    sample.SetSampleDuration(frame)?;
+                    writer.WriteSample(*video_out, &sample)?;
+                    progress((time as f64 / (total * 1e7)).min(1.0));
+                } else if let Some((out, _)) = audio_out {
+                    // Written as a sample of its own, with nothing but the sound and where it
+                    // goes: the reader's sample also carries the place it had in its file, which
+                    // the encoder would follow across a join.
+                    let buffer = sample.ConvertToContiguousBuffer()?;
+                    let mut data = std::ptr::null_mut();
+                    let mut len = 0;
+                    buffer.Lock(&mut data, None, Some(&mut len))?;
+                    let copy = crate::mux::memory_sample(
+                        std::slice::from_raw_parts(data, len as usize),
+                        time,
+                        sample.GetSampleDuration()?,
+                    );
+                    buffer.Unlock()?;
+                    writer.WriteSample(*out, &copy?)?;
+                }
             }
+            offset += length;
         }
-        writer.Finalize()
+        let output = output.ok_or_else(|| Error::new(E_FAIL, "nothing to write"))?;
+        output.writer.Finalize()
     }
+}
+
+/// A stretch of a video file: all of it, or the part between two times.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub src: std::path::PathBuf,
+    pub range: Option<(Duration, Duration)>,
+}
+
+/// Writes the parts one after another into `dst` as one video, in the first part's format
+/// (size, frame rate, codec). Joining two parts of one file is how a piece is cut out of its
+/// middle. Returns the size of the file written.
+pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result<u64> {
+    let _runtime = Runtime::start()?;
+    let mut format = None;
+    let mut sources = Vec::new();
+    for part in parts {
+        let source = probe(&open(&part.src, None)?.0, &part.src)?;
+        let options = ShareOptions {
+            compression: Compression::Original,
+            range: part.range,
+            codec: None,
+        };
+        let planned = plan(&source, &options)?;
+        sources.push((planned.start, planned.seconds, source.has_audio));
+        format.get_or_insert(planned);
+    }
+    let format = format.ok_or_else(|| Error::new(E_FAIL, "nothing to join"))?;
+    let stretches: Vec<Stretch> = parts
+        .iter()
+        .zip(&sources)
+        .map(|(part, &(start, seconds, has_audio))| Stretch {
+            src: &part.src,
+            start,
+            seconds,
+            has_audio,
+        })
+        .collect();
+    transcode(&stretches, dst, &format, &mut progress)?;
+    progress(1.0);
+    std::fs::metadata(dst)
+        .map(|file| file.len())
+        .map_err(|e| Error::new(E_FAIL, e.to_string()))
 }
 
 unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaType) -> Result<u32> {

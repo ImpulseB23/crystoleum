@@ -408,7 +408,9 @@ impl Capture {
         let rule = settings.rule(name.as_deref());
         let games_only = settings.source == Source::Games;
         // On a screen source the game shown, and the one clips go under, is the one in front.
-        let shown = if games_only {
+        let shown = if !settings.game_features {
+            None
+        } else if games_only {
             name.clone()
         } else {
             self.library.in_front(&windows).map(str::to_string)

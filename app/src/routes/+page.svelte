@@ -302,6 +302,7 @@
         </button>
       </div>
 
+      {#if settings.gameFeatures}
       <div class="scope" role="radiogroup" aria-label="Capture">
         <button
           role="radio"
@@ -320,6 +321,7 @@
           <MonitorIcon size={16} />Desktop
         </button>
       </div>
+      {/if}
 
       <section class="now" aria-label="Capture">
         {#if previewing}
@@ -388,7 +390,9 @@
       <nav aria-label="Sections">
         <button aria-current={view === "clips"} onclick={() => (view = "clips")}><FilmIcon size={16} />Clips</button>
         <button aria-current={view === "capture"} onclick={() => (view = "capture")}><VideoIcon size={16} />Capture</button>
-        <button aria-current={view === "games"} onclick={() => (view = "games")}><GamepadIcon size={16} />Games</button>
+        {#if settings.gameFeatures}
+          <button aria-current={view === "games"} onclick={() => (view = "games")}><GamepadIcon size={16} />Games</button>
+        {/if}
         <button aria-current={view === "settings"} onclick={() => (view = "settings")}>
           <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{/if}
         </button>
@@ -400,7 +404,7 @@
           <Clips {clips} folder={settings.outputDir} {saveKey} />
         {:else if view === "capture"}
           <Capture {settings} quality={app.quality} recording={status.recording} onchange={change} />
-        {:else if view === "games"}
+        {:else if view === "games" && settings.gameFeatures}
           <Games {settings} running={status.game} onchange={change} />
         {:else}
           <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} />

@@ -60,6 +60,19 @@
       <button class="plain" aria-label="Browse" title="Browse" onclick={browse}><BrowseIcon size={17} /></button>
     </div>
     <label class="row">
+      <span>Game features</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.gameFeatures}
+        onchange={(e) => {
+          const gameFeatures = e.currentTarget.checked;
+          const source = !gameFeatures && settings.source.kind === "games" ? { kind: "screen" as const, monitor: 0 } : settings.source;
+          onchange({ ...settings, gameFeatures, source });
+        }}
+      />
+    </label>
+    <label class="row">
       <span>Notifications</span>
       <input
         type="checkbox"

@@ -8,7 +8,8 @@
   import FolderIcon from "@lucide/svelte/icons/folder-open";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
-  import TrimIcon from "@lucide/svelte/icons/scissors";
+  import TrimIcon from "@lucide/svelte/icons/crop";
+  import CutIcon from "@lucide/svelte/icons/scissors";
   import FrameBackIcon from "@lucide/svelte/icons/step-back";
   import FrameForwardIcon from "@lucide/svelte/icons/step-forward";
   import ShareIcon from "@lucide/svelte/icons/share-2";
@@ -25,6 +26,7 @@
     onShareProgress,
     revealClip,
     trimClip,
+    cutClip,
     type Clip,
   } from "./api";
   import { kindOf, library, openShare, player } from "./clipStore.svelte";
@@ -193,14 +195,16 @@
     event.preventDefault();
   }
 
-  async function saveTrim() {
+  /** Saves the selection as a new clip, or with `remove` everything but the selection. */
+  async function save(remove: boolean) {
     saving = 0;
     note = null;
     paused = true;
     try {
-      await trimClip(clip.path, start, end);
+      await (remove ? cutClip : trimClip)(clip.path, start, end);
       library.version++;
-      note = { text: `Saved ${clock(end - start)} as a new clip`, failed: false };
+      const kept = remove ? duration - (end - start) : end - start;
+      note = { text: `Saved ${clock(kept)} as a new clip`, failed: false };
     } catch (error) {
       note = { text: String(error), failed: true };
     } finally {
@@ -357,8 +361,11 @@
       {/if}
     </span>
 
-    <button class="action" disabled={!trimmed || saving !== null} onclick={saveTrim}>
-      <TrimIcon size={16} />Save trim
+    <button class="action" disabled={!trimmed || saving !== null} title="Keep the selection" onclick={() => save(false)}>
+      <TrimIcon size={16} />Trim
+    </button>
+    <button class="action" disabled={!trimmed || saving !== null} title="Remove the selection" onclick={() => save(true)}>
+      <CutIcon size={16} />Cut out
     </button>
     <button
       class="action primary"

@@ -11,7 +11,7 @@
   import CompressDialog from "./CompressDialog.svelte";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
-  import { copyClips, deleteClip, fileSize, openFolder, type Clip } from "./api";
+  import { copyClips, deleteClip, fileSize, joinClips, openFolder, type Clip } from "./api";
   import { compress, library, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
 
   interface Props {
@@ -38,6 +38,25 @@
 
   // Screenshots can be ticked too, but there is nothing in them to compress.
   const videos = $derived(clips.filter((clip) => selected.has(clip.path) && clip.kind !== "screenshot"));
+
+  let joining = $state(false);
+
+  /** Joins the ticked clips into one, oldest first. */
+  async function joinSelected() {
+    const ordered = [...videos].sort((a, b) => a.modified - b.modified);
+    joining = true;
+    library.notice = `Joining ${ordered.length} clips`;
+    try {
+      await joinClips(ordered.map((clip) => clip.path));
+      selected.clear();
+      library.notice = "Joined into a new clip";
+    } catch (error) {
+      library.failure = String(error);
+    } finally {
+      joining = false;
+      library.version++;
+    }
+  }
 
   async function copySelected() {
     try {
@@ -136,6 +155,9 @@
         <button onclick={copySelected}>Copy</button>
         {#if videos.length}
           <button onclick={() => (compress.clips = videos)}>Compress</button>
+        {/if}
+        {#if videos.length > 1}
+          <button disabled={joining} onclick={joinSelected}>Join</button>
         {/if}
         <button onclick={deleteSelected}>Delete</button>
         <button onclick={() => selected.clear()}>Clear</button>

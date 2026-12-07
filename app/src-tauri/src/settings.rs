@@ -41,6 +41,9 @@ pub struct Settings {
     pub bookmarks: BTreeMap<PathBuf, Vec<f64>>,
     /// Show the small confirmation that appears on screen after an action.
     pub notifications: bool,
+    /// Everything to do with games: finding them, filing clips under them, their rules and
+    /// recording only the game. Off for someone who just records their screen.
+    pub game_features: bool,
     /// Games the launchers don't list, recognised by their program's file name.
     pub added_games: Vec<AddedGame>,
     /// Most the clips folder may hold, in gigabytes; the oldest clips go first. 0 for no limit.
@@ -222,6 +225,7 @@ impl Default for Settings {
             favourites: BTreeSet::new(),
             bookmarks: BTreeMap::new(),
             notifications: true,
+            game_features: true,
             added_games: Vec::new(),
             storage_limit_gb: 0,
             hotkeys: Hotkeys::default(),
@@ -346,6 +350,9 @@ impl Settings {
 
     /// Clamps values that came from the UI or a hand-edited file to what the engine supports.
     pub fn sanitized(mut self) -> Self {
+        if !self.game_features && self.source == Source::Games {
+            self.source = Source::default();
+        }
         self.replay_seconds = self.replay_seconds.clamp(15, 1200);
         self.custom.fps = match self.custom.fps {
             0..=45 => 30,
@@ -378,7 +385,8 @@ impl Settings {
 
     /// The rule for the game that's open, or one that does nothing.
     pub fn rule(&self, game: Option<&str>) -> GameRule {
-        game.and_then(|name| self.game_rules.get(name))
+        game.filter(|_| self.game_features)
+            .and_then(|name| self.game_rules.get(name))
             .copied()
             .unwrap_or_default()
     }

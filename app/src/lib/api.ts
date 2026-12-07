@@ -64,6 +64,8 @@ export interface Settings {
   storageLimitGb: number;
   /** Show the confirmation that appears on screen after an action. */
   notifications: boolean;
+  /** Everything to do with games. Off for someone who only records their screen. */
+  gameFeatures: boolean;
   hotkeys: Hotkeys;
   welcomed: boolean;
   trayNoticeShown: boolean;
@@ -242,6 +244,11 @@ export const compressClip = (path: string, level: ShareLevel, codec: Codec) =>
   invoke<number>("compress_clip", { path, level, codec });
 /** Starts dragging a clip out of the window as a file. Resolves once it's dropped or given up. */
 export const dragClip = (path: string) => invoke<void>("drag_clip", { path });
+/** Saves a clip without the part between two times as a new clip, and returns its path. */
+export const cutClip = (path: string, start: number, end: number) =>
+  invoke<string>("cut_clip", { path, start, end });
+/** Joins clips in the order given into a new clip next to the first, and returns its path. */
+export const joinClips = (paths: string[]) => invoke<string>("join_clips", { paths });
 /** Saves part of a clip as a new clip next to it and returns the new file's path. */
 export const trimClip = (path: string, start: number, end: number) =>
   invoke<string>("trim_clip", { path, start, end });

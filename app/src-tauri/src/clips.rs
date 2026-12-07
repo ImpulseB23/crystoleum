@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use iterum_engine::{Codec, Compression, ShareOptions};
+use iterum_engine::{Codec, Compression, Part, ShareOptions};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -328,15 +328,79 @@ pub fn trim_clip(
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let mut target = path.with_file_name(format!("{stem} (trimmed).mp4"));
-    let mut n = 2;
-    while target.exists() {
-        target = path.with_file_name(format!("{stem} (trimmed {n}).mp4"));
-        n += 1;
-    }
+    let target = beside(&path, "trimmed");
     let options = share_options(Level::Original, Some((start, end)), None);
     iterum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
+    Ok(target)
+}
+
+/// A new file name next to `path`: its name with `what` in brackets, numbered if taken.
+fn beside(path: &Path, what: &str) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut target = path.with_file_name(format!("{stem} ({what}).mp4"));
+    let mut n = 2;
+    while target.exists() {
+        target = path.with_file_name(format!("{stem} ({what} {n}).mp4"));
+        n += 1;
+    }
+    target
+}
+
+/// Saves a clip without the part between two times, as a new clip next to it. Returns its path.
+#[tauri::command(async)]
+pub fn cut_clip(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+    start: f64,
+    end: f64,
+) -> Result<PathBuf, String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let length = media::duration(&path).map_err(|e| e.message())?;
+    let keep = [(0.0, start.max(0.0)), (end.min(length), length)];
+    let parts: Vec<Part> = keep
+        .into_iter()
+        .filter(|(from, to)| to - from > 0.05)
+        .map(|(from, to)| Part {
+            src: path.clone(),
+            range: Some((Duration::from_secs_f64(from), Duration::from_secs_f64(to))),
+        })
+        .collect();
+    if parts.is_empty() {
+        return Err("Nothing would be left".into());
+    }
+    let target = beside(&path, "cut");
+    iterum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
+        let _ = std::fs::remove_file(&target);
+        e.message()
+    })?;
+    Ok(target)
+}
+
+/// Joins clips, in the order given, into a new clip next to the first. Returns its path.
+#[tauri::command(async)]
+pub fn join_clips(
+    app: AppHandle,
+    state: State<'_, App>,
+    paths: Vec<PathBuf>,
+) -> Result<PathBuf, String> {
+    if paths.len() < 2 || !paths.iter().all(|path| is_clip(&state, path)) {
+        return Err("Not clips".into());
+    }
+    let parts: Vec<Part> = paths
+        .iter()
+        .map(|path| Part {
+            src: path.clone(),
+            range: None,
+        })
+        .collect();
+    let target = beside(&paths[0], "joined");
+    iterum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
+        let _ = std::fs::remove_file(&target);
+        e.message()
+    })?;
     Ok(target)
 }
 
