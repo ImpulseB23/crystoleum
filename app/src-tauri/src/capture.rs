@@ -549,8 +549,13 @@ impl Capture {
             let chosen = settings.microphones.iter().cloned();
             audio.extend(chosen.map(|id| AudioSource::Microphone(Some(id))));
         }
+        // A setting carried over from another computer may name a codec this one can't encode.
+        let codec = Some(settings.codec.engine())
+            .filter(|codec| iterum_engine::codecs().contains(codec))
+            .unwrap_or(iterum_engine::Codec::H264);
         let opts = CaptureOptions {
             target: found.target,
+            codec,
             fps: video.fps,
             height: Some(video.height),
             frame: found.frame,

@@ -124,6 +124,7 @@ impl Pipeline {
         });
         let (width, height) = output_size(size, opts.height);
         let config = EncoderConfig {
+            codec: opts.codec,
             width,
             height,
             fps: opts.fps,
@@ -295,7 +296,7 @@ impl Pipeline {
                 unsafe { output.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut header, None)? };
                 header
             }
-            Err(_) => mux::parameter_sets(&first.data),
+            Err(_) => mux::parameter_sets(self.config.codec, &first.data),
         };
         Ok(VideoFormat {
             config: self.config.clone(),

@@ -22,7 +22,7 @@ use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
 pub use audio::{microphones, AudioLevels, AudioSource, Microphone};
-pub use encoder::RateControl;
+pub use encoder::{codecs, Codec, RateControl};
 pub use pipeline::output_size;
 pub use session::Session;
 pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
@@ -31,6 +31,7 @@ pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
 #[derive(Clone)]
 pub struct CaptureOptions {
     pub target: CaptureTarget,
+    pub codec: Codec,
     pub fps: u32,
     /// Output height in lines; the width follows the monitor's aspect ratio. `None` or anything
     /// taller than the monitor records at native resolution.

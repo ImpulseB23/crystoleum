@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use iterum_engine::{
-    record_primary_monitor, AudioLayout, AudioSource, CaptureOptions, CaptureTarget, RateControl,
+    record_primary_monitor, AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Codec,
+    RateControl,
 };
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
@@ -31,6 +32,12 @@ fn main() {
         },
     };
 
+    let codec = match args.windows(2).find(|w| w[0] == "--codec").map(|w| w[1].as_str()) {
+        Some("hevc") => Codec::Hevc,
+        Some("av1") => Codec::Av1,
+        _ => Codec::H264,
+    };
+
     // --app <pid> may be given several times; without it the whole system is recorded.
     let apps: Vec<AudioSource> = args
         .windows(2)
@@ -46,6 +53,7 @@ fn main() {
 
     let opts = CaptureOptions {
         target: CaptureTarget::Monitor(0),
+        codec,
         fps: flag("--fps").unwrap_or(60),
         height: flag("--height"),
         rate,

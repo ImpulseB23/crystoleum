@@ -1,9 +1,11 @@
 <script lang="ts">
   import {
+    listCodecs,
     listMicrophones,
     listSources,
     megabytes,
     span,
+    type Codec,
     type Microphone,
     type Quality,
     type QualityInfo,
@@ -42,6 +44,12 @@
   );
   const refresh = () => listSources().then((list) => (sources = list));
   $effect(() => void refresh());
+
+  const codecNames: Record<Codec, string> = { h264: "H.264", hevc: "HEVC", av1: "AV1" };
+  let codecs = $state<Codec[]>(["h264"]);
+  $effect(() => {
+    listCodecs().then((list) => (codecs = list));
+  });
 
   let microphones = $state<Microphone[]>([]);
   $effect(() => {
@@ -150,6 +158,17 @@
         </button>
       {/each}
     </div>
+    <label class="row">
+      <span class="stack">
+        Codec
+        {#if settings.codec !== "h264"}<small>Smaller files. Shared copies are H.264.</small>{/if}
+      </span>
+      <select value={settings.codec} disabled={recording} onchange={(e) => set("codec", e.currentTarget.value as Codec)}>
+        {#each codecs as codec}
+          <option value={codec}>{codecNames[codec]}</option>
+        {/each}
+      </select>
+    </label>
     {#if settings.quality === "custom"}
       <label class="row">
         <span>Resolution</span>

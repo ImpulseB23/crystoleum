@@ -5,18 +5,19 @@ use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter, MFAudioFormat_AAC, MFCreateAttributes,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
     MFMediaType_Audio, MFMediaType_Video, MFSampleExtension_CleanPoint,
-    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
+    MFTranscodeContainerType_MPEG4, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
     MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_USER_DATA, MF_SINK_WRITER_DISABLE_THROTTLING,
+    MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_USER_DATA,
+    MF_SINK_WRITER_DISABLE_THROTTLING,
     MF_TRANSCODE_CONTAINERTYPE,
 };
 
 use crate::audio::AudioFormat;
-use crate::encoder;
+use crate::encoder::{self, Codec};
 use crate::pipeline::{Formats, Packet, Track, VideoFormat};
 
-/// Writes already-encoded H.264 and AAC packets into an MP4 without re-encoding (sink writer
+/// Writes already-encoded video and AAC packets into an MP4 without re-encoding (sink writer
 /// passthrough). Each audio source becomes its own track.
 pub struct Mp4Writer {
     writer: IMFSinkWriter,
@@ -85,9 +86,12 @@ fn video_type(format: &VideoFormat) -> Result<IMFMediaType> {
     let t = unsafe { MFCreateMediaType()? };
     unsafe {
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &format.config.codec.subtype())?;
         t.SetUINT32(&MF_MT_AVG_BITRATE, format.config.rate.max_bitrate())?;
-        t.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
+        t.SetUINT32(&MF_MT_MPEG2_PROFILE, format.config.codec.profile())?;
+        if !format.sequence_header.is_empty() {
+            t.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
+        }
     }
     encoder::set_video_format(&t, &format.config)?;
     Ok(t)
@@ -127,12 +131,18 @@ pub fn memory_sample(data: &[u8], time: i64, duration: i64) -> Result<IMFSample>
     }
 }
 
-/// Extracts the SPS and PPS NAL units from an Annex B H.264 stream, keeping start codes, which is
-/// the layout Media Foundation expects in MF_MT_MPEG_SEQUENCE_HEADER.
-pub fn parameter_sets(annex_b: &[u8]) -> Vec<u8> {
+/// Extracts the parameter sets from the first packet of an Annex B stream, keeping start codes,
+/// which is the layout Media Foundation expects in MF_MT_MPEG_SEQUENCE_HEADER: SPS and PPS for
+/// H.264, and VPS, SPS and PPS for HEVC. AV1 has no such units; its header travels in the stream.
+pub fn parameter_sets(codec: Codec, annex_b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for nal in nal_units(annex_b) {
-        if matches!(nal.first().map(|b| b & 0x1f), Some(7 | 8)) {
+        let kept = match (codec, nal.first()) {
+            (Codec::H264, Some(b)) => matches!(b & 0x1f, 7 | 8),
+            (Codec::Hevc, Some(b)) => matches!((b >> 1) & 0x3f, 32..=34),
+            _ => false,
+        };
+        if kept {
             out.extend_from_slice(&[0, 0, 0, 1]);
             out.extend_from_slice(nal);
         }
@@ -178,13 +188,25 @@ mod tests {
             0, 0, 0, 1, 0x65, 0x88, 0x84, // IDR slice
         ];
         assert_eq!(
-            parameter_sets(&stream),
+            parameter_sets(Codec::H264, &stream),
             vec![0, 0, 0, 1, 0x67, 0x64, 0x00, 0x2a, 0, 0, 0, 1, 0x68, 0xee, 0x3c]
         );
     }
 
     #[test]
     fn no_parameter_sets_in_p_frame() {
-        assert!(parameter_sets(&[0, 0, 0, 1, 0x41, 0x9a, 0x00]).is_empty());
+        assert!(parameter_sets(Codec::H264, &[0, 0, 0, 1, 0x41, 0x9a, 0x00]).is_empty());
+    }
+
+    #[test]
+    fn extracts_hevc_parameter_sets() {
+        let stream = [
+            0, 0, 0, 1, 0x40, 0x01, 0x0c, // VPS
+            0, 0, 0, 1, 0x42, 0x01, 0x01, // SPS
+            0, 0, 0, 1, 0x44, 0x01, 0xc0, // PPS
+            0, 0, 0, 1, 0x26, 0x01, 0xaf, // IDR slice
+        ];
+        assert_eq!(parameter_sets(Codec::Hevc, &stream).len(), 21);
+        assert!(parameter_sets(Codec::Av1, &stream).is_empty());
     }
 }

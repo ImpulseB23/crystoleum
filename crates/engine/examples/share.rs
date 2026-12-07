@@ -24,6 +24,12 @@ fn main() {
     };
     let opts = ShareOptions {
         compression,
+        codec: match args.windows(2).find(|w| w[0] == "--codec").map(|w| w[1].as_str()) {
+            Some("h264") => Some(iterum_engine::Codec::H264),
+            Some("hevc") => Some(iterum_engine::Codec::Hevc),
+            Some("av1") => Some(iterum_engine::Codec::Av1),
+            _ => None,
+        },
         range: {
             let seconds = |i: usize| args.get(i).and_then(|s| s.parse().ok()).map(Duration::from_secs_f64);
             seconds(3).zip(seconds(4))

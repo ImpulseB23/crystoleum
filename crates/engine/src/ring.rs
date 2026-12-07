@@ -235,7 +235,7 @@ fn segment(dir: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encoder::{EncoderConfig, RateControl};
+    use crate::encoder::{Codec, EncoderConfig, RateControl};
     use crate::pipeline::VideoFormat;
 
     const SEC: i64 = 10_000_000;
@@ -271,6 +271,7 @@ mod tests {
         Formats {
             video: VideoFormat {
                 config: EncoderConfig {
+                    codec: Codec::H264,
                     width: 2,
                     height: 2,
                     fps: 10,

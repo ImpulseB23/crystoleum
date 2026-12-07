@@ -3,7 +3,8 @@ use std::mem::ManuallyDrop;
 use windows::core::{Error, Interface, Result, GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
-    eAVEncH264VProfile_High, CODECAPI_AVEncVideoMinQP,
+    eAVEncAV1VProfile_Main_420_8, eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_8,
+    CODECAPI_AVEncVideoMinQP, MFVideoFormat_AV1, MFVideoFormat_HEVC,
     CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFMediaType,
@@ -26,9 +27,65 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_UI4};
 
 use crate::d3d::Gpu;
+use crate::Runtime;
+
+/// How the video is compressed. The newer two need less data for the same picture, but fewer
+/// programs and devices can play them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl Codec {
+    pub(crate) fn subtype(self) -> GUID {
+        match self {
+            Self::H264 => MFVideoFormat_H264,
+            Self::Hevc => MFVideoFormat_HEVC,
+            Self::Av1 => MFVideoFormat_AV1,
+        }
+    }
+
+    pub(crate) fn from_subtype(subtype: GUID) -> Option<Self> {
+        [Self::H264, Self::Hevc, Self::Av1]
+            .into_iter()
+            .find(|codec| codec.subtype() == subtype)
+    }
+
+    /// An H.264 quantizer on this codec's own scale: HEVC shares H.264's 0 to 51, and AV1
+    /// encoders take 0 to 63 for the same range of quality.
+    fn quantizer(self, h264: u32) -> u32 {
+        match self {
+            Self::H264 | Self::Hevc => h264,
+            Self::Av1 => (h264 * 63 + 25) / 51,
+        }
+    }
+
+    /// The 8-bit 4:2:0 profile, which is what screen capture produces and everything plays.
+    pub(crate) fn profile(self) -> u32 {
+        match self {
+            Self::H264 => eAVEncH264VProfile_High.0 as u32,
+            Self::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
+            Self::Av1 => eAVEncAV1VProfile_Main_420_8.0 as u32,
+        }
+    }
+}
+
+/// The codecs this computer can encode on its graphics card.
+pub fn codecs() -> Vec<Codec> {
+    let Ok(_runtime) = Runtime::start() else {
+        return Vec::new();
+    };
+    [Codec::H264, Codec::Hevc, Codec::Av1]
+        .into_iter()
+        .filter(|codec| hardware_encoders(*codec).is_ok_and(|list| !list.is_empty()))
+        .collect()
+}
 
 #[derive(Clone)]
 pub struct EncoderConfig {
+    pub codec: Codec,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -37,8 +94,8 @@ pub struct EncoderConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RateControl {
-    /// Quality-targeted variable bitrate. `qp` is the H.264 quantizer the encoder may not go below
-    /// (lower looks better; 18-26 is the useful range), so simple scenes stay small, and
+    /// Quality-targeted variable bitrate. `qp` is the quantizer the encoder may not go below, on
+    /// H.264's scale whatever the codec (lower looks better; 18-26 is the useful range), so simple scenes stay small, and
     /// `max_bitrate` bounds complex ones.
     Quality { qp: u32, max_bitrate: u32 },
     /// Constant bitrate, for predictable file sizes.
@@ -61,7 +118,7 @@ pub enum Event {
     DrainComplete,
 }
 
-/// Hardware H.264 encoder MFT driven through the async MFT event model.
+/// Hardware encoder MFT driven through the async MFT event model.
 pub struct Encoder {
     activate: IMFActivate,
     mft: IMFTransform,
@@ -75,7 +132,7 @@ impl Encoder {
     /// Picks the first hardware encoder on the same adapter as `gpu` that accepts the config.
     pub fn new(gpu: &Gpu, cfg: &EncoderConfig) -> Result<Self> {
         let mut last_err = None;
-        for activate in hardware_encoders()? {
+        for activate in hardware_encoders(cfg.codec)? {
             if let Ok(luid) = unsafe { activate.GetUINT64(&MFT_ENUM_ADAPTER_LUID) }
                 && luid != gpu.adapter_luid
             {
@@ -92,7 +149,7 @@ impl Encoder {
         Err(last_err.unwrap_or_else(|| {
             Error::new(
                 windows::Win32::Foundation::E_FAIL,
-                "no hardware H.264 encoder",
+                "the graphics card has no encoder for this codec",
             )
         }))
     }
@@ -128,7 +185,7 @@ impl Encoder {
                 set_u32(&codec, &CODECAPI_AVEncCommonMaxBitRate, max_bitrate)?;
                 // Without the floor the stream is still capped, just larger on simple scenes.
                 if unsafe { codec.IsSupported(&CODECAPI_AVEncVideoMinQP) }.is_ok() {
-                    set_u32(&codec, &CODECAPI_AVEncVideoMinQP, qp)?;
+                    set_u32(&codec, &CODECAPI_AVEncVideoMinQP, cfg.codec.quantizer(qp))?;
                 }
             }
             RateControl::Cbr { bitrate } => {
@@ -147,9 +204,9 @@ impl Encoder {
         unsafe {
             let output = MFCreateMediaType()?;
             output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            output.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+            output.SetGUID(&MF_MT_SUBTYPE, &cfg.codec.subtype())?;
             output.SetUINT32(&MF_MT_AVG_BITRATE, cfg.rate.max_bitrate())?;
-            output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            output.SetUINT32(&MF_MT_MPEG2_PROFILE, cfg.codec.profile())?;
             set_video_format(&output, cfg)?;
             mft.SetOutputType(0, &output, 0)?;
 
@@ -242,12 +299,12 @@ impl Drop for Encoder {
     }
 }
 
-fn hardware_encoders() -> Result<Vec<IMFActivate>> {
+fn hardware_encoders(codec: Codec) -> Result<Vec<IMFActivate>> {
     enumerate(
         MFT_CATEGORY_VIDEO_ENCODER,
         MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
         Some((MFMediaType_Video, MFVideoFormat_NV12)),
-        (MFMediaType_Video, MFVideoFormat_H264),
+        (MFMediaType_Video, codec.subtype()),
     )
 }
 

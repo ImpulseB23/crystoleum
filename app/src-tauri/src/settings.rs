@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub source: Source,
+    pub codec: Codec,
     pub replay_enabled: bool,
     pub replay_seconds: u32,
     pub quality: Quality,
@@ -39,6 +40,44 @@ pub struct GameRule {
     pub replay: bool,
     /// Record from the moment the game opens until it closes.
     pub record: bool,
+}
+
+/// How recordings are compressed. Newer codecs make smaller files but play in fewer places.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Codec {
+    #[default]
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl Codec {
+    pub fn engine(self) -> iterum_engine::Codec {
+        match self {
+            Self::H264 => iterum_engine::Codec::H264,
+            Self::Hevc => iterum_engine::Codec::Hevc,
+            Self::Av1 => iterum_engine::Codec::Av1,
+        }
+    }
+
+    pub fn from_engine(codec: iterum_engine::Codec) -> Self {
+        match codec {
+            iterum_engine::Codec::H264 => Self::H264,
+            iterum_engine::Codec::Hevc => Self::Hevc,
+            iterum_engine::Codec::Av1 => Self::Av1,
+        }
+    }
+
+    /// Share of H.264's bitrate this codec needs for the same picture. Measured on gameplay
+    /// with this app's encoders: AV1 at 8 Mbps scored above H.264 at 11.
+    fn bitrate_factor(self) -> f64 {
+        match self {
+            Self::H264 => 1.0,
+            Self::Hevc => 0.85,
+            Self::Av1 => 0.7,
+        }
+    }
 }
 
 /// What gets captured.
@@ -104,6 +143,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             source: Source::default(),
+            codec: Codec::default(),
             replay_enabled: true,
             replay_seconds: 120,
             quality: Quality::High,
@@ -152,7 +192,7 @@ impl Quality {
     /// Presets are relative to the screen so that each one looks about equally sharp on any
     /// monitor: Ultra records at the screen's resolution, High and Medium one step below it and
     /// Low two steps below. High never goes under 1080p.
-    pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
+    pub fn video(self, screen: (u32, u32), custom: &Custom, codec: Codec) -> Video {
         // (steps down the ladder, fps, quantizer floor, Mbps at 1440p60)
         let (steps, fps, qp, mbps_1440p60) = match self {
             Self::Low => (2, 30, 26, 20.0),
@@ -189,7 +229,7 @@ impl Quality {
         // Bitrate needs grow slower than pixel count, roughly to the power of 0.75.
         let pixels_per_second = width as f64 * height as f64 * fps as f64;
         let scale = (pixels_per_second / (2560.0 * 1440.0 * 60.0)).powf(0.75);
-        let mbps = (mbps_1440p60 * scale).round().max(1.0) as u32;
+        let mbps = (mbps_1440p60 * scale * codec.bitrate_factor()).round().max(1.0) as u32;
         Video {
             width,
             height,
@@ -255,14 +295,14 @@ impl Settings {
     }
 
     pub fn video(&self, screen: (u32, u32)) -> Video {
-        self.quality.video(screen, &self.custom)
+        self.quality.video(screen, &self.custom, self.codec)
     }
 
     /// True when `other` needs the capture session restarted to take effect.
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                (s.replay_enabled, s.quality, s.source.clone()),
+                (s.replay_enabled, s.quality, s.source.clone(), s.codec),
                 s.microphones.clone(),
                 // Custom values only matter while Custom is selected.
                 (s.quality == Quality::Custom).then_some(s.custom),
@@ -320,7 +360,7 @@ mod tests {
     }
 
     fn spec(quality: Quality, screen: (u32, u32)) -> (u32, u32, u32) {
-        let v = quality.video(screen, &Custom::default());
+        let v = quality.video(screen, &Custom::default(), Codec::H264);
         (v.height, v.fps, v.mbps)
     }
 
@@ -360,7 +400,7 @@ mod tests {
             fps: 120,
             bitrate_mbps: 12,
         };
-        let v = Quality::Custom.video(QHD, &custom);
+        let v = Quality::Custom.video(QHD, &custom, Codec::Av1);
         assert_eq!((v.width, v.height, v.fps, v.mbps), (1280, 720, 120, 12));
         assert_eq!(
             v.rate(),

@@ -7,11 +7,11 @@ use std::time::Duration;
 use windows::core::{Error, Result, GUID, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, CODECAPI_AVEncCommonMeanBitRate,
+    eAVEncCommonRateControlMode_CBR, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonRateControlMode, IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter,
     IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType,
     MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
-    MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_NV12,
     MFVideoInterlace_Progressive, MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
     MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
     MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
@@ -24,7 +24,7 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 
 use crate::d3d::Gpu;
-use crate::encoder::pack;
+use crate::encoder::{pack, Codec};
 use crate::Runtime;
 
 const ANY_STREAM: u32 = 0xFFFF_FFFE;
@@ -61,11 +61,14 @@ pub struct ShareOptions {
     pub compression: Compression,
     /// Keep only the part of the clip between these two times.
     pub range: Option<(Duration, Duration)>,
+    /// The codec to encode the copy with, or `None` for the one the clip was recorded in.
+    pub codec: Option<Codec>,
 }
 
 /// What the shared copy will be.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SharePlan {
+    pub codec: Codec,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -81,6 +84,7 @@ pub struct SharePlan {
 }
 
 struct Source {
+    codec: Option<Codec>,
     width: u32,
     height: u32,
     fps: u32,
@@ -139,14 +143,19 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
     let width = ((source.width as u64 * height as u64 / source.height as u64) as u32 + 1) & !1;
     let height = height & !1;
 
+    let codec = opts.codec.or(source.codec).unwrap_or(Codec::H264);
+    let same_codec = source.codec == Some(codec);
     let audio_bps = if source.has_audio { AUDIO_BPS } else { 0 };
     let original_bps = (source.bytes as f64 * 8.0 / source.seconds - audio_bps as f64).max(100_000.0);
-    // Never more than the original spent: that would only make the file bigger.
-    let video_bps = (bits_per_pixel * width as f64 * height as f64 * fps as f64).min(original_bps);
+    // Never more than the original spent, which would only make the file bigger. H.264 needs
+    // about half as much again to look like a clip recorded with a newer codec.
+    let ceiling = if same_codec { original_bps } else { original_bps * 1.5 };
+    let video_bps = (bits_per_pixel * width as f64 * height as f64 * fps as f64).min(ceiling);
     let unchanged = (width, height, fps) == (source.width & !1, source.height & !1, source.fps);
-    let copy = !trimmed && unchanged && video_bps >= original_bps;
+    let copy = !trimmed && unchanged && same_codec && video_bps >= original_bps;
 
     Ok(SharePlan {
+        codec,
         width,
         height,
         fps,
@@ -209,6 +218,7 @@ fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
             .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
         let ticks = u64::try_from(&duration)?;
         Ok(Source {
+            codec: native.GetGUID(&MF_MT_SUBTYPE).ok().and_then(Codec::from_subtype),
             width: (size >> 32) as u32,
             height: size as u32,
             fps: (numerator / denominator).round().max(1.0) as u32,
@@ -340,9 +350,9 @@ unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaTy
     unsafe {
         let output = MFCreateMediaType()?;
         output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        output.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        output.SetGUID(&MF_MT_SUBTYPE, &plan.codec.subtype())?;
         output.SetUINT32(&MF_MT_AVG_BITRATE, plan.video_bps)?;
-        output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+        output.SetUINT32(&MF_MT_MPEG2_PROFILE, plan.codec.profile())?;
         output.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
         output.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
         output.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
@@ -393,12 +403,20 @@ mod tests {
 
     /// A minute of 1440p60 at about 30 Mbps.
     fn source() -> Source {
-        Source { width: 2560, height: 1440, fps: 60, seconds: 60.0, bytes: 225 * MB, has_audio: true }
+        Source {
+            codec: Some(Codec::H264),
+            width: 2560,
+            height: 1440,
+            fps: 60,
+            seconds: 60.0,
+            bytes: 225 * MB,
+            has_audio: true,
+        }
     }
 
     fn at(compression: Compression, last: Option<u64>) -> SharePlan {
         let range = last.map(|n| (Duration::from_secs(60 - n), Duration::from_secs(60)));
-        let opts = ShareOptions { compression, range };
+        let opts = ShareOptions { compression, range, codec: Some(Codec::H264) };
         plan(&source(), &opts).unwrap()
     }
 
@@ -444,11 +462,34 @@ mod tests {
 
     #[test]
     fn never_scales_up_or_spends_more_than_the_original() {
-        let small = Source { width: 1280, height: 720, fps: 30, seconds: 10.0, bytes: MB, has_audio: false };
-        let opts = ShareOptions { compression: Compression::High, range: None };
+        let small = Source {
+            codec: Some(Codec::H264),
+            width: 1280,
+            height: 720,
+            fps: 30,
+            seconds: 10.0,
+            bytes: MB,
+            has_audio: false,
+        };
+        let opts = ShareOptions { compression: Compression::High, range: None, codec: None };
         let p = plan(&small, &opts).unwrap();
         assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
         // Already below what High would spend, so it's left alone.
         assert!(p.copy);
+    }
+
+    #[test]
+    fn sharing_a_newer_codec_converts_it_and_a_trim_keeps_it() {
+        let av1 = Source { codec: Some(Codec::Av1), ..source() };
+        let options = |codec| ShareOptions { compression: Compression::Original, range: None, codec };
+
+        let shared = plan(&av1, &options(Some(Codec::H264))).unwrap();
+        assert_eq!(shared.codec, Codec::H264);
+        assert!(!shared.copy);
+        assert!(shared.bytes > av1.bytes);
+
+        let kept = plan(&av1, &options(None)).unwrap();
+        assert_eq!(kept.codec, Codec::Av1);
+        assert!(kept.copy);
     }
 }

@@ -111,7 +111,7 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
     let screen = lock(&state.capture).source_size(&settings.source);
-    let video = |quality: Quality| quality.video(screen, &settings.custom);
+    let video = |quality: Quality| quality.video(screen, &settings.custom, settings.codec);
     Snapshot {
         quality: QualityInfo {
             screen_width: screen.0,
@@ -408,6 +408,15 @@ fn audio_levels(state: State<'_, App>) -> (f32, f32) {
     state.levels.take()
 }
 
+/// The codecs this computer's graphics card can record in.
+#[tauri::command(async)]
+fn list_codecs() -> Vec<settings::Codec> {
+    iterum_engine::codecs()
+        .into_iter()
+        .map(settings::Codec::from_engine)
+        .collect()
+}
+
 #[tauri::command(async)]
 fn list_games() -> Vec<String> {
     games::installed()
@@ -569,6 +578,7 @@ pub fn run() {
             list_sources,
             list_microphones,
             list_games,
+            list_codecs,
             audio_levels,
             clips::list_clips,
             clips::clip_thumbnail,

@@ -12,4 +12,5 @@ fn main() {
         }
         Err(e) => println!("microphones failed: {e}"),
     }
+    println!("hardware encoders: {:?}", iterum_engine::codecs());
 }

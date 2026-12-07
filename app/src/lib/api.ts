@@ -28,8 +28,11 @@ export interface HotkeyError {
   message: string;
 }
 
+export type Codec = "h264" | "hevc" | "av1";
+
 export interface Settings {
   source: Source;
+  codec: Codec;
   replayEnabled: boolean;
   replaySeconds: number;
   quality: Quality;
@@ -146,6 +149,8 @@ export const openFolder = () => invoke<void>("open_folder");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 export const listGames = () => invoke<string[]>("list_games");
+/** The codecs this computer's graphics card can record in. */
+export const listCodecs = () => invoke<Codec[]>("list_codecs");
 /** Loudest the desktop audio and the microphones have been since the last call, 0 to 1. */
 export const audioLevels = () => invoke<[number, number]>("audio_levels");
 export const deleteClip = (path: string) => invoke<void>("delete_clip", { path });

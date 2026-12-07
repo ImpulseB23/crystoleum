@@ -26,6 +26,7 @@ fn main() {
 
     let opts = CaptureOptions {
         target: CaptureTarget::Monitor(0),
+        codec: iterum_engine::Codec::H264,
         fps: 60,
         height: None,
         rate: RateControl::Quality { qp: 22, max_bitrate: 50_000_000 },

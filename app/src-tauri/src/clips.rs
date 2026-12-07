@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use iterum_engine::{Compression, ShareOptions};
+use iterum_engine::{Codec, Compression, ShareOptions};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -146,7 +146,8 @@ impl Level {
     }
 }
 
-fn share_options(level: Level, range: Option<(f64, f64)>) -> ShareOptions {
+/// `codec` is what the copy is encoded with; `None` keeps the clip's own.
+fn share_options(level: Level, range: Option<(f64, f64)>, codec: Option<Codec>) -> ShareOptions {
     ShareOptions {
         compression: match level {
             Level::Original => Compression::Original,
@@ -155,6 +156,7 @@ fn share_options(level: Level, range: Option<(f64, f64)>) -> ShareOptions {
             Level::Small => Compression::Small,
             Level::Smallest => Compression::Smallest,
         },
+        codec,
         range: range.map(|(start, end)| {
             let start = start.max(0.0);
             (
@@ -171,7 +173,8 @@ pub fn share_plan(
     level: Level,
     range: Option<(f64, f64)>,
 ) -> Result<ShareInfo, String> {
-    let plan = iterum_engine::plan_share(&path, &share_options(level, range))
+    let options = share_options(level, range, Some(Codec::H264));
+    let plan = iterum_engine::plan_share(&path, &options)
         .map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
@@ -203,7 +206,8 @@ pub fn share_clip(
     let (_, bytes) = iterum_engine::share(
         &path,
         &target,
-        &share_options(level, range),
+        // Shared copies are H.264 so that they play for whoever receives them.
+        &share_options(level, range, Some(Codec::H264)),
         progress(&app),
     )
     .map_err(|e| e.message())?;
@@ -247,7 +251,7 @@ pub fn trim_clip(
         target = path.with_file_name(format!("{stem} (trimmed {n}).mp4"));
         n += 1;
     }
-    let options = share_options(Level::Original, Some((start, end)));
+    let options = share_options(Level::Original, Some((start, end)), None);
     iterum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
     Ok(target)
 }
