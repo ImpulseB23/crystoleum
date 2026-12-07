@@ -49,6 +49,10 @@ export interface Settings {
   outputDir: string;
   /** What happens by itself while a game is open, by the game's name. */
   gameRules: Record<string, GameRule>;
+  /** Games the launchers don't list, recognised by their program's file name. */
+  addedGames: { name: string; exe: string }[];
+  /** Most the clips folder may hold, in gigabytes. 0 for no limit. */
+  storageLimitGb: number;
   hotkeys: Hotkeys;
   welcomed: boolean;
   trayNoticeShown: boolean;

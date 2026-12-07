@@ -196,6 +196,9 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     if let Some(toast) = state.toast {
         toast.set_recording(lock(&state.capture).is_recording());
     }
+    if result.is_ok() {
+        clips::enforce_limit(&settings);
+    }
     notify(app);
     match result {
         Ok((text, tone, saved)) => {
@@ -461,6 +464,7 @@ fn report(app: &AppHandle, tick: Tick) {
         toast(app, "Recording started", Tone::Alert);
     }
     if let Some(saved) = tick.saved {
+        clips::enforce_limit(&lock(&state.settings).clone());
         let text = format!("Recording saved, {}", clock(saved.seconds));
         toast(app, &text, Tone::Info);
         let _ = app.emit("saved", saved);

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { listGames, type GameRule, type Settings } from "./api";
+  import RemoveIcon from "@lucide/svelte/icons/x";
+  import { listGames, listSources, type GameRule, type Settings, type Sources } from "./api";
 
   interface Props {
     settings: Settings;
@@ -9,13 +10,30 @@
 
   let installed = $state<string[] | null>(null);
   let query = $state("");
+
+  // Programs with a window open, to add one the launchers don't know about.
+  let open = $state<Sources["windows"]>([]);
+  const refresh = () => listSources().then((list) => (open = list.windows));
+  $effect(() => void refresh());
+  const added = $derived(new Map(settings.addedGames.map((game) => [game.name, game.exe])));
+
+  function add(exe: string) {
+    const window = open.find((w) => w.exe === exe);
+    if (!window) return;
+    onchange({ ...settings, addedGames: [...settings.addedGames, { name: window.title, exe }] });
+  }
+
+  function remove(name: string) {
+    const { [name]: _, ...gameRules } = settings.gameRules;
+    onchange({ ...settings, gameRules, addedGames: settings.addedGames.filter((game) => game.name !== name) });
+  }
   $effect(() => {
     listGames().then((list) => (installed = list));
   });
 
   // A game with a rule stays listed after it's uninstalled, so the rule can still be turned off.
   const names = $derived(
-    [...new Set([...(installed ?? []), ...Object.keys(settings.gameRules)])].sort((a, b) => a.localeCompare(b)),
+[...new Set([...(installed ?? []), ...added.keys(), ...Object.keys(settings.gameRules)])].sort((a, b) => a.localeCompare(b)),
   );
   const shown = $derived(names.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())));
 
@@ -32,9 +50,20 @@
     {#if installed !== null && names.length === 0}
       <p class="none">No games found</p>
     {:else if installed !== null}
-      {#if names.length > 10}
-        <input type="search" placeholder="Search" aria-label="Search games" bind:value={query} />
-      {/if}
+      <div class="top">
+        {#if names.length > 10}
+          <input type="search" placeholder="Search" aria-label="Search games" bind:value={query} />
+        {/if}
+        <select aria-label="Add a game" value="" onfocus={refresh} onchange={(e) => {
+          add(e.currentTarget.value);
+          e.currentTarget.value = "";
+        }}>
+          <option value="">Add a game</option>
+          {#each open.filter((w) => !settings.addedGames.some((g) => g.exe === w.exe)) as window (window.exe)}
+            <option value={window.exe}>{window.title} ({window.exe})</option>
+          {/each}
+        </select>
+      </div>
       <table>
         <thead>
           <tr>
@@ -47,7 +76,15 @@
           {#each shown as name (name)}
             {@const rule = settings.gameRules[name]}
             <tr>
-              <td>{name}</td>
+              <td>
+                {name}
+                {#if added.has(name)}
+                  <small>{added.get(name)}</small>
+                  <button class="remove" aria-label="Remove {name}" title="Remove" onclick={() => remove(name)}>
+                    <RemoveIcon size={14} />
+                  </button>
+                {/if}
+              </td>
               <td>
                 <input
                   type="checkbox"
@@ -77,9 +114,29 @@
 </div>
 
 <style>
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.5rem 0 0.25rem;
+  }
+  .top select {
+    margin-left: auto;
+    max-width: 16rem;
+  }
+  .remove {
+    display: inline-flex;
+    vertical-align: middle;
+    padding: 0.15rem;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+  }
+  .remove:hover {
+    color: var(--coral);
+  }
   input[type="search"] {
     width: 16rem;
-    margin: 0.5rem 0 0.25rem;
     padding: 0.4rem 0.6rem;
     border: 1px solid var(--line);
     border-radius: 6px;

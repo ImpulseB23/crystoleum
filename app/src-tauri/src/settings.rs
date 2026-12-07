@@ -28,11 +28,23 @@ pub struct Settings {
     pub game_rules: BTreeMap<String, GameRule>,
     /// Clips marked to keep. Automatic clean-up never removes them.
     pub favourites: BTreeSet<PathBuf>,
+    /// Games the launchers don't list, recognised by their program's file name.
+    pub added_games: Vec<AddedGame>,
+    /// Most the clips folder may hold, in gigabytes; the oldest clips go first. 0 for no limit.
+    pub storage_limit_gb: u32,
     pub hotkeys: Hotkeys,
     /// The first-run notice has been dismissed.
     pub welcomed: bool,
     /// The "still running in the tray" notice has been shown once.
     pub tray_notice_shown: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedGame {
+    pub name: String,
+    /// File name of the game's program, e.g. `javaw.exe`.
+    pub exe: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +172,8 @@ impl Default for Settings {
             output_dir: PathBuf::new(),
             game_rules: BTreeMap::new(),
             favourites: BTreeSet::new(),
+            added_games: Vec::new(),
+            storage_limit_gb: 0,
             hotkeys: Hotkeys::default(),
             welcomed: false,
             tray_notice_shown: false,
@@ -289,6 +303,13 @@ impl Settings {
         self.microphones.sort();
         self.microphones.dedup();
         self.game_rules.retain(|_, rule| rule.replay || rule.record);
+        for game in &mut self.added_games {
+            game.name = crate::games::folder_name(&game.name);
+        }
+        self.added_games
+            .retain(|game| !game.name.is_empty() && !game.exe.is_empty());
+        self.added_games
+            .dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
         self
     }
 

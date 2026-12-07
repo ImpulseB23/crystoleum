@@ -100,6 +100,37 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
     clips
 }
 
+/// Keeps the clips folder under the storage limit by removing the oldest clips that aren't
+/// favourites. Returns how many were removed.
+pub fn enforce_limit(settings: &crate::settings::Settings) -> usize {
+    if settings.storage_limit_gb == 0 {
+        return 0;
+    }
+    let limit = settings.storage_limit_gb as u64 * (1 << 30);
+    let dir = &settings.output_dir;
+    let mut clips: Vec<Clip> = clips_in(dir, None, false).collect();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            clips.extend(clips_in(&entry.path(), None, false));
+        }
+    }
+    let mut total: u64 = clips.iter().map(|clip| clip.bytes).sum();
+    clips.retain(|clip| !settings.favourites.contains(&clip.path));
+    clips.sort_by_key(|clip| clip.modified);
+
+    let mut removed = 0;
+    for clip in clips {
+        if total <= limit {
+            break;
+        }
+        if std::fs::remove_file(&clip.path).is_ok() {
+            total -= clip.bytes;
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Changes which clips are marked as favourites and saves that.
 fn edit_favourites(state: &State<'_, App>, edit: impl FnOnce(&mut std::collections::BTreeSet<PathBuf>)) {
     let mut settings = lock(&state.settings);

@@ -39,6 +39,9 @@ pub struct Capture {
     in_front: Option<(String, Instant)>,
     /// When the recording in progress started.
     recording_since: Option<Instant>,
+    /// When the game being captured closed. Its replay stays for a while so that the last
+    /// moments can still be saved.
+    closed: Option<Instant>,
     /// The game whose rule started the recording in progress; the recording ends with it.
     auto_recording: Option<String>,
     /// The open game whose rule has already started a recording, so stopping that recording by
@@ -326,6 +329,12 @@ impl Capture {
     /// seconds: notices a capture that failed, a captured window that closed or one being waited
     /// for that opened, and games starting and stopping.
     pub fn tick(&mut self, settings: &Settings) -> Tick {
+        let added: Vec<(String, String)> = settings
+            .added_games
+            .iter()
+            .map(|game| (game.name.clone(), game.exe.clone()))
+            .collect();
+        self.library.set_added(&added);
         if self.session.as_ref().is_some_and(|s| !s.is_running()) {
             let session = self.session.take().expect("session was just checked");
             self.stop();
@@ -405,7 +414,13 @@ impl Capture {
                     self.window != Some(game.hwnd)
                         || (game.size.0 > 0 && self.frame != Some(game_frame(game)))
                 });
-            if self.session.is_some() && (!wanted || moved) {
+            // The captured window is gone: its game closed, whatever else is still open.
+            let closed = games_only
+                && self
+                    .window
+                    .is_some_and(|hwnd| !iterum_engine::window_exists(hwnd));
+            let lingering = self.linger(closed);
+            if self.session.is_some() && (!wanted || moved) && !lingering {
                 self.stop();
                 tick.changed = true;
             }
@@ -416,8 +431,13 @@ impl Capture {
             let waiting = self.session.is_none() && games_only && settings.replay_enabled;
             tick.changed |= waiting != self.waiting.is_some();
             self.waiting = waiting.then_some(Missing::Game);
+            // A replay kept after its game closed still belongs to that game.
+            if !lingering {
+                self.game = shown;
+            }
+        } else {
+            self.game = shown;
         }
-        self.game = shown;
 
         if name.is_none() {
             self.auto_recorded = None;
@@ -435,6 +455,16 @@ impl Capture {
             }
         }
         tick
+    }
+
+    /// True for the minute after the captured game closes, while its replay is being kept.
+    fn linger(&mut self, game_closed: bool) -> bool {
+        const KEPT_FOR: Duration = Duration::from_secs(60);
+        if !game_closed || !self.replaying {
+            self.closed = None;
+            return false;
+        }
+        self.closed.get_or_insert_with(Instant::now).elapsed() < KEPT_FOR
     }
 
     /// Applies a new replay length to the running session, keeping what's already buffered.

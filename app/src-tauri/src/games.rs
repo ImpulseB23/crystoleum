@@ -10,8 +10,10 @@ use windows_registry::CURRENT_USER;
 
 struct Game {
     name: String,
-    /// Install folder: lower case, backslashes, ending in one.
+    /// Install folder: lower case, backslashes, ending in one. Empty for a game added by hand.
     dir: String,
+    /// File name of the program, for a game added by hand.
+    exe: Option<String>,
 }
 
 /// A game that has a window open.
@@ -30,6 +32,8 @@ pub struct Running {
 #[derive(Default)]
 pub struct Library {
     games: Vec<Game>,
+    /// Games the user added by hand, as (name, program file name).
+    added: Vec<(String, String)>,
     /// Which game each program with a window belongs to, by process id. Worked out when a
     /// program first shows a window.
     owners: HashMap<u32, Option<usize>>,
@@ -43,6 +47,12 @@ impl Library {
             return;
         }
         self.games = scan();
+        self.games
+            .extend(self.added.iter().map(|(name, exe)| Game {
+                name: name.clone(),
+                dir: String::new(),
+                exe: Some(exe.clone()),
+            }));
         let running: Vec<String> = iterum_engine::programs()
             .iter()
             .map(|path| normalized(path))
@@ -51,6 +61,14 @@ impl Library {
             .iter()
             .map(|w| (w.pid, owner(&self.games, w, &running)))
             .collect();
+    }
+
+    /// Sets the games added by hand. A change makes every window get looked at again.
+    pub fn set_added(&mut self, added: &[(String, String)]) {
+        if self.added != added {
+            self.added = added.to_vec();
+            self.owners.clear();
+        }
     }
 
     /// Name of the game the program with this process id belongs to.
@@ -93,12 +111,19 @@ impl Library {
 /// those are recognised by the program's file name being in that folder too.
 fn owner(games: &[Game], window: &WindowInfo, running: &[String]) -> Option<usize> {
     let path = normalized(&window.path);
+    let by_hand = |game: &Game| {
+        game.exe
+            .as_deref()
+            .is_some_and(|exe| exe.eq_ignore_ascii_case(&window.exe))
+    };
+    let installed = |game: &Game| !game.dir.is_empty() && path.starts_with(&game.dir);
     games
         .iter()
-        .position(|game| path.starts_with(&game.dir))
+        .position(|game| by_hand(game) || installed(game))
         .or_else(|| {
             games.iter().position(|game| {
-                running.iter().any(|program| program.starts_with(&game.dir))
+                !game.dir.is_empty()
+                    && running.iter().any(|program| program.starts_with(&game.dir))
                     && Path::new(&game.dir).join(&window.exe).is_file()
             })
         })
@@ -122,6 +147,7 @@ impl Game {
         (!name.is_empty()).then(|| Self {
             name,
             dir: normalized(dir),
+            exe: None,
         })
     }
 }
@@ -133,7 +159,7 @@ fn normalized(path: &Path) -> String {
 
 /// A game's name in a form that can be a folder: without the characters Windows doesn't allow
 /// there, and without trademark signs.
-fn folder_name(name: &str) -> String {
+pub fn folder_name(name: &str) -> String {
     let kept: String = name
         .chars()
         .filter(|c| !c.is_control() && !r#"<>:"/\|?*®™©"#.contains(*c))
@@ -341,9 +367,23 @@ mod tests {
     }
 
     #[test]
+    fn matches_a_game_added_by_hand_by_its_program() {
+        let mut games = games(&[("VALORANT", "C:/Riot Games/VALORANT/live")]);
+        games.push(Game {
+            name: "Minecraft".into(),
+            dir: String::new(),
+            exe: Some("javaw.exe".into()),
+        });
+        let game = |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
+        assert_eq!(game("C:/Program Files/Java/bin/JAVAW.EXE"), Some("Minecraft"));
+        assert_eq!(game("C:/Windows/notepad.exe"), None);
+    }
+
+    #[test]
     fn prefers_the_game_in_front() {
         let library = Library {
             games: games(&[("A", r"C:\A"), ("B", r"C:\B")]),
+            added: Vec::new(),
             owners: HashMap::from([(1, Some(0)), (2, Some(1)), (3, None)]),
         };
         let mut windows = [

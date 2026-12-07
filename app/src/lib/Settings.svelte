@@ -58,6 +58,21 @@
       </span>
       <button class="plain" aria-label="Browse" title="Browse" onclick={browse}><BrowseIcon size={17} /></button>
     </div>
+    <label class="row">
+      <span class="stack">
+        Storage limit
+        {#if settings.storageLimitGb}<small>Oldest clips are deleted first. Favourites are kept.</small>{/if}
+      </span>
+      <select
+        value={settings.storageLimitGb}
+        onchange={(e) => onchange({ ...settings, storageLimitGb: Number(e.currentTarget.value) })}
+      >
+        <option value={0}>Off</option>
+        {#each [10, 25, 50, 100, 250, 500] as gb}
+          <option value={gb}>{gb} GB</option>
+        {/each}
+      </select>
+    </label>
   </section>
 
   <section>
