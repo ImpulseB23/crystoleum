@@ -204,7 +204,12 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                 ),
                 None => (
                     "Recording started".to_string(),
-                    note.to_string(),
+                    // Says how to stop, unless there's a muted source to warn about.
+                    if note.is_empty() && !settings.hotkeys.toggle_recording.is_empty() {
+                        format!("{} to stop", settings.hotkeys.toggle_recording)
+                    } else {
+                        note.to_string()
+                    },
                     Tone::Alert,
                     None,
                 ),
@@ -349,7 +354,9 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("overlay") {
         return window.destroy().map_err(|e| e.to_string());
     }
-    let screen = toast::front_screen();
+    // A strip down the left edge: the game stays in view beside it, and a click on the game
+    // takes the focus back, which closes the panel.
+    let (screen, scale) = toast::front_screen();
     let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay".into()))
         .title("Iterum")
         .transparent(true)
@@ -366,7 +373,7 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
         .set_position(PhysicalPosition::new(screen.left, screen.top))
         .and_then(|()| {
             window.set_size(PhysicalSize::new(
-                screen.right - screen.left,
+                (400.0 * scale) as i32,
                 screen.bottom - screen.top,
             ))
         })

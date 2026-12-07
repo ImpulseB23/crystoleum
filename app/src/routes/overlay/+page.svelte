@@ -1,22 +1,24 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import CameraIcon from "@lucide/svelte/icons/camera";
-  import GamepadIcon from "@lucide/svelte/icons/gamepad-2";
   import OpenIcon from "@lucide/svelte/icons/app-window";
+  import ScreenshotIcon from "@lucide/svelte/icons/camera";
+  import LessIcon from "@lucide/svelte/icons/chevron-left";
+  import MoreIcon from "@lucide/svelte/icons/chevron-right";
+  import QualityIcon from "@lucide/svelte/icons/gauge";
+  import ReplayIcon from "@lucide/svelte/icons/history";
+  import ClipsIcon from "@lucide/svelte/icons/images";
   import MicIcon from "@lucide/svelte/icons/mic";
-  import MicOffIcon from "@lucide/svelte/icons/mic-off";
-  import MonitorIcon from "@lucide/svelte/icons/monitor";
-  import PauseIcon from "@lucide/svelte/icons/pause";
-  import PlayIcon from "@lucide/svelte/icons/play";
-  import SaveIcon from "@lucide/svelte/icons/rotate-ccw";
-  import VolumeIcon from "@lucide/svelte/icons/volume-2";
-  import VolumeOffIcon from "@lucide/svelte/icons/volume-x";
+  import SourceIcon from "@lucide/svelte/icons/monitor";
+  import LengthIcon from "@lucide/svelte/icons/timer";
+  import AudioIcon from "@lucide/svelte/icons/volume-2";
   import CloseIcon from "@lucide/svelte/icons/x";
   import "../../app.css";
   import {
+    clipThumbnail,
     clock,
     closeOverlay,
     getState,
+    listClips,
     onState,
     openMain,
     overlayReady,
@@ -27,14 +29,15 @@
     takeScreenshot,
     toggleDesktopAudio,
     toggleMic,
-    togglePause,
     toggleRecording,
     type AppState,
+    type Clip,
     type Quality,
     type Settings,
   } from "$lib/api";
 
   let app = $state<AppState | null>(null);
+  let recent = $state<{ clip: Clip; picture: string }[]>([]);
   let failure = $state("");
   let now = $state(Date.now());
   let recorded = $state<{ seconds: number; at: number; paused: boolean } | null>(null);
@@ -62,18 +65,31 @@
 
   const change = (settings: Settings) => run(async () => accept(await setSettings(settings)));
 
+  /** The value `by` places along `list` from `current`, stopping at the ends. */
+  function step<T>(list: readonly T[], current: T, by: number): T {
+    const at = Math.max(0, list.indexOf(current));
+    return list[Math.min(list.length - 1, Math.max(0, at + by))];
+  }
+
+  async function loadRecent() {
+    const clips = (await listClips()).slice(0, 4);
+    const pictures = await Promise.all(clips.map((clip) => clipThumbnail(clip).catch(() => "")));
+    recent = clips.map((clip, i) => ({ clip, picture: pictures[i] })).filter((item) => item.picture);
+  }
+
   onMount(() => {
     getState().then((state) => {
       accept(state);
       // Shown only once there's something to show.
       requestAnimationFrame(() => overlayReady());
     });
+    loadRecent();
     const tick = setInterval(() => {
       now = Date.now();
       getState().then(accept);
     }, 1000);
     const stop = onState(accept);
-    // Switching to another program closes it, like pressing Escape.
+    // Clicking back into the game closes it, like pressing Escape.
     const blur = () => closeOverlay();
     window.addEventListener("blur", blur);
     return () => {
@@ -93,182 +109,202 @@
 {#if app}
   {@const { settings, status } = app}
   {@const keys = settings.hotkeys}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div
-    class="shade"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeOverlay();
-    }}
-  >
-    <div class="sheet" role="dialog" aria-label="Iterum">
-      <header>
-        <h1>Iterum</h1>
-        <span class="where">
-          {#if status.game}{status.game}{:else if settings.source.kind === "games"}Game{:else}Desktop{/if}
-        </span>
-        <button class="icon" aria-label="Open Iterum" title="Open Iterum" onclick={() => openMain()}>
-          <OpenIcon size={17} />
-        </button>
-        <button class="icon" aria-label="Close" title="Close" onclick={() => closeOverlay()}>
-          <CloseIcon size={18} />
-        </button>
-      </header>
+  {@const scopes = settings.gameFeatures ? (["games", "screen"] as const) : (["screen"] as const)}
+  {@const scope = settings.source.kind === "games" ? "games" : "screen"}
+  <aside>
+    <header>
+      <h1>Iterum</h1>
+      <span class="where">{status.game ?? ""}</span>
+      <button class="icon" aria-label="Open Iterum" title="Open Iterum" onclick={() => openMain()}>
+        <OpenIcon size={17} />
+      </button>
+      <button class="icon" aria-label="Close" title="Close" onclick={() => closeOverlay()}>
+        <CloseIcon size={18} />
+      </button>
+    </header>
 
-      <div class="actions">
-        <button disabled={!status.replaying} onclick={() => run(saveReplay)}>
-          <SaveIcon size={22} />
-          <span>Save replay</span>
-          <small class="numeric">
-            {status.replaying ? clock(Math.min(status.bufferedSeconds, settings.replaySeconds)) : "Off"}
-          </small>
-          {#if keys.saveReplay}<kbd>{keys.saveReplay}</kbd>{/if}
-        </button>
-        <button class:live={status.recording} onclick={() => run(toggleRecording)}>
-          <span class="dot"></span>
-          <span>{status.recording ? "Stop recording" : "Start recording"}</span>
-          <small class="numeric">{status.recording ? clock(elapsed) : ""}</small>
-          {#if keys.toggleRecording}<kbd>{keys.toggleRecording}</kbd>{/if}
-        </button>
-        <button onclick={() => run(takeScreenshot)}>
-          <CameraIcon size={22} />
-          <span>Screenshot</span>
-          <small></small>
-          {#if keys.screenshot}<kbd>{keys.screenshot}</kbd>{/if}
-        </button>
-      </div>
-
-      <div class="toggles">
-        {#if status.recording}
-          <button onclick={() => run(togglePause)}>
-            {#if status.paused}<PlayIcon size={17} />Resume{:else}<PauseIcon size={17} />Pause{/if}
+    {#if recent.length}
+      <button class="row" onclick={() => openMain()}>
+        <ClipsIcon size={20} />
+        <span class="text"><b>Clips</b></span>
+        <MoreIcon size={18} />
+      </button>
+      <div class="recent">
+        {#each recent as item (item.clip.path)}
+          <button onclick={() => openMain()} title={item.clip.name}>
+            <img src={item.picture} alt="" draggable="false" />
           </button>
-        {/if}
-        {#if settings.microphone}
-          <button class:off={status.micMuted} onclick={() => run(toggleMic)}>
-            {#if status.micMuted}<MicOffIcon size={17} />Microphone muted{:else}<MicIcon size={17} />Microphone{/if}
-          </button>
-        {/if}
-        {#if settings.systemAudio}
-          <button class:muted={status.desktopMuted} onclick={() => run(toggleDesktopAudio)}>
-            {#if status.desktopMuted}
-              <VolumeOffIcon size={17} />Desktop audio muted
-            {:else}
-              <VolumeIcon size={17} />Desktop audio
-            {/if}
-          </button>
-        {/if}
+        {/each}
       </div>
+      <hr />
+    {/if}
 
-      <div class="panel">
-        <label class="row">
-          <span>Instant replay</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={settings.replayEnabled}
-            disabled={status.recording}
-            onchange={(e) => change({ ...settings, replayEnabled: e.currentTarget.checked })}
-          />
-        </label>
-        <label class="row">
-          <span>Replay length</span>
-          <select
-            value={settings.replaySeconds}
-            onchange={(e) => change({ ...settings, replaySeconds: Number(e.currentTarget.value) })}
-          >
-            {#each replayLengths as seconds}
-              <option value={seconds}>{span(seconds)}</option>
-            {/each}
-          </select>
-        </label>
-        <div class="row">
-          <span>Quality</span>
-          <div class="choice" role="radiogroup" aria-label="Quality">
-            {#each presets as preset}
-              {@const video = app.quality[preset]}
-              <button
-                role="radio"
-                aria-checked={settings.quality === preset}
-                disabled={status.recording}
-                title="{video.height}p {video.fps} fps"
-                onclick={() => change({ ...settings, quality: preset })}
-              >
-                {preset[0].toUpperCase() + preset.slice(1)}
-              </button>
-            {/each}
-          </div>
-        </div>
-        {#if settings.gameFeatures}
-          <div class="row">
-            <span>Capture</span>
-            <div class="choice" role="radiogroup" aria-label="Capture">
-              <button
-                role="radio"
-                aria-checked={settings.source.kind === "games"}
-                disabled={status.recording}
-                onclick={() => change({ ...settings, source: { kind: "games" } })}
-              >
-                <GamepadIcon size={15} />Game
-              </button>
-              <button
-                role="radio"
-                aria-checked={settings.source.kind === "screen"}
-                disabled={status.recording}
-                onclick={() => change({ ...settings, source: { kind: "screen", monitor: 0 } })}
-              >
-                <MonitorIcon size={15} />Desktop
-              </button>
-            </div>
-          </div>
-        {/if}
-      </div>
+    <button class="row" disabled={!status.replaying} onclick={() => run(saveReplay)}>
+      <ReplayIcon size={20} />
+      <span class="text">
+        <b>Save replay</b>
+        <small>{keys.saveReplay}</small>
+      </span>
+      <span class="value numeric">
+        {status.replaying ? clock(Math.min(status.bufferedSeconds, settings.replaySeconds)) : "Off"}
+      </span>
+    </button>
+    <button class="row" class:live={status.recording} onclick={() => run(toggleRecording)}>
+      <span class="dot"></span>
+      <span class="text">
+        <b>{status.recording ? "Stop recording" : "Record"}</b>
+        <small>{keys.toggleRecording}</small>
+      </span>
+      {#if status.recording}<span class="value numeric">{clock(elapsed)}</span>{/if}
+    </button>
+    <button class="row" onclick={() => run(takeScreenshot)}>
+      <ScreenshotIcon size={20} />
+      <span class="text">
+        <b>Screenshot</b>
+        <small>{keys.screenshot}</small>
+      </span>
+    </button>
 
-      <footer>
-        <span class="failure" role="status">{failure}</span>
-        <span>{app.quality.current.height}p {app.quality.current.fps} fps</span>
-        {#if keys.overlay}<kbd>{keys.overlay}</kbd>{/if}
-      </footer>
+    <hr />
+
+    <label class="row">
+      <ReplayIcon size={20} />
+      <span class="text"><b>Instant replay</b></span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.replayEnabled}
+        disabled={status.recording}
+        onchange={(e) => change({ ...settings, replayEnabled: e.currentTarget.checked })}
+      />
+    </label>
+    <div class="row">
+      <LengthIcon size={20} />
+      <span class="text"><b>Replay length</b></span>
+      <span class="stepper">
+        <button
+          aria-label="Shorter"
+          disabled={settings.replaySeconds === replayLengths[0]}
+          onclick={() => change({ ...settings, replaySeconds: step(replayLengths, settings.replaySeconds, -1) })}
+        >
+          <LessIcon size={18} />
+        </button>
+        <output>{span(settings.replaySeconds)}</output>
+        <button
+          aria-label="Longer"
+          disabled={settings.replaySeconds === replayLengths.at(-1)}
+          onclick={() => change({ ...settings, replaySeconds: step(replayLengths, settings.replaySeconds, 1) })}
+        >
+          <MoreIcon size={18} />
+        </button>
+      </span>
     </div>
-  </div>
+    <div class="row">
+      <QualityIcon size={20} />
+      <span class="text">
+        <b>Quality</b>
+        <small class="numeric">{app.quality.current.height}p, {app.quality.current.fps} fps</small>
+      </span>
+      {#if settings.quality === "custom"}
+        <span class="value">Custom</span>
+      {:else}
+        <span class="stepper">
+          <button
+            aria-label="Lower"
+            disabled={status.recording || settings.quality === presets[0]}
+            onclick={() => change({ ...settings, quality: step(presets, settings.quality, -1) })}
+          >
+            <LessIcon size={18} />
+          </button>
+          <output>{settings.quality[0].toUpperCase() + settings.quality.slice(1)}</output>
+          <button
+            aria-label="Higher"
+            disabled={status.recording || settings.quality === presets.at(-1)}
+            onclick={() => change({ ...settings, quality: step(presets, settings.quality, 1) })}
+          >
+            <MoreIcon size={18} />
+          </button>
+        </span>
+      {/if}
+    </div>
+    {#if scopes.length > 1}
+      <div class="row">
+        <SourceIcon size={20} />
+        <span class="text"><b>Capture</b></span>
+        <span class="stepper">
+          <button
+            aria-label="Game"
+            disabled={status.recording || scope === "games"}
+            onclick={() => change({ ...settings, source: { kind: "games" } })}
+          >
+            <LessIcon size={18} />
+          </button>
+          <output>{scope === "games" ? "Game" : "Desktop"}</output>
+          <button
+            aria-label="Desktop"
+            disabled={status.recording || scope === "screen"}
+            onclick={() => change({ ...settings, source: { kind: "screen", monitor: 0 } })}
+          >
+            <MoreIcon size={18} />
+          </button>
+        </span>
+      </div>
+    {/if}
+
+    {#if settings.microphone || settings.systemAudio}
+      <hr />
+    {/if}
+    {#if settings.microphone}
+      <label class="row">
+        <MicIcon size={20} />
+        <span class="text">
+          <b>Microphone</b>
+          <small>{keys.toggleMic}</small>
+        </span>
+        <input type="checkbox" role="switch" checked={!status.micMuted} onchange={() => run(toggleMic)} />
+      </label>
+    {/if}
+    {#if settings.systemAudio}
+      <label class="row">
+        <AudioIcon size={20} />
+        <span class="text">
+          <b>Desktop audio</b>
+          <small>{keys.toggleDesktopAudio}</small>
+        </span>
+        <input type="checkbox" role="switch" checked={!status.desktopMuted} onchange={() => run(toggleDesktopAudio)} />
+      </label>
+    {/if}
+
+    <footer>
+      <span class="failure" role="status">{failure}</span>
+      {#if keys.overlay}<kbd>{keys.overlay}</kbd>{/if}
+    </footer>
+  </aside>
 {/if}
 
 <style>
   :global(html),
   :global(body) {
     background: transparent;
+    overflow: hidden;
   }
 
-  .shade {
-    position: fixed;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    background: rgb(13 10 16 / 0.55);
-    animation: fade 140ms ease-out;
+  aside {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    border-right: 1px solid var(--line);
+    background: color-mix(in srgb, var(--ink) 96%, transparent);
+    overflow-y: auto;
+    animation: arrive 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  .sheet {
-    width: min(40rem, calc(100vw - 3rem));
-    padding: 1.25rem 1.5rem 1rem;
-    border: 1px solid var(--line);
-    border-radius: 16px;
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
-    box-shadow: 0 24px 80px rgb(0 0 0 / 0.5);
-    animation: rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  @keyframes fade {
+  @keyframes arrive {
     from {
-      opacity: 0;
-    }
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      translate: 0 10px;
+      translate: -100% 0;
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .shade,
-    .sheet {
+    aside {
       animation: none;
     }
   }
@@ -276,8 +312,10 @@
   header {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 1rem;
+    gap: 0.6rem;
+    padding: 0.9rem 0.9rem 0.9rem 1.25rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
   }
   h1 {
     margin: 0;
@@ -285,15 +323,19 @@
     font-weight: 700;
   }
   .where {
-    margin-right: auto;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
     color: var(--dim);
     font-size: var(--step--1);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .icon {
     display: grid;
     place-items: center;
-    width: 2rem;
-    height: 2rem;
+    width: 2.1rem;
+    height: 2.1rem;
     border: 0;
     border-radius: 8px;
     background: transparent;
@@ -304,106 +346,133 @@
     color: var(--bone);
   }
 
-  .actions {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.75rem;
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.95rem;
+    min-height: 3.5rem;
+    padding: 0.5rem 1.25rem;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    text-align: left;
   }
-  .actions button {
-    display: grid;
-    justify-items: center;
-    gap: 0.35rem;
-    padding: 1rem 0.5rem 0.8rem;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--ink);
+  button.row:hover:not(:disabled),
+  label.row:hover {
+    background: var(--surface);
   }
-  .actions button:hover:not(:disabled) {
-    border-color: var(--dim);
-  }
-  .actions button:disabled {
+  button.row:disabled {
     opacity: 0.5;
     cursor: default;
   }
-  .actions span {
-    font-weight: 600;
+  .text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
   }
-  .actions small {
-    min-height: 1.2em;
-    color: var(--dim);
+  .text b {
+    color: var(--bone);
+    font-weight: 500;
+  }
+  .text small {
+    font-size: var(--step--1);
+  }
+  .value {
+    color: var(--bone);
     font-size: var(--step--1);
   }
   .dot {
-    width: 22px;
-    height: 22px;
-    border: 6px solid var(--ink);
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin: 0 4px;
     border-radius: 50%;
-    outline: 2px solid var(--coral);
     background: var(--coral);
   }
-  .actions button.live:not(:disabled) {
-    border-color: var(--coral);
-  }
   .live .dot {
-    border-radius: 5px;
+    border-radius: 3px;
   }
-  kbd {
-    padding: 0.1rem 0.45rem;
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font: inherit;
-    font-size: var(--step--1);
-    color: var(--dim);
-  }
-
-  .toggles {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin: 0.75rem 0 0.25rem;
-  }
-  .toggles button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.45rem 0.8rem;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: transparent;
-    font-size: var(--step--1);
-  }
-  .toggles button:hover {
-    border-color: var(--dim);
-  }
-  .toggles .off {
-    color: var(--dim);
-  }
-  .toggles .muted {
-    border-color: var(--coral);
+  .live .value {
     color: var(--coral);
   }
 
-  .panel {
-    gap: 0;
-    max-width: none;
-    padding-bottom: 0;
-  }
-  .panel .choice button {
-    display: inline-flex;
+  .stepper {
+    display: flex;
     align-items: center;
-    gap: 0.4rem;
+    color: var(--bone);
+  }
+  .stepper output {
+    min-width: 6.5rem;
+    text-align: center;
+    font-size: var(--step--1);
+  }
+  .stepper button {
+    display: grid;
+    place-items: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dim);
+  }
+  .stepper button:hover:not(:disabled) {
+    background: var(--raised);
+    color: var(--bone);
+  }
+  .stepper button:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+
+  .recent {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.5rem;
+    padding: 0.1rem 1.25rem 1rem;
+  }
+  .recent button {
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--surface);
+    aspect-ratio: 16 / 9;
+  }
+  .recent img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .recent button:hover {
+    outline: 2px solid var(--amber);
+  }
+
+  hr {
+    width: calc(100% - 2.5rem);
+    margin: 0.5rem 1.25rem;
+    border: 0;
+    border-top: 1px solid var(--line);
   }
 
   footer {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    margin-top: 0.85rem;
+    margin-top: auto;
+    padding: 0.9rem 1.25rem;
     color: var(--dim);
     font-size: var(--step--1);
   }
   .failure {
-    margin-right: auto;
+    flex: 1;
     color: var(--coral);
+  }
+  kbd {
+    padding: 0.1rem 0.45rem;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font: inherit;
   }
 </style>

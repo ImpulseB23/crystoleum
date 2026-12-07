@@ -70,13 +70,13 @@ const HOLD: usize = 2;
 
 // Sizes are in pixels at 100% scaling.
 const MARGIN: f32 = 24.0;
-const CARD_HEIGHT: f32 = 60.0;
-const CARD_RADIUS: f32 = 14.0;
-const MARK: f32 = 26.0;
-const PADDING: f32 = 17.0;
-const GAP: f32 = 13.0;
+const CARD_HEIGHT: f32 = 52.0;
+const CARD_RADIUS: f32 = 6.0;
+const ACCENT: f32 = 3.0;
+const PADDING: f32 = 14.0;
+const GAP: f32 = 12.0;
 const MAX_TEXT: f32 = 380.0;
-const INDICATOR: f32 = 28.0;
+const INDICATOR: f32 = 22.0;
 /// How far the card travels as it comes in and leaves.
 const SLIDE: f32 = 18.0;
 const IN_MS: f32 = 190.0;
@@ -84,7 +84,7 @@ const OUT_MS: f32 = 240.0;
 const HOLD_MS: u32 = 2600;
 
 // The app's palette.
-const SURFACE: (f32, f32, f32) = (0.133, 0.110, 0.169);
+const INK: (f32, f32, f32) = (0.090, 0.075, 0.110);
 const BONE: (f32, f32, f32) = (0.925, 0.902, 0.863);
 const DIM: (f32, f32, f32) = (0.647, 0.608, 0.690);
 const AMBER: (f32, f32, f32) = (0.949, 0.702, 0.239);
@@ -433,9 +433,9 @@ unsafe extern "system" fn window_proc(
     LRESULT(0)
 }
 
-/// The whole of the screen the game or program in front is on.
-pub fn front_screen() -> RECT {
-    unsafe { screen(Corner::TopRight).0 }
+/// The whole of the screen the game or program in front is on, and its scaling.
+pub fn front_screen() -> (RECT, f32) {
+    unsafe { screen(Corner::TopRight) }
 }
 
 /// The screen the game or program in front is on, and its scaling.
@@ -533,7 +533,7 @@ impl State {
             let text_width = detail
                 .as_ref()
                 .map_or(title_width, |(_, width)| width.max(title_width));
-            let width = ((PADDING + MARK + GAP + PADDING + 3.0) * scale + text_width).ceil();
+            let width = ((PADDING + ACCENT + GAP + PADDING + 4.0) * scale + text_width).ceil();
             self.card = Some(Card {
                 title,
                 detail: detail.map(|(layout, _)| layout),
@@ -622,9 +622,9 @@ impl State {
                     radiusY: radius,
                 };
                 g.context
-                    .FillEllipse(&circle(size / 2.0), &g.brush(SURFACE, 0.92)?);
+                    .FillEllipse(&circle(size / 2.0), &g.brush(INK, 0.92)?);
                 g.context
-                    .FillEllipse(&circle(5.0 * scale), &g.brush(CORAL, 1.0)?);
+                    .FillEllipse(&circle(4.5 * scale), &g.brush(CORAL, 1.0)?);
                 Ok(())
             })
         }
@@ -657,40 +657,37 @@ impl State {
                     radiusY: CARD_RADIUS * s,
                 };
                 g.context
-                    .FillRoundedRectangle(&shape, &g.brush(SURFACE, 0.94 * shown)?);
+                    .FillRoundedRectangle(&shape, &g.brush(INK, 0.95 * shown)?);
                 g.context.DrawRoundedRectangle(
                     &shape,
-                    &g.brush((1.0, 1.0, 1.0), 0.09 * shown)?,
+                    &g.brush((1.0, 1.0, 1.0), 0.1 * shown)?,
                     1.0,
                     None,
                 );
 
-                // The app's mark: a ring with a dot in it, red for recording and failures.
+                // A bar down the leading edge: amber, or red for recording and failures.
                 let colour = if card.tone == Tone::Alert {
                     CORAL
                 } else {
                     AMBER
                 };
-                let centre = Vector2 {
-                    x: left + (PADDING + MARK / 2.0) * s,
-                    y: height / 2.0,
-                };
-                let circle = |radius: f32| D2D1_ELLIPSE {
-                    point: centre,
-                    radiusX: radius,
-                    radiusY: radius,
-                };
-                g.context.DrawEllipse(
-                    &circle((MARK / 2.0 - 1.0) * s),
-                    &g.brush(colour, 0.45 * shown)?,
-                    2.0 * s,
-                    None,
+                let inset = 11.0 * s;
+                g.context.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: left + PADDING * s,
+                            top: inset,
+                            right: left + (PADDING + ACCENT) * s,
+                            bottom: height - inset,
+                        },
+                        radiusX: ACCENT * s / 2.0,
+                        radiusY: ACCENT * s / 2.0,
+                    },
+                    &g.brush(colour, shown)?,
                 );
-                g.context
-                    .FillEllipse(&circle(4.5 * s), &g.brush(colour, shown)?);
 
-                let x = left + (PADDING + MARK + GAP) * s;
-                let title_top = if card.detail.is_some() { 10.5 } else { 19.5 } * s;
+                let x = left + (PADDING + ACCENT + GAP) * s;
+                let title_top = if card.detail.is_some() { 7.0 } else { 15.5 } * s;
                 g.context.DrawTextLayout(
                     Vector2 { x, y: title_top },
                     &card.title,
@@ -699,7 +696,7 @@ impl State {
                 );
                 if let Some(detail) = &card.detail {
                     g.context.DrawTextLayout(
-                        Vector2 { x, y: 31.5 * s },
+                        Vector2 { x, y: 27.5 * s },
                         detail,
                         &g.brush(DIM, shown)?,
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
