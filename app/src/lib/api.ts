@@ -206,11 +206,11 @@ export type ShareLevel = "original" | "high" | "balanced" | "small" | "smallest"
 /** Start and end of the part of a clip to keep, in seconds. */
 export type Range = [number, number];
 
-export const sharePlan = (path: string, level: ShareLevel, range: Range | null) =>
-  invoke<ShareInfo>("share_plan", { path, level, range });
+export const sharePlan = (path: string, level: ShareLevel, range: Range | null, codec: Codec) =>
+  invoke<ShareInfo>("share_plan", { path, level, range, codec });
 /** Writes a compressed copy into the Shared folder. */
-export const exportClip = (path: string, level: ShareLevel, range: Range | null) =>
-  invoke<Shared>("export_clip", { path, level, range });
+export const exportClip = (path: string, level: ShareLevel, range: Range | null, codec: Codec) =>
+  invoke<Shared>("export_clip", { path, level, range, codec });
 /** Starts dragging a clip out of the window as a file. Resolves once it's dropped or given up. */
 export const dragClip = (path: string) => invoke<void>("drag_clip", { path });
 /** Saves part of a clip as a new clip next to it and returns the new file's path. */

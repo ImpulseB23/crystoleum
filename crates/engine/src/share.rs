@@ -147,12 +147,16 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
     let same_codec = source.codec == Some(codec);
     let audio_bps = if source.has_audio { AUDIO_BPS } else { 0 };
     let original_bps = (source.bytes as f64 * 8.0 / source.seconds - audio_bps as f64).max(100_000.0);
-    // Never more than the original spent, which would only make the file bigger. H.264 needs
-    // about half as much again to look like a clip recorded with a newer codec.
-    let ceiling = if same_codec { original_bps } else { original_bps * 1.5 };
-    let video_bps = (bits_per_pixel * width as f64 * height as f64 * fps as f64).min(ceiling);
+    // A more efficient codec is given less to spend for the same picture, and a less efficient
+    // one more. Never beyond what the original spent, scaled the same way: that would only make
+    // the file bigger without showing anything the original doesn't have.
+    let recorded = source.codec.unwrap_or(Codec::H264).bitrate_factor();
+    let efficiency = codec.bitrate_factor();
+    let ceiling = original_bps * efficiency / recorded;
+    let wanted = bits_per_pixel * width as f64 * height as f64 * fps as f64 * efficiency;
+    let video_bps = wanted.min(ceiling);
     let unchanged = (width, height, fps) == (source.width & !1, source.height & !1, source.fps);
-    let copy = !trimmed && unchanged && same_codec && video_bps >= original_bps;
+    let copy = !trimmed && unchanged && same_codec && wanted >= original_bps;
 
     Ok(SharePlan {
         codec,
@@ -487,6 +491,13 @@ mod tests {
         assert_eq!(shared.codec, Codec::H264);
         assert!(!shared.copy);
         assert!(shared.bytes > av1.bytes);
+
+        // The other way round, the same level comes out smaller in AV1.
+        let level = |codec| ShareOptions { compression: Compression::Balanced, range: None, codec: Some(codec) };
+        let as_h264 = plan(&source(), &level(Codec::H264)).unwrap();
+        let as_av1 = plan(&source(), &level(Codec::Av1)).unwrap();
+        assert_eq!(as_av1.codec, Codec::Av1);
+        assert!(as_av1.bytes < as_h264.bytes);
 
         let kept = plan(&av1, &options(None)).unwrap();
         assert_eq!(kept.codec, Codec::Av1);

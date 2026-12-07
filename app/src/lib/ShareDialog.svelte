@@ -7,10 +7,12 @@
     onShareProgress,
     copyClip,
     exportClip,
+    listCodecs,
     revealClip,
     sharePlan,
     type ShareInfo,
     type ShareLevel,
+    type Codec,
     type Range,
     type Shared,
   } from "./api";
@@ -25,6 +27,21 @@
     { value: "smallest", label: "Smallest" },
   ];
   const cuts = [15, 30, 60];
+
+  // AV1 makes a smaller file that looks the same, where this computer can encode it.
+  const FORMAT_KEY = "iterum.shareFormat";
+  let av1 = $state(false);
+  $effect(() => {
+    listCodecs().then((list) => (av1 = list.includes("av1")));
+  });
+  let format = $state<Codec>(localStorage.getItem(FORMAT_KEY) === "av1" ? "av1" : "h264");
+  const codec = $derived<Codec>(av1 ? format : "h264");
+
+  function setFormat(next: Codec) {
+    format = next;
+    localStorage.setItem(FORMAT_KEY, next);
+    done = null;
+  }
 
   let dialog: HTMLDialogElement;
   let level = $state<ShareLevel>(
@@ -63,13 +80,14 @@
 
   $effect(() => {
     if (!clip) return;
-    const request = { path: clip.path, range };
+    const request = { path: clip.path, range, codec };
     plans = {};
     error = null;
     for (const { value } of levels) {
-      sharePlan(request.path, value, request.range).then(
+      sharePlan(request.path, value, request.range, request.codec).then(
         (plan) => {
-          if (share.clip?.path === request.path && range === request.range) plans[value] = plan;
+          const current = share.clip?.path === request.path && range === request.range && codec === request.codec;
+          if (current) plans[value] = plan;
         },
         (message) => (error = String(message)),
       );
@@ -101,7 +119,7 @@
     progress = 0;
     error = null;
     try {
-      const copy = await exportClip(clip.path, level, range);
+      const copy = await exportClip(clip.path, level, range, codec);
       if (destination === "clipboard") await copyClip(copy.path);
       else await revealClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved" };
@@ -147,6 +165,22 @@
       </div>
       {/if}
     </div>
+
+    {#if av1}
+      <div class="field">
+        <span class="label">Format</span>
+        <div class="options" role="radiogroup" aria-label="Format">
+          <button role="radio" aria-checked={codec === "h264"} disabled={progress !== null} onclick={() => setFormat("h264")}>
+            <span>H.264</span>
+            <small>Plays everywhere</small>
+          </button>
+          <button role="radio" aria-checked={codec === "av1"} disabled={progress !== null} onclick={() => setFormat("av1")}>
+            <span>AV1</span>
+            <small>Smaller</small>
+          </button>
+        </div>
+      </div>
+    {/if}
 
     <p class="result" class:failed={error} role="status">
       {#if error}

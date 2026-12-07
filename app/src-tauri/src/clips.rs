@@ -250,8 +250,9 @@ pub fn share_plan(
     path: PathBuf,
     level: Level,
     range: Option<(f64, f64)>,
+    codec: crate::settings::Codec,
 ) -> Result<ShareInfo, String> {
-    let options = share_options(level, range, Some(Codec::H264));
+    let options = share_options(level, range, Some(codec.engine()));
     let plan = iterum_engine::plan_share(&path, &options)
         .map_err(|e| e.message())?;
     Ok(ShareInfo {
@@ -272,6 +273,7 @@ pub fn export_clip(
     path: PathBuf,
     level: Level,
     range: Option<(f64, f64)>,
+    codec: crate::settings::Codec,
 ) -> Result<Shared, String> {
     let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -279,13 +281,17 @@ pub fn export_clip(
     let cut = range.map_or(String::new(), |(start, end)| {
         format!(", {:.0}-{:.0}s", start, end)
     });
-    let target = dir.join(format!("{stem} ({}{cut}).mp4", level.name()));
+    let format = match codec {
+        crate::settings::Codec::H264 => "",
+        crate::settings::Codec::Hevc => ", hevc",
+        crate::settings::Codec::Av1 => ", av1",
+    };
+    let target = dir.join(format!("{stem} ({}{cut}{format}).mp4", level.name()));
 
     let (_, bytes) = iterum_engine::share(
         &path,
         &target,
-        // Shared copies are H.264 so that they play for whoever receives them.
-        &share_options(level, range, Some(Codec::H264)),
+        &share_options(level, range, Some(codec.engine())),
         progress(&app),
     )
     .map_err(|e| e.message())?;
