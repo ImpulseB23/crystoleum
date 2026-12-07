@@ -492,6 +492,42 @@ fn list_games() -> Vec<String> {
     games::installed()
 }
 
+/// PNG of a game's icon: its own program's once the game has been seen running, until then
+/// the one its launcher registered. Made once, then read from the cache.
+#[tauri::command(async)]
+fn game_icon(
+    app: AppHandle,
+    state: State<'_, App>,
+    name: String,
+) -> Result<tauri::ipc::Response, String> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("icons");
+    let stem = games::folder_name(&name);
+    let own = dir.join(format!("{stem}.program.png"));
+    let read = |path: &std::path::Path| {
+        std::fs::read(path)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    };
+    if own.is_file() {
+        return read(&own);
+    }
+    let (source, program) = lock(&state.capture).icon_source(&name).ok_or("No icon")?;
+    let cached = if program {
+        own
+    } else {
+        dir.join(format!("{stem}.png"))
+    };
+    if !cached.is_file() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        media::icon(&source, &cached).map_err(|e| e.message())?;
+    }
+    read(&cached)
+}
+
 /// The games whose matches can be recorded one by one.
 #[tauri::command]
 fn list_match_games() -> Vec<&'static str> {
@@ -691,6 +727,7 @@ pub fn run() {
             list_microphones,
             list_games,
             list_match_games,
+            game_icon,
             list_audio_programs,
             list_codecs,
             list_ten_bit_codecs,

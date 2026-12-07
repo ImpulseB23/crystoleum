@@ -178,6 +178,22 @@ export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 /** Programs that have played sound, for choosing which ones to record. */
 export const listAudioPrograms = () => invoke<string[]>("list_audio_programs");
 export const listGames = () => invoke<string[]>("list_games");
+const icons = new Map<string, Promise<string>>();
+
+/** Object URL of a game's icon. A game without one is asked about again later: it gets one
+ * the first time it's seen running. */
+export function gameIcon(name: string): Promise<string> {
+  let icon = icons.get(name);
+  if (!icon) {
+    icon = invoke<ArrayBuffer>("game_icon", { name }).then((bytes) =>
+      URL.createObjectURL(new Blob([bytes], { type: "image/png" })),
+    );
+    icons.set(name, icon);
+    icon.catch(() => icons.delete(name));
+  }
+  return icon;
+}
+
 /** The games whose matches can be recorded one by one. */
 export const listMatchGames = () => invoke<string[]>("list_match_games");
 /** The codecs this computer's graphics card can record in. */

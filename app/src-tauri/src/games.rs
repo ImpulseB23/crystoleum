@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use iterum_engine::WindowInfo;
 use serde::Deserialize;
-use windows_registry::CURRENT_USER;
+use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
 struct Game {
     name: String,
@@ -14,6 +14,8 @@ struct Game {
     dir: String,
     /// File name of the program, for a game added by hand.
     exe: Option<String>,
+    /// A file whose icon stands for the game, where its launcher names one.
+    icon: Option<PathBuf>,
 }
 
 /// A game that has a window open.
@@ -37,6 +39,8 @@ pub struct Library {
     /// Which game each program with a window belongs to, by process id. Worked out when a
     /// program first shows a window.
     owners: HashMap<u32, Option<usize>>,
+    /// The program each game has been seen running as, by game name.
+    programs: HashMap<String, PathBuf>,
 }
 
 impl Library {
@@ -51,6 +55,7 @@ impl Library {
             name: name.clone(),
             dir: String::new(),
             exe: Some(exe.clone()),
+            icon: None,
         }));
         let running: Vec<String> = iterum_engine::programs()
             .iter()
@@ -60,6 +65,12 @@ impl Library {
             .iter()
             .map(|w| (w.pid, owner(&self.games, w, &running)))
             .collect();
+        for window in windows {
+            if let Some(Some(game)) = self.owners.get(&window.pid) {
+                self.programs
+                    .insert(self.games[*game].name.clone(), window.path.clone());
+            }
+        }
     }
 
     /// Sets the games added by hand. A change makes every window get looked at again.
@@ -68,6 +79,16 @@ impl Library {
             self.added = added.to_vec();
             self.owners.clear();
         }
+    }
+
+    /// A file whose icon stands for the game, and whether that file is the game's own program
+    /// (seen running) rather than whatever its launcher registered.
+    pub fn icon_source(&self, name: &str) -> Option<(PathBuf, bool)> {
+        if let Some(program) = self.programs.get(name) {
+            return Some((program.clone(), true));
+        }
+        let game = self.games.iter().find(|game| game.name == name)?;
+        Some((game.icon.clone()?, false))
     }
 
     /// Name of the game the program with this process id belongs to.
@@ -155,7 +176,16 @@ impl Game {
             name,
             dir: normalized(dir),
             exe: None,
+            icon: None,
         })
+    }
+
+    fn with_icon(mut self, icon: Option<PathBuf>) -> Self {
+        // Launchers write these paths with either kind of slash; the shell only reads one.
+        self.icon = icon
+            .map(|path| PathBuf::from(path.to_string_lossy().replace('/', "\\")))
+            .filter(|path| path.is_file());
+        self
     }
 }
 
@@ -210,7 +240,18 @@ fn steam() -> Vec<Game> {
                         return None;
                     }
                     let dir = vdf_values(&manifest, "installdir").next()?;
-                    Game::new(&name, &apps.join("common").join(dir))
+                    // Steam registers an icon for the games it adds to Windows' list of
+                    // installed programs, which isn't all of them.
+                    let icon = vdf_values(&manifest, "appid").next().and_then(|id| {
+                        let key = format!(
+                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App {id}"
+                        );
+                        LOCAL_MACHINE.open(key).ok()?.get_string("DisplayIcon").ok()
+                    });
+                    Some(
+                        Game::new(&name, &apps.join("common").join(dir))?
+                            .with_icon(icon.map(PathBuf::from)),
+                    )
                 })
         })
         .collect()
@@ -241,6 +282,8 @@ struct EpicManifest {
     display_name: String,
     install_location: PathBuf,
     #[serde(default)]
+    launch_executable: String,
+    #[serde(default)]
     app_categories: Vec<String>,
 }
 
@@ -257,7 +300,11 @@ fn epic() -> Vec<Game> {
             if !manifest.app_categories.iter().any(|c| c == "games") {
                 return None;
             }
-            Game::new(&manifest.display_name, &manifest.install_location)
+            let program = manifest.install_location.join(&manifest.launch_executable);
+            Some(
+                Game::new(&manifest.display_name, &manifest.install_location)?
+                    .with_icon(Some(program)),
+            )
         })
         .collect()
 }
@@ -277,7 +324,8 @@ fn riot() -> Vec<Game> {
             let program = programs.open(key).ok()?;
             let name = program.get_string("DisplayName").ok()?;
             let dir = program.get_string("InstallLocation").ok()?;
-            Game::new(&name, Path::new(&dir))
+            let icon = program.get_string("DisplayIcon").ok().map(PathBuf::from);
+            Some(Game::new(&name, Path::new(&dir))?.with_icon(icon))
         })
         .collect()
 }
@@ -388,6 +436,7 @@ mod tests {
             name: "Minecraft".into(),
             dir: String::new(),
             exe: Some("javaw.exe".into()),
+            icon: None,
         });
         let game =
             |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
@@ -402,8 +451,9 @@ mod tests {
     fn prefers_the_game_in_front() {
         let library = Library {
             games: games(&[("A", r"C:\A"), ("B", r"C:\B")]),
-            added: Vec::new(),
             owners: HashMap::from([(1, Some(0)), (2, Some(1)), (3, None)]),
+            programs: HashMap::new(),
+            added: Vec::new(),
         };
         let mut windows = [
             window(1, r"C:\A\a.exe"),

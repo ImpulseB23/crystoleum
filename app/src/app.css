@@ -82,10 +82,12 @@ button {
 }
 
 /* Settings panels (Capture and Settings tabs). */
+/* Settings read as a column: on a wide window the rows stay this wide instead of stretching. */
 .panel {
   display: flex;
   flex-direction: column;
   gap: 1.75rem;
+  max-width: 46rem;
   padding-bottom: 2rem;
 }
 .panel h2 {

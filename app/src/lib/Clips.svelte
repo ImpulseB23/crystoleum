@@ -130,25 +130,6 @@
   </div>
 {:else}
   <header>
-    <div class="filters" role="radiogroup" aria-label="Show">
-      {#each filters as f}
-        <button role="radio" aria-checked={filter === f.value} onclick={() => (filter = f.value)}>
-          {f.label} <span class="count numeric">{sets[f.value].length}</span>
-        </button>
-      {/each}
-    </div>
-    <label class="search">
-      <SearchIcon size={15} />
-      <input type="search" placeholder="Search" aria-label="Search clips" bind:value={query} />
-    </label>
-    {#if games.length}
-      <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
-        <option value="">All games</option>
-        {#each games as name}
-          <option value={name}>{name}</option>
-        {/each}
-      </select>
-    {/if}
     {#if selected.size}
       <div class="chosen" role="toolbar" aria-label="Selected clips">
         <span class="numeric">{selected.size} selected</span>
@@ -159,6 +140,24 @@
         <button onclick={deleteSelected}>Delete</button>
         <button onclick={() => selected.clear()}>Clear</button>
       </div>
+    {:else}
+      <select aria-label="Show" value={filter} onchange={(e) => (filter = e.currentTarget.value as Filter)}>
+        {#each filters as f}
+          <option value={f.value}>{f.label} ({sets[f.value].length})</option>
+        {/each}
+      </select>
+      {#if games.length}
+        <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
+          <option value="">All games</option>
+          {#each games as name}
+            <option value={name}>{name}</option>
+          {/each}
+        </select>
+      {/if}
+      <label class="search">
+        <SearchIcon size={15} />
+        <input type="search" placeholder="Search" aria-label="Search clips" bind:value={query} />
+      </label>
     {/if}
     <div class="views" role="radiogroup" aria-label="View">
       {#each views as v}
@@ -191,14 +190,17 @@
 {/if}
 
 <style>
+  /* One bar, one height: what to show on the left, how to show it on the right. */
   header {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.6rem 1rem;
+    align-items: stretch;
+    gap: 0.6rem;
+    height: 2.25rem;
     margin-bottom: 1.25rem;
   }
   .search {
+    flex: 0 1 15rem;
+    min-width: 6rem;
     display: flex;
     align-items: center;
     gap: 0.4rem;
@@ -212,8 +214,9 @@
     border-color: var(--dim);
   }
   .search input {
-    width: 9rem;
-    padding: 0.3rem 0;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
     border: 0;
     outline: 0;
     background: transparent;
@@ -226,11 +229,13 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
+    min-width: 0;
     font-size: var(--step--1);
     color: var(--dim);
   }
   .chosen button {
-    padding: 0.3rem 0.7rem;
+    align-self: stretch;
+    padding: 0 0.8rem;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: transparent;
@@ -241,33 +246,9 @@
   }
 
   header select {
+    min-width: 0;
     max-width: 14rem;
-    min-height: 0;
-    padding: 0.3rem 0.6rem;
     font-size: var(--step--1);
-  }
-
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-  .filters button {
-    white-space: nowrap;
-    padding: 0.3rem 0.75rem;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--dim);
-  }
-  .filters button[aria-checked="true"] {
-    border-color: var(--bone);
-    color: var(--bone);
-  }
-  .count {
-    margin-left: 0.2rem;
-    font-size: var(--step--1);
-    opacity: 0.7;
   }
 
   .views {
@@ -275,12 +256,13 @@
     margin-left: auto;
     display: flex;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: 8px;
     overflow: hidden;
   }
   .views button {
     display: flex;
-    padding: 0.4rem 0.6rem;
+    align-items: center;
+    padding: 0 0.65rem;
     border: 0;
     background: transparent;
     color: var(--dim);
@@ -326,11 +308,12 @@
     display: grid;
     gap: 1.1rem 0.9rem;
   }
+  /* Cards keep their size as the window grows; a wider window fits more of them. */
   .large {
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(300px, 360px));
   }
   .small {
-    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(190px, 224px));
   }
 
   .none {

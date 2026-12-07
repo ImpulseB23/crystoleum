@@ -1,5 +1,6 @@
 <script lang="ts">
   import RemoveIcon from "@lucide/svelte/icons/x";
+  import GameIcon from "./GameIcon.svelte";
   import {
     listGames,
     listMatchGames,
@@ -26,6 +27,13 @@
   const refresh = () => listSources().then((list) => (open = list.windows));
   $effect(() => void refresh());
   const added = $derived(new Map(settings.addedGames.map((game) => [game.name, game.exe])));
+  // One entry per program: some have several windows open.
+  const addable = $derived(
+    open.filter(
+      (w, i) =>
+        open.findIndex((other) => other.exe === w.exe) === i && !settings.addedGames.some((g) => g.exe === w.exe),
+    ),
+  );
 
   function add(exe: string) {
     const window = open.find((w) => w.exe === exe);
@@ -80,7 +88,7 @@
           e.currentTarget.value = "";
         }}>
           <option value="">Add a game</option>
-          {#each open.filter((w) => !settings.addedGames.some((g) => g.exe === w.exe)) as window (window.exe)}
+          {#each addable as window (window.exe)}
             <option value={window.exe}>{window.title} ({window.exe})</option>
           {/each}
         </select>
@@ -99,7 +107,7 @@
             {@const rule = settings.gameRules[name]}
             <tr>
               <td>
-                {name}
+                <span class="game"><GameIcon {name} size={20} />{name}</span>
                 {#if name === running}<small class="live">Running</small>{/if}
                 {#if added.has(name)}
                   <small>{added.get(name)}</small>
@@ -161,6 +169,15 @@
   .top select {
     margin-left: auto;
     max-width: 16rem;
+  }
+  .game {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    vertical-align: middle;
+  }
+  .game :global(svg) {
+    color: var(--dim);
   }
   .live {
     color: var(--amber);

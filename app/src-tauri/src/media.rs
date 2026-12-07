@@ -11,13 +11,15 @@ use iterum_engine::Candidate;
 use windows::Win32::Foundation::{GENERIC_WRITE, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
-    IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapIgnoreAlpha,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng,
+    GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
+    WICBitmapEncoderNoCache, WICBitmapIgnoreAlpha, WICBitmapUsePremultipliedAlpha,
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_Media_Duration;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncrementMTAUsage};
 use windows::Win32::UI::Shell::{
-    IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
+    IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
+    SIIGBF_THUMBNAILONLY,
 };
 use windows::core::{HSTRING, Result};
 
@@ -133,6 +135,55 @@ fn render(video: &Path, jpeg: &Path) -> Result<()> {
         if written.is_err() {
             // Don't leave a half-written file to be served from the cache.
             let _ = std::fs::remove_file(jpeg);
+        }
+        written
+    }
+}
+
+/// Saves the icon Windows shows for `file` (a program or an icon file) as a PNG, keeping its
+/// transparency.
+pub fn icon(file: &Path, png: &Path) -> Result<()> {
+    const SIZE_PX: i32 = 64;
+    ensure_com()?;
+    unsafe {
+        let item: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(file.as_os_str()), None)?;
+        let bitmap = item.GetImage(
+            SIZE {
+                cx: SIZE_PX,
+                cy: SIZE_PX,
+            },
+            SIIGBF_ICONONLY,
+        )?;
+        let written = (|| {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let source = wic.CreateBitmapFromHBITMAP(
+                bitmap,
+                HPALETTE::default(),
+                WICBitmapUsePremultipliedAlpha,
+            )?;
+            let (mut width, mut height) = (0, 0);
+            source.GetSize(&mut width, &mut height)?;
+
+            let stream = wic.CreateStream()?;
+            stream.InitializeFromFilename(&HSTRING::from(png.as_os_str()), GENERIC_WRITE.0)?;
+            let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame = None;
+            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+            let frame = frame.expect("CreateNewFrame succeeded without a frame");
+            frame.Initialize(None)?;
+            frame.SetSize(width, height)?;
+            let mut format = GUID_WICPixelFormat32bppBGRA;
+            frame.SetPixelFormat(&mut format)?;
+            frame.WriteSource(&source, std::ptr::null())?;
+            frame.Commit()?;
+            encoder.Commit()
+        })();
+        let _ = DeleteObject(bitmap.into());
+        if written.is_err() {
+            let _ = std::fs::remove_file(png);
         }
         written
     }

@@ -290,6 +290,11 @@ impl Capture {
         }
     }
 
+    /// See [`Library::icon_source`].
+    pub fn icon_source(&self, game: &str) -> Option<(PathBuf, bool)> {
+        self.library.icon_source(game)
+    }
+
     pub fn status(&self) -> Status {
         let buffered = self
             .session

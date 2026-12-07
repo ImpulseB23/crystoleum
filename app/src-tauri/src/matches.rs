@@ -154,7 +154,8 @@ mod tests {
     fn client_answers() {
         let mut league = League::new();
         league.dir = games::install_dir(LEAGUE);
-        let lockfile = std::fs::read_to_string(league.dir.as_ref().unwrap().join("lockfile")).unwrap();
+        let lockfile =
+            std::fs::read_to_string(league.dir.as_ref().unwrap().join("lockfile")).unwrap();
         let (port, password) = parse_lockfile(&lockfile).unwrap();
         let phase: Option<String> = league.get(port, password, "/lol-gameflow/v1/gameflow-phase");
         println!("phase {phase:?}, playing {:?}", league.playing());

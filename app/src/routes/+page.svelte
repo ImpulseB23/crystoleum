@@ -16,6 +16,7 @@
   import Loop from "$lib/Loop.svelte";
   import Meter from "$lib/Meter.svelte";
   import Capture from "$lib/Capture.svelte";
+  import GameIcon from "$lib/GameIcon.svelte";
   import Games from "$lib/Games.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
@@ -336,7 +337,7 @@
           </div>
           {#if status.game}
             <div class="line">
-              <GamepadIcon size={16} />
+              <GameIcon name={status.game} />
               <span>{status.game}</span>
             </div>
           {/if}

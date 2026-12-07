@@ -2,6 +2,7 @@
   import SelectedIcon from "@lucide/svelte/icons/check";
   import StarIcon from "@lucide/svelte/icons/star";
   import ClipActions from "./ClipActions.svelte";
+  import GameIcon from "./GameIcon.svelte";
   import { clipThumbnail, clipUrl, clock, dragClip, fileSize, setFavourite, type Clip } from "./api";
   import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
 
@@ -86,7 +87,10 @@
   </button>
   <div class="meta">
     <span class="when numeric">{time.format(clip.modified)}</span>
-    <span class="kind" title={clip.game}>{clip.game ?? kind}</span>
+    <span class="kind" title={clip.game}>
+      {#if clip.game}<GameIcon name={clip.game} size={14} />{/if}
+      <span>{clip.game ?? kind}</span>
+    </span>
     {#if row}
       <span class="duration numeric">{seconds === undefined ? "" : clock(seconds)}</span>
     {/if}
@@ -160,7 +164,12 @@
     font-size: var(--step--1);
   }
   .kind {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
     min-width: 0;
+  }
+  .kind span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
