@@ -9,6 +9,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import VideoIcon from "@lucide/svelte/icons/video";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
+  import VolumeOffIcon from "@lucide/svelte/icons/volume-x";
   import "../app.css";
   import Clips from "$lib/Clips.svelte";
   import Loop from "$lib/Loop.svelte";
@@ -30,6 +31,7 @@
     onState,
     saveReplay,
     setSettings,
+    toggleDesktopAudio,
     toggleMic,
     toggleRecording,
     type AppState,
@@ -197,6 +199,25 @@
         </button>
       </div>
 
+      <div class="scope" role="radiogroup" aria-label="Capture">
+        <button
+          role="radio"
+          aria-checked={settings.source.kind === "games"}
+          disabled={status.recording}
+          onclick={() => change({ ...settings, source: { kind: "games" } })}
+        >
+          <GamepadIcon size={16} />Game
+        </button>
+        <button
+          role="radio"
+          aria-checked={settings.source.kind === "screen"}
+          disabled={status.recording}
+          onclick={() => change({ ...settings, source: { kind: "screen", monitor: 0 } })}
+        >
+          <MonitorIcon size={16} />Desktop
+        </button>
+      </div>
+
       <section class="now" aria-label="Capture">
         {#if status.video}
           <div class="line">
@@ -215,8 +236,11 @@
             </div>
           {/if}
           {#if settings.systemAudio}
+            {@const desktopLabel = status.desktopMuted ? "Unmute desktop audio" : "Mute desktop audio"}
             <div class="line">
-              <VolumeIcon size={16} />
+              <button class="mute" aria-pressed={status.desktopMuted} aria-label={desktopLabel} title={desktopLabel} onclick={() => run(toggleDesktopAudio)}>
+                {#if status.desktopMuted}<VolumeOffIcon size={16} />{:else}<VolumeIcon size={16} />{/if}
+              </button>
               <Meter level={levels.desktop} label="Desktop audio" />
             </div>
           {/if}
@@ -369,6 +393,36 @@
     margin-left: auto;
     color: var(--coral);
   }
+  .scope {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .scope button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: var(--step--1);
+  }
+  .scope button + button {
+    border-left: 1px solid var(--line);
+  }
+  .scope button[aria-checked="true"] {
+    background: var(--raised);
+    color: var(--bone);
+  }
+  .scope button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
   .now {
     display: flex;
     flex-direction: column;

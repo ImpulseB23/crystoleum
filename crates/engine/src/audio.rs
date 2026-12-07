@@ -185,6 +185,7 @@ impl AudioTrack {
         track: Track,
         epoch: Epoch,
         mic_muted: Arc<AtomicBool>,
+        desktop_muted: Arc<AtomicBool>,
         levels: Arc<AudioLevels>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
@@ -215,7 +216,7 @@ impl AudioTrack {
                         epoch,
                         mixed: start,
                     };
-                    mixer.run(&stop, &mic_muted, &levels, &tx)
+                    mixer.run(&stop, (&mic_muted, &desktop_muted), &levels, &tx)
                 }
             })
             .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
@@ -337,7 +338,7 @@ impl Mixer {
     fn run(
         mut self,
         stop: &AtomicBool,
-        mic_muted: &AtomicBool,
+        (mic_muted, desktop_muted): (&AtomicBool, &AtomicBool),
         levels: &AudioLevels,
         tx: &Sender<Packet>,
     ) -> Result<()> {
@@ -348,8 +349,12 @@ impl Mixer {
         while !stop.load(Ordering::Relaxed) {
             thread::sleep(POLL);
             let mic_muted = mic_muted.load(Ordering::Relaxed);
+            let desktop_muted = desktop_muted.load(Ordering::Relaxed);
             for input in &mut self.inputs {
-                let muted = mic_muted && matches!(input.source, AudioSource::Microphone(_));
+                let muted = match input.source {
+                    AudioSource::Microphone(_) => mic_muted,
+                    AudioSource::System | AudioSource::App(_) => desktop_muted,
+                };
                 input.poll(self.epoch, muted, levels);
             }
 

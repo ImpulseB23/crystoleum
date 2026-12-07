@@ -53,7 +53,9 @@ fn main() {
         cursor: true,
         audio,
         audio_layout: if has("--separate") { AudioLayout::Separate } else { AudioLayout::Mixed },
+        frame: None,
         mic_muted: Default::default(),
+        desktop_muted: Default::default(),
         levels: Default::default(),
     };
     let stop = AtomicBool::new(false);

@@ -35,6 +35,10 @@ pub struct CaptureOptions {
     /// Output height in lines; the width follows the monitor's aspect ratio. `None` or anything
     /// taller than the monitor records at native resolution.
     pub height: Option<u32>,
+    /// Size of the picture before it's scaled to `height`, if not the source's own. A game
+    /// window that fills its monitor is recorded at the monitor's size, so a game running at a
+    /// 4:3 resolution can be stretched across the frame the way it is on screen.
+    pub frame: Option<(u32, u32)>,
     pub rate: RateControl,
     /// Fill the output frame instead of letterboxing (stretched-res recording).
     pub stretch: bool,
@@ -45,6 +49,8 @@ pub struct CaptureOptions {
     pub audio_layout: AudioLayout,
     /// Live switch: while set, the microphone records silence.
     pub mic_muted: Arc<AtomicBool>,
+    /// Live switch: while set, system and app audio record silence.
+    pub desktop_muted: Arc<AtomicBool>,
     /// Where the session reports how loud its audio sources are.
     pub levels: Arc<AudioLevels>,
 }

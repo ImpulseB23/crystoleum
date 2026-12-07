@@ -17,8 +17,14 @@ struct Game {
 /// A game that has a window open.
 pub struct Running {
     pub name: String,
+    pub hwnd: isize,
+    /// File name of its program.
+    pub program: String,
     /// Index of the monitor it's on.
     pub monitor: u32,
+    /// Size of the window's picture, or zeros while it's minimized.
+    pub size: (u32, u32),
+    pub fullscreen: bool,
 }
 
 #[derive(Default)]
@@ -53,15 +59,23 @@ impl Library {
         Some(self.games[game].name.as_str())
     }
 
-    /// The game that's open: the one in front if there is one, otherwise the biggest window.
-    pub fn running(&self, windows: &[WindowInfo]) -> Option<Running> {
+    /// The game that's open: the one in front if there is one, otherwise the `current` one
+    /// (so capture doesn't jump between two open games), otherwise the biggest window.
+    pub fn running(&self, windows: &[WindowInfo], current: Option<isize>) -> Option<Running> {
         windows
             .iter()
             .filter_map(|w| Some((w, self.game_of(w.pid)?)))
-            .max_by_key(|(w, _)| (w.foreground, w.width as u64 * w.height as u64))
+            .max_by_key(|(w, _)| {
+                let area = w.width as u64 * w.height as u64;
+                (w.foreground, Some(w.hwnd) == current, area)
+            })
             .map(|(w, name)| Running {
                 name: name.to_string(),
+                hwnd: w.hwnd,
+                program: w.exe.clone(),
                 monitor: w.monitor,
+                size: (w.width, w.height),
+                fullscreen: w.fullscreen,
             })
     }
 }
@@ -240,13 +254,14 @@ mod tests {
     fn window(pid: u32, path: &str) -> WindowInfo {
         let path = PathBuf::from(path);
         WindowInfo {
-            hwnd: 0,
+            hwnd: pid as isize,
             pid,
             title: String::new(),
             exe: path.file_name().unwrap().to_string_lossy().into_owned(),
             path,
             monitor: 0,
             foreground: false,
+            fullscreen: false,
             width: 100,
             height: 100,
         }
@@ -332,12 +347,13 @@ mod tests {
         windows[1].foreground = true;
         windows[1].monitor = 1;
         windows[2].width = 4000;
-        let running = library.running(&windows).unwrap();
+        let running = library.running(&windows, None).unwrap();
         assert_eq!((running.name.as_str(), running.monitor), ("B", 1));
 
-        // With none in front, the biggest game window.
+        // With none in front, the one already being captured, then the biggest game window.
         windows[1].foreground = false;
-        assert_eq!(library.running(&windows).unwrap().name, "A");
-        assert!(library.running(&windows[2..]).is_none());
+        assert_eq!(library.running(&windows, Some(2)).unwrap().name, "B");
+        assert_eq!(library.running(&windows, None).unwrap().name, "A");
+        assert!(library.running(&windows[2..], None).is_none());
     }
 }

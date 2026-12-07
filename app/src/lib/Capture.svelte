@@ -99,7 +99,7 @@
       <span class="stack">
         Capture
         {#if settings.source.kind === "window"}<small>Only this window and its audio</small>{/if}
-        {#if settings.source.kind === "games"}<small>Only while a game is running</small>{/if}
+        {#if settings.source.kind === "games"}<small>Only the game, while it's running</small>{/if}
       </span>
       <select value={sourceKey(settings.source)} disabled={recording} onfocus={refresh} onchange={(e) => pickSource(e.currentTarget.value)}>
         <option value="games">Games</option>

@@ -12,7 +12,7 @@ use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-use crate::games::Library;
+use crate::games::{Library, Running};
 use crate::settings::{Settings, Source};
 
 /// Owns the capture session and decides when one needs to exist: while instant replay is on, or
@@ -26,10 +26,10 @@ pub struct Capture {
     buffer_dir: PathBuf,
     /// Name of the monitor or program being captured.
     source: Option<String>,
-    /// The window being captured, when the source is a window.
+    /// The window being captured, when the source is a window or a game.
     window: Option<isize>,
-    /// The monitor being captured because a game is on it, when the source is games.
-    monitor: Option<u32>,
+    /// Size the game being captured is recorded at, when the source is games.
+    frame: Option<(u32, u32)>,
     library: Library,
     /// The game that's open, or the one the captured window belongs to. Clips are filed under it.
     game: Option<String>,
@@ -41,6 +41,7 @@ pub struct Capture {
     /// Where the recording in progress is being written.
     recording_path: Option<PathBuf>,
     mic_muted: Arc<AtomicBool>,
+    desktop_muted: Arc<AtomicBool>,
     levels: Arc<AudioLevels>,
     /// What capture is waiting for before it can start.
     waiting: Option<Missing>,
@@ -56,6 +57,7 @@ pub struct Status {
     pub replaying: bool,
     pub recording: bool,
     pub mic_muted: bool,
+    pub desktop_muted: bool,
     /// How much instant replay currently holds.
     pub buffered_seconds: f64,
     /// Size of the file that saving the replay right now would write.
@@ -108,6 +110,8 @@ struct Target {
     /// Process to take audio from, for a window source.
     pid: Option<u32>,
     game: Option<String>,
+    /// Size to record at, if not the source's own.
+    frame: Option<(u32, u32)>,
 }
 
 /// What a source needs to be open before it can be captured.
@@ -146,6 +150,17 @@ fn monitor(index: u32) -> MonitorInfo {
         };
     }
     monitors.swap_remove(at)
+}
+
+/// The size a game is recorded at: its monitor's when it fills the monitor, so that a game
+/// running at a stretched resolution is recorded the way it looks, and the window's otherwise.
+fn game_frame(game: &Running) -> (u32, u32) {
+    if game.fullscreen || game.size.0 == 0 {
+        let monitor = monitor(game.monitor);
+        (monitor.width, monitor.height)
+    } else {
+        game.size
+    }
 }
 
 /// A monitor's model name, or its number if it doesn't report one.
@@ -195,7 +210,7 @@ impl Capture {
         let size = |m: MonitorInfo| (m.width, m.height);
         match source {
             Source::Screen { monitor: index } => size(monitor(*index)),
-            Source::Games => size(monitor(self.monitor.unwrap_or(0))),
+            Source::Games => self.frame.unwrap_or_else(|| size(monitor(0))),
             Source::Window { exe, title } => {
                 find_window(&iterum_engine::windows(), exe, title)
                     .map_or_else(|| size(monitor(0)), |w| (w.width, w.height))
@@ -215,16 +230,29 @@ impl Capture {
                 size: (monitor.width, monitor.height),
                 pid: None,
                 game,
+                frame: None,
             }
         };
         match source {
             Source::Screen { monitor: index } => {
-                let game = self.library.running(&windows).map(|game| game.name);
+                let game = self.library.running(&windows, None).map(|game| game.name);
                 Ok(screen(*index, game))
             }
             Source::Games => {
-                let game = self.library.running(&windows).ok_or(Missing::Game)?;
-                Ok(screen(game.monitor, Some(game.name)))
+                let game = self
+                    .library
+                    .running(&windows, self.window)
+                    .ok_or(Missing::Game)?;
+                let frame = game_frame(&game);
+                Ok(Target {
+                    target: CaptureTarget::Window(game.hwnd),
+                    name: game.program,
+                    size: frame,
+                    // Voice chat and music belong in a game clip too.
+                    pid: None,
+                    game: Some(game.name),
+                    frame: Some(frame),
+                })
             }
             Source::Window { exe, title } => {
                 let window = find_window(&windows, exe, title)
@@ -235,6 +263,7 @@ impl Capture {
                     size: (window.width, window.height),
                     pid: Some(window.pid),
                     game: self.library.game_of(window.pid).map(str::to_string),
+                    frame: None,
                 })
             }
         }
@@ -252,6 +281,7 @@ impl Capture {
             replaying: self.replaying,
             recording: self.is_recording(),
             mic_muted: self.mic_muted.load(Ordering::Relaxed),
+            desktop_muted: self.desktop_muted.load(Ordering::Relaxed),
             buffered_seconds: buffered.0.as_secs_f64(),
             buffered_bytes: buffered.1,
             replay_limited: self.session.as_ref().is_some_and(Session::replay_limited),
@@ -326,11 +356,12 @@ impl Capture {
 
     /// Keeps track of the game that's open and applies its rule: instant replay for as long as
     /// it's open, and a recording that starts and ends with it. With games as the source,
-    /// capture also follows the game to another monitor. A recording is never interrupted.
+    /// capture also follows the game to another window or size. A recording is never
+    /// interrupted.
     fn follow_game(&mut self, settings: &Settings) -> Tick {
         let windows = iterum_engine::windows();
         self.library.refresh(&windows);
-        let running = self.library.running(&windows);
+        let running = self.library.running(&windows, self.window);
         let name = running.as_ref().map(|game| game.name.clone());
         let rule = settings.rule(name.as_deref());
         let games_only = settings.source == Source::Games;
@@ -353,10 +384,12 @@ impl Capture {
         if !self.is_recording() {
             let wanted =
                 (!games_only || running.is_some()) && (settings.replay_enabled || rule.replay);
+            // A minimized game has no size to compare; it keeps the one it had.
             let moved = games_only
-                && running
-                    .as_ref()
-                    .is_some_and(|game| self.monitor != Some(game.monitor));
+                && running.as_ref().is_some_and(|game| {
+                    self.window != Some(game.hwnd)
+                        || (game.size.0 > 0 && self.frame != Some(game_frame(game)))
+                });
             if self.session.is_some() && (!wanted || moved) {
                 self.stop();
                 tick.changed = true;
@@ -468,13 +501,18 @@ impl Capture {
         !self.mic_muted.fetch_xor(true, Ordering::Relaxed)
     }
 
+    /// Flips the desktop audio mute and returns whether it's now muted.
+    pub fn toggle_desktop_audio(&self) -> bool {
+        !self.desktop_muted.fetch_xor(true, Ordering::Relaxed)
+    }
+
     /// Stops capture, finishing any recording in progress.
     pub fn stop(&mut self) {
         self.recording_path = None;
         self.replaying = false;
         self.source = None;
         self.window = None;
-        self.monitor = None;
+        self.frame = None;
         self.game = None;
         if let Some(session) = self.session.take() {
             let _ = session.stop();
@@ -515,6 +553,7 @@ impl Capture {
             target: found.target,
             fps: video.fps,
             height: Some(video.height),
+            frame: found.frame,
             rate: video.rate(),
             stretch: settings.stretch,
             cursor: settings.cursor,
@@ -525,6 +564,7 @@ impl Capture {
                 AudioLayout::Mixed
             },
             mic_muted: self.mic_muted.clone(),
+            desktop_muted: self.desktop_muted.clone(),
             levels: self.levels.clone(),
         };
         let failed = |e: windows::core::Error| StartError::Failed(e.message());
@@ -534,10 +574,10 @@ impl Capture {
         self.session = Some(session);
         self.source = Some(found.name);
         self.game = found.game;
-        (self.window, self.monitor) = match (found.target, &settings.source) {
-            (CaptureTarget::Window(hwnd), _) => (Some(hwnd), None),
-            (CaptureTarget::Monitor(index), Source::Games) => (None, Some(index)),
-            (CaptureTarget::Monitor(_), _) => (None, None),
+        self.frame = found.frame;
+        self.window = match found.target {
+            CaptureTarget::Window(hwnd) => Some(hwnd),
+            CaptureTarget::Monitor(_) => None,
         };
         Ok(())
     }

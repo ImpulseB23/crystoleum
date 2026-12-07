@@ -114,11 +114,11 @@ impl Pipeline {
         // Output size is fixed for the whole session; if a game changes the resolution, the
         // converter scales the new frames to it. A monitor counts at its desktop resolution
         // even if a game has already switched it to another one.
-        let size = match opts.target {
+        let own = match opts.target {
             CaptureTarget::Monitor(index) => source::monitor_size(index),
             CaptureTarget::Window(_) => None,
-        }
-        .unwrap_or_else(|| {
+        };
+        let size = opts.frame.or(own).unwrap_or_else(|| {
             let size = capture.size();
             (size.Width as u32, size.Height as u32)
         });
@@ -149,6 +149,7 @@ impl Pipeline {
                 track,
                 epoch,
                 opts.mic_muted.clone(),
+                opts.desktop_muted.clone(),
                 opts.levels.clone(),
             )?;
             audio_notes.push(track.notes.join(" + "));

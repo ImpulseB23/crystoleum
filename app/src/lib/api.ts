@@ -20,7 +20,7 @@ export interface Sources {
   windows: { exe: string; title: string }[];
 }
 
-export type Action = "saveReplay" | "toggleRecording" | "toggleMic";
+export type Action = "saveReplay" | "toggleRecording" | "toggleMic" | "toggleDesktopAudio";
 
 export interface HotkeyError {
   action: Action;
@@ -69,6 +69,7 @@ export interface Status {
   replaying: boolean;
   recording: boolean;
   micMuted: boolean;
+  desktopMuted: boolean;
   bufferedSeconds: number;
   /** Size of the file that saving the replay right now would write. */
   bufferedBytes: number;
@@ -137,6 +138,7 @@ export const setSettings = (settings: Settings) => invoke<AppState>("set_setting
 export const saveReplay = () => invoke<void>("save_replay");
 export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");
+export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
 export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });

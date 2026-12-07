@@ -33,7 +33,9 @@ fn main() {
         cursor: true,
         audio: vec![AudioSource::System, AudioSource::Microphone(None)],
         audio_layout: AudioLayout::Mixed,
+        frame: None,
         mic_muted: Default::default(),
+        desktop_muted: Default::default(),
         levels: Default::default(),
     };
     let buffer = std::env::temp_dir().join("iterum-example");

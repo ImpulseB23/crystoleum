@@ -40,6 +40,7 @@ enum Action {
     SaveReplay,
     ToggleRecording,
     ToggleMic,
+    ToggleDesktopAudio,
 }
 
 #[derive(Clone, Serialize)]
@@ -171,6 +172,15 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             };
             Ok((text.to_string(), Tone::Info, None))
         }
+        Action::ToggleDesktopAudio => {
+            let muted = lock(&state.capture).toggle_desktop_audio();
+            let text = if muted {
+                "Desktop audio muted"
+            } else {
+                "Desktop audio on"
+            };
+            Ok((text.to_string(), Tone::Info, None))
+        }
     };
     if let Some(toast) = state.toast {
         toast.set_recording(lock(&state.capture).is_recording());
@@ -248,6 +258,7 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--save-replay" => Some(Action::SaveReplay),
         "--toggle-recording" => Some(Action::ToggleRecording),
         "--toggle-mic" => Some(Action::ToggleMic),
+        "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
         _ => None,
     })
 }
@@ -335,6 +346,11 @@ fn toggle_recording(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 fn toggle_mic(app: AppHandle) -> Result<(), String> {
     perform(&app, Action::ToggleMic)
+}
+
+#[tauri::command(async)]
+fn toggle_desktop_audio(app: AppHandle) -> Result<(), String> {
+    perform(&app, Action::ToggleDesktopAudio)
 }
 
 #[tauri::command(async)]
@@ -539,6 +555,7 @@ pub fn run() {
             save_replay,
             toggle_recording,
             toggle_mic,
+            toggle_desktop_audio,
             list_sources,
             list_microphones,
             list_games,

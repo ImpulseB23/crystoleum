@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, RECT}
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW,
-    ENUM_REGISTRY_SETTINGS, HDC, HMONITOR, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    ENUM_REGISTRY_SETTINGS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -23,7 +23,8 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+    EnumWindows, GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
     MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
 };
@@ -61,6 +62,8 @@ pub struct WindowInfo {
     pub monitor: u32,
     /// The window the user is working in.
     pub foreground: bool,
+    /// The window covers its whole monitor, the way a game in fullscreen or borderless does.
+    pub fullscreen: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -294,6 +297,19 @@ unsafe fn describe(hwnd: HWND, monitors: &[Monitor], foreground: HWND) -> Option
 
         let path = process_path(pid)?;
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut outer = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut outer);
+        let mut screen = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(monitor, &mut screen);
+        let screen = screen.rcMonitor;
+        let fullscreen = width > 0
+            && outer.left <= screen.left
+            && outer.top <= screen.top
+            && outer.right >= screen.right
+            && outer.bottom >= screen.bottom;
         Some(WindowInfo {
             hwnd: hwnd.0 as isize,
             pid,
@@ -305,6 +321,7 @@ unsafe fn describe(hwnd: HWND, monitors: &[Monitor], foreground: HWND) -> Option
                 .position(|m| m.handle == monitor)
                 .unwrap_or(0) as u32,
             foreground: hwnd == foreground,
+            fullscreen,
             width,
             height,
         })
