@@ -153,7 +153,7 @@ pub fn enforce_limit(settings: &crate::settings::Settings) -> usize {
 }
 
 /// Changes what's remembered about clips (favourites and bookmarks) and saves that.
-fn edit_notes(state: &State<'_, App>, edit: impl FnOnce(&mut crate::settings::Settings)) {
+fn edit_notes(state: &App, edit: impl FnOnce(&mut crate::settings::Settings)) {
     let mut settings = lock(&state.settings);
     edit(&mut settings);
     let _ = settings.save(&state.settings_path);
@@ -337,7 +337,52 @@ pub fn trim_clip(
     let target = beside(&path, "trimmed");
     let options = share_options(Level::Original, Some((start, end)), None);
     iterum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
+    let kept = Part {
+        src: path,
+        range: options.range,
+    };
+    carry_kept(&state, &[kept], &target);
     Ok(target)
+}
+
+/// Gives a clip made from parts of others the muted sound kept for those parts, cut and joined
+/// the same way, so that recovering it later lines up with the picture. A part with nothing
+/// kept contributes its own sound. The result expires with the earliest of its sources.
+fn carry_kept(state: &App, parts: &[Part], target: &Path) {
+    let kept = lock(&state.settings).kept_audio.clone();
+    let sources: Vec<_> = parts
+        .iter()
+        .filter_map(|part| kept.get(&part.src))
+        .collect();
+    let (Some(expires), Some(dir)) = (
+        sources.iter().map(|kept| kept.expires).min(),
+        sources.first().and_then(|kept| kept.file.parent()),
+    ) else {
+        return;
+    };
+    let sound: Vec<Part> = parts
+        .iter()
+        .map(|part| Part {
+            src: kept
+                .get(&part.src)
+                .map_or_else(|| part.src.clone(), |kept| kept.file.clone()),
+            range: part.range,
+        })
+        .collect();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let file = dir.join(format!("{stamp}.mp4"));
+    if iterum_engine::join_audio(&sound, &file).is_err() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    edit_notes(state, |settings| {
+        settings.kept_audio.insert(
+            target.to_path_buf(),
+            crate::settings::KeptAudio { file, expires },
+        );
+    });
 }
 
 /// A new file name next to `path`: its name with `what` in brackets, numbered if taken.
@@ -382,6 +427,7 @@ pub fn cut_clip(
         let _ = std::fs::remove_file(&target);
         e.message()
     })?;
+    carry_kept(&state, &parts, &target);
     Ok(target)
 }
 
@@ -407,6 +453,7 @@ pub fn join_clips(
         let _ = std::fs::remove_file(&target);
         e.message()
     })?;
+    carry_kept(&state, &parts, &target);
     Ok(target)
 }
 

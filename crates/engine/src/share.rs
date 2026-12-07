@@ -350,7 +350,7 @@ fn transcode(
                     MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
                 let video_out = add_video(&writer, plan, &video_in)?;
                 let audio_out = match audio_in {
-                    Some(input) => Some((add_audio(&writer, plan, &input)?, input)),
+                    Some(input) => Some((add_audio(&writer, plan.audio_bps, &input)?, input)),
                     None => None,
                 };
                 writer.BeginWriting()?;
@@ -494,6 +494,104 @@ pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result
         .map_err(|e| Error::new(E_FAIL, e.to_string()))
 }
 
+/// Writes the sound of the parts one after another into `dst` as a sound-only file, in the
+/// first part's format. A part takes up its whole length whether or not it has sound for all
+/// of it, so the result lines up with a video joined from the same parts.
+pub fn join_audio(parts: &[Part], dst: &Path) -> Result<()> {
+    let _runtime = Runtime::start()?;
+    unsafe {
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 1)?;
+        let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
+        attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
+        // The stream written to and the format every part is decoded to, from the first part
+        // that has sound.
+        let mut output: Option<(u32, IMFMediaType)> = None;
+        let mut offset = 0i64;
+
+        for part in parts {
+            let (reader, _) = open(&part.src, None)?;
+            let whole = reader
+                .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
+            let whole = u64::try_from(&whole)? as i64;
+            let (start, end) = part.range.map_or((0, whole), |(start, end)| {
+                let ticks = |time: Duration| (time.as_nanos() / 100) as i64;
+                (ticks(start), ticks(end).min(whole))
+            });
+            let length = (end - start).max(0);
+
+            let sound = (0..).map_while(|index| reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)))
+                .find(|(_, native)| native.GetGUID(&MF_MT_MAJOR_TYPE) == Ok(MFMediaType_Audio))
+                .map(|(index, _)| index);
+            if let Some(index) = sound {
+                reader.SetStreamSelection(ALL_STREAMS, false)?;
+                reader.SetStreamSelection(index, true)?;
+                let out = match &output {
+                    Some((out, format)) => {
+                        reader.SetCurrentMediaType(index, None, format)?;
+                        *out
+                    }
+                    None => {
+                        let pcm = MFCreateMediaType()?;
+                        pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                        pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+                        reader.SetCurrentMediaType(index, None, &pcm)?;
+                        let format = reader.GetCurrentMediaType(index)?;
+                        let out = add_audio(&writer, AUDIO_BPS, &format)?;
+                        writer.BeginWriting()?;
+                        output = Some((out, format));
+                        out
+                    }
+                };
+                if start > 0 {
+                    reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
+                }
+                loop {
+                    let (mut flags, mut time, mut sample) = (0, 0, None);
+                    reader.ReadSample(
+                        index,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        Some(&mut time),
+                        Some(&mut sample),
+                    )?;
+                    if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                        break;
+                    }
+                    let Some(sample): Option<IMFSample> = sample else {
+                        continue;
+                    };
+                    let time = time - start;
+                    if time < 0 {
+                        continue;
+                    }
+                    if time >= length {
+                        break;
+                    }
+                    let buffer = sample.ConvertToContiguousBuffer()?;
+                    let mut data = std::ptr::null_mut();
+                    let mut len = 0;
+                    buffer.Lock(&mut data, None, Some(&mut len))?;
+                    let copy = crate::mux::memory_sample(
+                        std::slice::from_raw_parts(data, len as usize),
+                        offset + time,
+                        sample.GetSampleDuration()?,
+                    );
+                    buffer.Unlock()?;
+                    writer.WriteSample(out, &copy?)?;
+                }
+            }
+            offset += length;
+        }
+        if output.is_none() {
+            return Err(Error::new(E_FAIL, "none of the parts has sound"));
+        }
+        writer.Finalize()
+    }
+}
+
 unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaType) -> Result<u32> {
     unsafe {
         let output = MFCreateMediaType()?;
@@ -521,7 +619,7 @@ unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaTy
     }
 }
 
-unsafe fn add_audio(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaType) -> Result<u32> {
+unsafe fn add_audio(writer: &IMFSinkWriter, bps: u32, input: &IMFMediaType) -> Result<u32> {
     unsafe {
         let output = MFCreateMediaType()?;
         output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -535,7 +633,7 @@ unsafe fn add_audio(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaTy
             &MF_MT_AUDIO_NUM_CHANNELS,
             input.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?,
         )?;
-        output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, plan.audio_bps / 8)?;
+        output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bps / 8)?;
         output.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
         let stream = writer.AddStream(&output)?;
         writer.SetInputMediaType(stream, input, None)?;

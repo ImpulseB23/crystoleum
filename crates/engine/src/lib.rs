@@ -34,7 +34,7 @@ pub use poster::{poster, Candidate};
 pub use preview::Preview;
 pub use screenshot::screenshot;
 pub use remux::replace_audio;
-pub use share::{join, Part, plan_share, share, Compression, ShareOptions, SharePlan};
+pub use share::{join, join_audio, Part, plan_share, share, Compression, ShareOptions, SharePlan};
 
 #[derive(Clone)]
 pub struct CaptureOptions {
