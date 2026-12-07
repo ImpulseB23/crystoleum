@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
+
+use iterum_engine::Candidate;
 
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::{GENERIC_WRITE, SIZE};
@@ -53,9 +55,9 @@ pub fn thumbnail(path: &Path, cache_dir: &Path) -> std::result::Result<Vec<u8>, 
     let recording = path
         .file_stem()
         .is_some_and(|stem| stem.to_string_lossy().contains("Recording"));
-    let moment = |length| thumbnail_moment(length, recording);
+    let candidates = thumbnail_candidates(recording);
     let picked =
-        video && iterum_engine::poster(path, moment, THUMB_WIDTH as u32, &cached).is_ok();
+        video && iterum_engine::poster(path, &candidates, THUMB_WIDTH as u32, &cached).is_ok();
     // Screenshots, and any video that couldn't be read, get the picture Explorer shows.
     if !picked {
         render(path, &cached).map_err(|e| e.message())?;
@@ -63,15 +65,19 @@ pub fn thumbnail(path: &Path, cache_dir: &Path) -> std::result::Result<Vec<u8>, 
     std::fs::read(&cached).map_err(|e| e.to_string())
 }
 
-/// Where in a clip its thumbnail comes from. A replay is saved a little after the moment worth
-/// keeping, and the longer the replay the longer that delay tends to be, so the frame is taken a
-/// quarter of the clip's length before its end, though never more than half a minute. A
-/// recording has no such moment and shows its middle.
-fn thumbnail_moment(length: Duration, recording: bool) -> Duration {
-    if recording {
-        return length / 2;
-    }
-    length - (length / 4).min(Duration::from_secs(30))
+/// The moments of a clip considered for its thumbnail: ten spread across it, the best-looking
+/// of which is used. In a replay the moment worth saving is somewhere before the end, so a
+/// later frame wins over an earlier one that looks about as good.
+fn thumbnail_candidates(recording: bool) -> Vec<Candidate> {
+    (0..10)
+        .map(|i| {
+            let position = 0.05 + 0.1 * i as f64;
+            Candidate {
+                position,
+                weight: if recording { 1.0 } else { 1.0 + 0.3 * position as f32 },
+            }
+        })
+        .collect()
 }
 
 /// The cache key includes the modification time, so a replaced file gets a new thumbnail.
@@ -81,7 +87,7 @@ fn cache_path(path: &Path, cache_dir: &Path) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    Ok(cache_dir.join(format!("{stem}-{modified}-3.jpg")))
+    Ok(cache_dir.join(format!("{stem}-{modified}-4.jpg")))
 }
 
 fn render(video: &Path, jpeg: &Path) -> Result<()> {
@@ -133,12 +139,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replay_thumbnails_come_from_a_quarter_before_the_end() {
-        let at = |seconds, recording| thumbnail_moment(Duration::from_secs(seconds), recording).as_secs_f64();
-        assert_eq!(at(10, false), 7.5);
-        assert_eq!(at(60, false), 45.0);
-        // Long replays stop at half a minute before the end.
-        assert_eq!(at(1200, false), 1170.0);
-        assert_eq!(at(60, true), 30.0);
+    fn replay_thumbnails_lean_towards_the_end() {
+        let replay = thumbnail_candidates(false);
+        assert_eq!(replay.len(), 10);
+        assert!(replay.windows(2).all(|w| w[1].weight > w[0].weight));
+        assert!(replay.iter().all(|c| (0.0..=1.0).contains(&c.position)));
+        assert!(thumbnail_candidates(true).iter().all(|c| c.weight == 1.0));
     }
 }

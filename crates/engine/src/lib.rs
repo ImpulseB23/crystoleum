@@ -29,7 +29,7 @@ pub use encoder::{codecs, Codec, RateControl};
 pub use pipeline::output_size;
 pub use session::Session;
 pub use source::{programs, monitors, window_exists, windows, CaptureTarget, MonitorInfo, WindowInfo};
-pub use poster::poster;
+pub use poster::{poster, Candidate};
 pub use preview::Preview;
 pub use screenshot::screenshot;
 pub use share::{plan_share, share, Compression, ShareOptions, SharePlan};
