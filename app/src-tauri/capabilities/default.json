@@ -13,6 +13,7 @@
     "core:window:allow-close",
     "core:window:allow-set-fullscreen",
     "dialog:allow-open",
+    "dialog:allow-save",
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled"

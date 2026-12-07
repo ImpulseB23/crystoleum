@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { save } from "@tauri-apps/plugin-dialog";
   import {
     clock,
     fileSize,
     onShareProgress,
+    copyClip,
+    exportClip,
+    openDestination,
     revealClip,
-    shareClip,
     sharePlan,
     type ShareInfo,
     type ShareLevel,
@@ -32,7 +35,7 @@
   let plans = $state<Partial<Record<ShareLevel, ShareInfo>>>({});
   let error = $state<string | null>(null);
   let progress = $state<number | null>(null);
-  let done = $state<Shared | null>(null);
+  let done = $state<{ copy: Shared; text: string } | null>(null);
 
   const clip = $derived(share.clip);
   const length = $derived(clip ? durations[clip.path] : undefined);
@@ -89,12 +92,41 @@
     done = null;
   }
 
-  async function run() {
+  type Destination = "clipboard" | "file" | "discord" | "x" | "youtube";
+  const apps: { value: Destination; label: string }[] = [
+    { value: "discord", label: "Discord" },
+    { value: "x", label: "X" },
+    { value: "youtube", label: "YouTube" },
+  ];
+  const outcomes: Record<Destination, string> = {
+    clipboard: "Copied to clipboard",
+    file: "Saved",
+    discord: "Copied. Paste it into Discord with Ctrl+V",
+    x: "Copied. Paste it into the post with Ctrl+V",
+    youtube: "Drag the file into the upload page",
+  };
+
+  async function run(destination: Destination) {
     if (!clip) return;
+    let target: string | null = null;
+    if (destination === "file") {
+      target = await save({
+        defaultPath: `${clip.name}.mp4`,
+        filters: [{ name: "Video", extensions: ["mp4"] }],
+      });
+      if (!target) return;
+    }
     progress = 0;
     error = null;
     try {
-      done = await shareClip(clip.path, level, range);
+      const copy = await exportClip(clip.path, level, range, target);
+      if (destination !== "file") await copyClip(copy.path);
+      if (destination === "discord" || destination === "x" || destination === "youtube") {
+        await openDestination(destination);
+      }
+      // YouTube only takes a file that's dropped or picked, so it's put where it can be dragged from.
+      if (destination === "youtube") await revealClip(copy.path);
+      done = { copy, text: outcomes[destination] };
     } catch (message) {
       error = String(message);
     } finally {
@@ -138,11 +170,20 @@
       {/if}
     </div>
 
+    <div class="field">
+      <span class="label">Send to</span>
+      <div class="options">
+        {#each apps as app}
+          <button disabled={!info || progress !== null} onclick={() => run(app.value)}>{app.label}</button>
+        {/each}
+      </div>
+    </div>
+
     <p class="result" class:failed={error} role="status">
       {#if error}
         {error}
       {:else if done}
-        Copied to clipboard, <span class="numeric">{fileSize(done.bytes)}</span>
+        {done.text}, <span class="numeric">{fileSize(done.copy.bytes)}</span>
       {:else if progress !== null}
         <progress value={progress} max="1"></progress>
       {:else if info}
@@ -152,12 +193,15 @@
 
     <div class="actions">
       {#if done}
-        <button onclick={() => done && revealClip(done.path)}>Show in folder</button>
+        <button onclick={() => done && revealClip(done.copy.path)}>Show in folder</button>
       {/if}
       <button onclick={() => dialog.close()}>{done ? "Done" : "Cancel"}</button>
       {#if !done}
+        <button disabled={!info || progress !== null} onclick={() => run("file")}>Save as</button>
         <!-- svelte-ignore a11y_autofocus -->
-        <button class="primary" disabled={!info || progress !== null} onclick={run} autofocus>Copy to clipboard</button>
+        <button class="primary" disabled={!info || progress !== null} onclick={() => run("clipboard")} autofocus>
+          Copy to clipboard
+        </button>
       {/if}
     </div>
   {/if}

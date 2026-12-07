@@ -191,22 +191,29 @@ pub fn share_plan(
     })
 }
 
-/// Writes a compressed copy of the clip and puts that file on the clipboard.
+/// Writes a compressed copy of the clip to `target`, or into the Shared folder if no place was
+/// picked.
 #[tauri::command(async)]
-pub fn share_clip(
+pub fn export_clip(
     app: AppHandle,
     state: State<'_, App>,
     path: PathBuf,
     level: Level,
     range: Option<(f64, f64)>,
+    target: Option<PathBuf>,
 ) -> Result<Shared, String> {
-    let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let cut = range.map_or(String::new(), |(start, end)| {
-        format!(", {:.0}-{:.0}s", start, end)
-    });
-    let target = dir.join(format!("{stem} ({}{cut}).mp4", level.name()));
+    let target = match target {
+        Some(target) => target,
+        None => {
+            let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let cut = range.map_or(String::new(), |(start, end)| {
+                format!(", {:.0}-{:.0}s", start, end)
+            });
+            dir.join(format!("{stem} ({}{cut}).mp4", level.name()))
+        }
+    };
 
     let (_, bytes) = iterum_engine::share(
         &path,
@@ -216,8 +223,6 @@ pub fn share_clip(
         progress(&app),
     )
     .map_err(|e| e.message())?;
-    clipboard::copy_file(&target)
-        .map_err(|e| format!("Saved, but couldn't copy it: {}", e.message()))?;
     Ok(Shared {
         path: target,
         bytes,
@@ -320,6 +325,30 @@ pub fn copy_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
         return Err("Not a clip".into());
     }
     clipboard::copy_file(&path).map_err(|e| e.message())
+}
+
+/// Somewhere a shared copy can be taken.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Destination {
+    Discord,
+    X,
+    Youtube,
+}
+
+/// Brings up the place a copied clip is going: the Discord app, a new post on X, or YouTube's
+/// upload page. None of them takes a file from another program directly, so the clip is pasted
+/// or dropped in from there.
+#[tauri::command]
+pub fn open_destination(app: AppHandle, destination: Destination) -> Result<(), String> {
+    let url = match destination {
+        Destination::Discord => "discord://",
+        Destination::X => "https://x.com/compose/post",
+        Destination::Youtube => "https://www.youtube.com/upload",
+    };
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 /// Renames a clip, keeping it in its folder. Returns the new path.
