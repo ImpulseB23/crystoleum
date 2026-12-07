@@ -1,5 +1,6 @@
 <script lang="ts">
-  import RemoveIcon from "@lucide/svelte/icons/x";
+  import BackIcon from "@lucide/svelte/icons/arrow-left";
+  import OpenIcon from "@lucide/svelte/icons/chevron-right";
   import GameIcon from "./GameIcon.svelte";
   import {
     listGames,
@@ -71,9 +72,97 @@
     const rule = { ...current, [key]: value };
     onchange({ ...settings, gameRules: { ...settings.gameRules, [name]: rule } });
   }
+
+  /** The game whose own settings are open, if any. */
+  let open_game = $state<string | null>(null);
+
+  type Recording = "off" | "session" | "matches";
+  const recordingOf = (rule: GameRule | undefined): Recording =>
+    rule?.matches && rule.matches !== "off" ? "matches" : rule?.record ? "session" : "off";
+
+  function setRecording(name: string, recording: Recording) {
+    const current: GameRule = settings.gameRules[name] ?? { replay: false, record: false, matches: "off" };
+    const matches = recording === "matches" ? (current.matches === "off" ? "all" : current.matches) : "off";
+    const rule: GameRule = { ...current, record: recording === "session", matches };
+    onchange({ ...settings, gameRules: { ...settings.gameRules, [name]: rule } });
+  }
+
+  const matchKinds: { value: MatchRule; label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "ranked", label: "Ranked" },
+    { value: "normal", label: "Normal" },
+    { value: "aram", label: "ARAM" },
+  ];
 </script>
 
 <div class="panel">
+  {#if open_game}
+    {@const name = open_game}
+    {@const rule = settings.gameRules[name]}
+    {@const recording = recordingOf(rule)}
+    <section>
+      <header>
+        <button class="back" aria-label="Back" title="Back" onclick={() => (open_game = null)}><BackIcon size={18} /></button>
+        <GameIcon {name} size={28} />
+        <h2>{name}</h2>
+        {#if name === running}<small class="live">Running</small>{/if}
+      </header>
+
+      <label class="row">
+        <span>Instant replay</span>
+        <input
+          type="checkbox"
+          role="switch"
+          title={settings.replayEnabled ? "On for everything" : undefined}
+          checked={settings.replayEnabled || rule?.replay}
+          disabled={settings.replayEnabled}
+          onchange={(e) => set(name, "replay", e.currentTarget.checked)}
+        />
+      </label>
+
+      <div class="row">
+        <span>Auto-record</span>
+        <div class="choice" role="radiogroup" aria-label="Auto-record">
+          <button role="radio" aria-checked={recording === "off"} onclick={() => setRecording(name, "off")}>Off</button>
+          <button role="radio" aria-checked={recording === "session"} onclick={() => setRecording(name, "session")}>
+            Session
+          </button>
+          {#if matchGames.includes(name)}
+            <button role="radio" aria-checked={recording === "matches"} onclick={() => setRecording(name, "matches")}>
+              Matches
+            </button>
+          {/if}
+        </div>
+      </div>
+      {#if recording === "matches"}
+        <div class="row device">
+          <span>Matches</span>
+          <div class="choice" role="radiogroup" aria-label="Matches">
+            {#each matchKinds as kind}
+              <button role="radio" aria-checked={rule?.matches === kind.value} onclick={() => set(name, "matches", kind.value)}>
+                {kind.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if added.has(name)}
+        <div class="row">
+          <span class="stack">Program<small>{added.get(name)}</small></span>
+          <button
+            class="plain"
+            onclick={() => {
+              remove(name);
+              open_game = null;
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      {/if}
+    </section>
+  {:else}
   <section>
     <h2>Games</h2>
     {#if installed !== null && names.length === 0}
@@ -99,22 +188,18 @@
             <th>Game</th>
             <th>Instant replay</th>
             <th>Auto-record</th>
-            {#if matchGames.length}<th>Matches</th>{/if}
           </tr>
         </thead>
         <tbody>
           {#each shown as name (name)}
             {@const rule = settings.gameRules[name]}
+            {@const recording = recordingOf(rule)}
             <tr>
               <td>
-                <span class="game"><GameIcon {name} size={20} />{name}</span>
+                <button class="game" onclick={() => (open_game = name)}>
+                  <GameIcon {name} size={20} />{name}
+                </button>
                 {#if name === running}<small class="live">Running</small>{/if}
-                {#if added.has(name)}
-                  <small>{added.get(name)}</small>
-                  <button class="remove" aria-label="Remove {name}" title="Remove" onclick={() => remove(name)}>
-                    <RemoveIcon size={14} />
-                  </button>
-                {/if}
               </td>
               <td>
                 <input
@@ -128,35 +213,24 @@
                 />
               </td>
               <td>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="Auto-record {name}"
-                  checked={rule?.record}
-                  onchange={(e) => set(name, "record", e.currentTarget.checked)}
-                />
-              </td>
-              {#if matchGames.length}
-                <td>
-                  {#if matchGames.includes(name)}
-                    <select
-                      aria-label="Record matches of {name}"
-                      value={rule?.matches ?? "off"}
-                      onchange={(e) => set(name, "matches", e.currentTarget.value as MatchRule)}
-                    >
-                      <option value="off">Off</option>
-                      <option value="all">All</option>
-                      <option value="ranked">Ranked</option>
-                    </select>
+                <button class="summary" onclick={() => (open_game = name)}>
+                  {#if recording === "matches"}
+                    {matchKinds.find((kind) => kind.value === rule?.matches)?.label ?? "All"} matches
+                  {:else if recording === "session"}
+                    Session
+                  {:else}
+                    Off
                   {/if}
-                </td>
-              {/if}
+                  <OpenIcon size={15} />
+                </button>
+              </td>
             </tr>
           {/each}
         </tbody>
       </table>
     {/if}
   </section>
+  {/if}
 </div>
 
 <style>
@@ -175,23 +249,52 @@
     align-items: center;
     gap: 0.6rem;
     vertical-align: middle;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+  }
+  .game:hover {
+    color: var(--amber);
+  }
+  .summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: var(--step--1);
+  }
+  .summary:hover {
+    color: var(--bone);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  header h2 {
+    margin: 0;
+  }
+  .back {
+    display: flex;
+    padding: 0.35rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--dim);
+  }
+  .back:hover {
+    color: var(--bone);
   }
   .game :global(svg) {
     color: var(--dim);
   }
   .live {
     color: var(--amber);
-  }
-  .remove {
-    display: inline-flex;
-    vertical-align: middle;
-    padding: 0.15rem;
-    border: 0;
-    background: transparent;
-    color: var(--dim);
-  }
-  .remove:hover {
-    color: var(--coral);
   }
   input[type="search"] {
     width: 16rem;

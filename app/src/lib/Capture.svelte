@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RemoveIcon from "@lucide/svelte/icons/x";
   import {
     listAudioPrograms,
     listCodecs,
@@ -61,12 +62,21 @@
   let playing = $state<string[]>([]);
   const loadPrograms = () => listAudioPrograms().then((list) => (playing = list), () => {});
   $effect(() => {
-    if (settings.systemAudio && settings.audioMode === "apps") loadPrograms();
+    if (settings.systemAudio) loadPrograms();
   });
   const programs = $derived(
     [...new Set([...settings.audioApps.map((app) => app.exe), ...playing])].sort((a, b) => a.localeCompare(b)),
   );
   const chosen = (exe: string) => settings.audioApps.find((app) => app.exe === exe);
+
+  // Apps people most often want left out, offered whether or not they're running.
+  const callApps = ["Discord.exe", "Zoom.exe", "ms-teams.exe"];
+  const blockable = $derived(
+    [...new Set([...callApps, ...playing])]
+      .filter((exe) => !settings.audioBlocked.some((blocked) => blocked.toLowerCase() === exe.toLowerCase()))
+      .sort((a, b) => a.localeCompare(b)),
+  );
+  const appName = (exe: string) => exe.replace(/.exe$/i, "");
 
   function toggleProgram(exe: string) {
     const audioApps = chosen(exe)
@@ -337,6 +347,36 @@
             <span class="numeric">{settings.desktopVolume}%</span>
           </span>
         </label>
+        <div class="row device">
+          <span>Never record</span>
+          <span class="blocked">
+            {#each settings.audioBlocked as exe (exe)}
+              <button
+                class="chip"
+                disabled={recording}
+                title="Record {appName(exe)} again"
+                onclick={() => set("audioBlocked", settings.audioBlocked.filter((blocked) => blocked !== exe))}
+              >
+                {appName(exe)}<RemoveIcon size={13} />
+              </button>
+            {/each}
+            <select
+              aria-label="Never record an app"
+              value=""
+              disabled={recording}
+              onfocus={loadPrograms}
+              onchange={(e) => {
+                if (e.currentTarget.value) set("audioBlocked", [...settings.audioBlocked, e.currentTarget.value]);
+                e.currentTarget.value = "";
+              }}
+            >
+              <option value="">Add app</option>
+              {#each blockable as exe (exe)}
+                <option value={exe}>{appName(exe)}</option>
+              {/each}
+            </select>
+          </span>
+        </div>
       {:else}
         {#each programs as exe (exe)}
           {@const app = chosen(exe)}
@@ -421,6 +461,31 @@
     align-items: center;
     gap: 0.6rem;
     color: var(--dim);
+  }
+  .blocked {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--raised);
+    font-size: var(--step--1);
+  }
+  .chip:hover:not(:disabled) {
+    border-color: var(--coral);
+  }
+  .blocked select {
+    min-height: 0;
+    padding: 0.25rem 0.6rem;
+    font-size: var(--step--1);
   }
   .volume input {
     width: 9rem;

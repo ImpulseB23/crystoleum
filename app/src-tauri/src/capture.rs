@@ -13,7 +13,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::HSTRING;
 
 use crate::games::{Library, Running};
-use crate::matches::Match;
+use crate::matches::{Match, MatchKind};
 use crate::settings::{AudioMode, MatchRule, Settings, Source};
 
 /// Owns the capture session and decides when one needs to exist: while instant replay is on, or
@@ -496,7 +496,9 @@ impl Capture {
             let wanted = match rule.matches {
                 MatchRule::Off => false,
                 MatchRule::All => true,
-                MatchRule::Ranked => played.ranked,
+                MatchRule::Ranked => played.kind == MatchKind::Ranked,
+                MatchRule::Normal => played.kind == MatchKind::Normal,
+                MatchRule::Aram => played.kind == MatchKind::Aram,
             };
             let captured = running
                 .as_ref()
@@ -759,9 +761,13 @@ impl Capture {
             match (found.pid, settings.audio_mode) {
                 // With a window as the source, only that program's sound belongs in the clip.
                 (Some(pid), _) => audio.push(input(AudioSource::App(pid), settings.desktop_volume)),
-                (None, AudioMode::All) => {
+                (None, AudioMode::All) if settings.audio_blocked.is_empty() => {
                     audio.push(input(AudioSource::System, settings.desktop_volume));
                 }
+                (None, AudioMode::All) => audio.push(input(
+                    AudioSource::AllExcept(settings.audio_blocked.clone()),
+                    settings.desktop_volume,
+                )),
                 (None, AudioMode::Apps) => audio.extend(
                     settings
                         .audio_apps

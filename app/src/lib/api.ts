@@ -56,6 +56,8 @@ export interface Settings {
   audioMode: "all" | "apps";
   /** The programs recorded when only chosen ones are, each with a volume in percent. */
   audioApps: { exe: string; volume: number }[];
+  /** Programs whose sound is never recorded while everything else is. */
+  audioBlocked: string[];
   /** Volumes in percent. */
   desktopVolume: number;
   micVolume: number;
@@ -79,7 +81,7 @@ export interface Settings {
   trayNoticeShown: boolean;
 }
 
-export type MatchRule = "off" | "all" | "ranked";
+export type MatchRule = "off" | "all" | "ranked" | "normal" | "aram";
 
 export interface GameRule {
   /** Record each match as its own file, for the games that can say when one is on. */

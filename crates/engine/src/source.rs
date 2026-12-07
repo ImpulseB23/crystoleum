@@ -398,3 +398,54 @@ fn process_path(pid: u32) -> Option<PathBuf> {
         Some(String::from_utf16_lossy(&path[..length as usize]).into())
     }
 }
+
+/// Every running process with the one that started it, as of when this was taken.
+pub(crate) struct Processes(Vec<(u32, u32, String)>);
+
+impl Processes {
+    pub(crate) fn snapshot() -> Self {
+        let mut list = Vec::new();
+        unsafe {
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return Self(list);
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more.is_ok() {
+                let length = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+                let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
+                list.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        Self(list)
+    }
+
+    /// Ids of the processes running the program with this file name.
+    pub(crate) fn named<'a>(&'a self, exe: &'a str) -> impl Iterator<Item = u32> + 'a {
+        self.0
+            .iter()
+            .filter(move |(_, _, name)| name.eq_ignore_ascii_case(exe))
+            .map(|(pid, _, _)| *pid)
+    }
+
+    /// Whether `pid` is `root` or was started, directly or through others, by it.
+    pub(crate) fn within(&self, pid: u32, root: u32) -> bool {
+        let mut at = pid;
+        // A parent id can outlive its process and be reused, which could close a loop.
+        for _ in 0..64 {
+            if at == root {
+                return true;
+            }
+            match self.0.iter().find(|(id, _, _)| *id == at) {
+                Some((_, parent, _)) if *parent != at => at = *parent,
+                _ => return false,
+            }
+        }
+        false
+    }
+}

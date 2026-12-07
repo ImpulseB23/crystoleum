@@ -54,6 +54,8 @@ const POLL: Duration = Duration::from_millis(10);
 const REOPEN: Duration = Duration::from_millis(500);
 /// How often a program source is checked for having been restarted.
 const RECHECK: Duration = Duration::from_secs(2);
+/// How often to look for programs that have started playing sound.
+const NEWCOMERS: Duration = Duration::from_millis(500);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
 const DEVICE_BUFFER: i64 = 2_000_000;
 /// Timestamp jitter below this is ignored; beyond it the stream is resynced.
@@ -72,6 +74,10 @@ pub enum AudioSource {
     /// The same, for a program named by its file name, e.g. `Spotify.exe`. Follows the program
     /// through restarts and records silence while it isn't running.
     Program(String),
+    /// Every program that plays sound except the ones named, by file name. Each of the others
+    /// is recorded on its own as it starts playing, so a named program's sound is never picked
+    /// up, not even for a moment.
+    AllExcept(Vec<String>),
     /// A recording device: the one with this id from `microphones()`, or the default one.
     Microphone(Option<String>),
 }
@@ -173,6 +179,7 @@ impl AudioSource {
             Self::System => "system audio".into(),
             Self::App(pid) => format!("app {pid}"),
             Self::Program(exe) => exe.clone(),
+            Self::AllExcept(_) => "desktop audio".into(),
             Self::Microphone(_) => "microphone".into(),
         }
     }
@@ -204,7 +211,10 @@ impl AudioLevels {
             .unwrap_or(0);
         let meter = match source {
             AudioSource::Microphone(_) => &self.microphone,
-            AudioSource::System | AudioSource::App(_) | AudioSource::Program(_) => &self.desktop,
+            AudioSource::System
+            | AudioSource::App(_)
+            | AudioSource::Program(_)
+            | AudioSource::AllExcept(_) => &self.desktop,
         };
         meter.fetch_max(peak, Ordering::Relaxed);
     }
@@ -346,6 +356,7 @@ impl Input {
     fn note(&self) -> String {
         match &self.device {
             Ok(_) => self.source.name(),
+            Err(_) if matches!(self.source, AudioSource::AllExcept(_)) => self.source.name(),
             Err(e) => format!("{} unavailable: {}", self.source.name(), e.message()),
         }
     }
@@ -409,6 +420,56 @@ struct Mixer {
 }
 
 impl Mixer {
+    /// With an `AllExcept` source in the mix: starts recording any program that has begun to
+    /// play sound and isn't one of the excepted ones.
+    ///
+    /// A program is recorded together with everything it started, so one that started an
+    /// excepted program is left out too, and dropped if that happens later: nothing the
+    /// excepted program plays may reach the mix by way of another.
+    fn add_newcomers(&mut self) {
+        let Some((except, volume)) = self.inputs.iter().find_map(|input| match &input.source {
+            AudioSource::AllExcept(except) => Some((except.clone(), input.volume)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let Ok(playing) = audio_programs() else {
+            return;
+        };
+        let processes = source::Processes::snapshot();
+        let excepted: Vec<u32> = except.iter().flat_map(|name| processes.named(name)).collect();
+        let carries_excepted =
+            |root: u32| excepted.iter().any(|&pid| processes.within(pid, root));
+        self.inputs.retain(|input| {
+            !matches!(input.source, AudioSource::Program(_))
+                || !input.pid.is_some_and(carries_excepted)
+        });
+
+        for program in playing {
+            let known = except.iter().any(|name| name.eq_ignore_ascii_case(&program))
+                || self.inputs.iter().any(|input| {
+                    matches!(&input.source, AudioSource::Program(name) if name.eq_ignore_ascii_case(&program))
+                });
+            let Some(root) = source::program_root(&program).filter(|_| !known) else {
+                continue;
+            };
+            // One started by a program already in the mix, or that started one, is in it
+            // already: adding it would record the same sound twice.
+            let doubled = self.inputs.iter().filter_map(|input| input.pid).any(|recorded| {
+                processes.within(root, recorded) || processes.within(recorded, root)
+            });
+            if carries_excepted(root) || doubled {
+                continue;
+            }
+            let input = AudioInput {
+                source: AudioSource::Program(program),
+                volume,
+            };
+            // Every input's buffer starts at the first frame not mixed yet.
+            self.inputs.push(Input::new(input, self.mixed));
+        }
+    }
+
     fn run(
         mut self,
         stop: &AtomicBool,
@@ -420,16 +481,22 @@ impl Mixer {
         let packet_bytes = AAC_FRAMES * BLOCK;
         let mut block = vec![0u8; packet_bytes];
 
+        let mut looked = Instant::now() - NEWCOMERS;
         while !stop.load(Ordering::Relaxed) {
             thread::sleep(POLL);
+            if looked.elapsed() >= NEWCOMERS {
+                looked = Instant::now();
+                self.add_newcomers();
+            }
             let mic_muted = mic_muted.load(Ordering::Relaxed);
             let desktop_muted = desktop_muted.load(Ordering::Relaxed);
             for input in &mut self.inputs {
                 let muted = match input.source {
                     AudioSource::Microphone(_) => mic_muted,
-                    AudioSource::System | AudioSource::App(_) | AudioSource::Program(_) => {
-                        desktop_muted
-                    }
+                    AudioSource::System
+                    | AudioSource::App(_)
+                    | AudioSource::Program(_)
+                    | AudioSource::AllExcept(_) => desktop_muted,
                 };
                 input.poll(self.epoch, muted, levels);
             }
@@ -458,7 +525,6 @@ impl Mixer {
     }
 }
 
-/// Sums 16-bit little-endian PCM streams of equal length into `out`, clipping at full scale.
 /// Changes how loud 16-bit samples are, clipping what no longer fits.
 fn scale(pcm: &mut [u8], volume: f32) {
     if volume == 1.0 {
@@ -470,6 +536,7 @@ fn scale(pcm: &mut [u8], volume: f32) {
     }
 }
 
+/// Sums 16-bit little-endian PCM streams of equal length into `out`, clipping at full scale.
 fn mix<'a>(inputs: impl Iterator<Item = &'a [u8]>, out: &mut [u8]) {
     out.fill(0);
     for input in inputs {
@@ -537,6 +604,11 @@ impl Device {
                     let pid = source::program_root(exe)
                         .ok_or_else(|| Error::new(E_FAIL, "the program isn't running"))?;
                     (process_client(pid)?, AUDCLNT_STREAMFLAGS_LOOPBACK)
+                }
+                // Has no stream of its own: the programs it stands for are added to the mix one
+                // by one, and this input keeps the track going while none of them plays.
+                AudioSource::AllExcept(_) => {
+                    return Err(Error::new(E_FAIL, "recorded program by program"));
                 }
                 AudioSource::Microphone(None) => (endpoint_client(eCapture)?, 0),
                 AudioSource::Microphone(Some(id)) => (device_client(id)?, 0),

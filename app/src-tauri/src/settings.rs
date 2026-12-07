@@ -24,6 +24,8 @@ pub struct Settings {
     pub audio_mode: AudioMode,
     /// The programs recorded in `Apps` mode, each with its own volume.
     pub audio_apps: Vec<AppAudio>,
+    /// Programs whose sound is never recorded while everything else is, by file name.
+    pub audio_blocked: Vec<String>,
     /// How loud desktop audio and the microphones go into the recording, in percent.
     pub desktop_volume: u8,
     pub mic_volume: u8,
@@ -99,6 +101,8 @@ pub enum MatchRule {
     Off,
     All,
     Ranked,
+    Normal,
+    Aram,
 }
 
 /// How recordings are compressed. Newer codecs make smaller files but play in fewer places.
@@ -216,6 +220,7 @@ impl Default for Settings {
             system_audio: true,
             audio_mode: AudioMode::All,
             audio_apps: Vec::new(),
+            audio_blocked: Vec::new(),
             desktop_volume: 100,
             mic_volume: 100,
             microphone: false,
@@ -374,7 +379,8 @@ impl Settings {
             .dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
         self.microphones.sort();
         self.microphones.dedup();
-        self.game_rules.retain(|_, rule| rule.replay || rule.record);
+        self.game_rules
+            .retain(|_, rule| *rule != GameRule::default());
         for game in &mut self.added_games {
             game.name = crate::games::folder_name(&game.name);
         }
@@ -412,6 +418,7 @@ impl Settings {
                 (
                     s.audio_mode,
                     s.audio_apps.clone(),
+                    s.audio_blocked.clone(),
                     s.desktop_volume,
                     s.mic_volume,
                 ),

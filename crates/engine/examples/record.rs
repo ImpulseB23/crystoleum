@@ -50,7 +50,15 @@ fn main() {
         .filter(|w| w[0] == "--program")
         .map(|w| AudioSource::Program(w[1].clone()));
     let apps: Vec<AudioSource> = apps.into_iter().chain(programs).collect();
-    let mut audio = if apps.is_empty() { vec![AudioSource::System] } else { apps };
+    // --except <file name> records every program but the ones named.
+    let except: Vec<String> = args.windows(2).filter(|w| w[0] == "--except").map(|w| w[1].clone()).collect();
+    let mut audio = if !except.is_empty() {
+        vec![AudioSource::AllExcept(except)]
+    } else if apps.is_empty() {
+        vec![AudioSource::System]
+    } else {
+        apps
+    };
     // --mic <id> picks a recording device from the `devices` example; the default otherwise.
     let mic = args.windows(2).find(|w| w[0] == "--mic").map(|w| w[1].clone());
     if !has("--no-mic") {

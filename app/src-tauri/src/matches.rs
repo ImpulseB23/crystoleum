@@ -26,7 +26,16 @@ pub struct Match {
     pub game: &'static str,
     /// File name of the program the match itself runs in.
     pub program: &'static str,
-    pub ranked: bool,
+    pub kind: MatchKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchKind {
+    Ranked,
+    Normal,
+    Aram,
+    /// Rotating and special modes, custom games, practice.
+    Other,
 }
 
 pub struct Matches {
@@ -72,6 +81,22 @@ struct GameData {
 struct Queue {
     #[serde(default)]
     is_ranked: bool,
+    #[serde(default)]
+    game_mode: String,
+    /// 0 for custom and practice games, which aren't played from a queue.
+    #[serde(default)]
+    id: u32,
+}
+
+impl Queue {
+    fn kind(&self) -> MatchKind {
+        match self.game_mode.as_str() {
+            _ if self.is_ranked => MatchKind::Ranked,
+            "ARAM" => MatchKind::Aram,
+            "CLASSIC" if self.id != 0 => MatchKind::Normal,
+            _ => MatchKind::Other,
+        }
+    }
 }
 
 impl League {
@@ -111,7 +136,7 @@ impl League {
         Some(Match {
             game: LEAGUE,
             program: "League of Legends.exe",
-            ranked: session.game_data.queue.is_ranked,
+            kind: session.game_data.queue.kind(),
         })
     }
 
@@ -163,13 +188,22 @@ mod tests {
     }
 
     #[test]
-    fn session_tells_ranked_from_normal() {
-        let ranked: Session = serde_json::from_str(
-            r#"{"phase":"InProgress","gameData":{"queue":{"id":420,"isRanked":true}}}"#,
-        )
-        .unwrap();
-        let normal: Session = serde_json::from_str(r#"{"gameData":{"queue":{"id":400}}}"#).unwrap();
-        assert!(ranked.game_data.queue.is_ranked);
-        assert!(!normal.game_data.queue.is_ranked);
+    fn session_tells_the_kinds_of_match_apart() {
+        let kind = |queue: &str| {
+            let session: Session =
+                serde_json::from_str(&format!(r#"{{"gameData":{{"queue":{queue}}}}}"#)).unwrap();
+            session.game_data.queue.kind()
+        };
+        assert_eq!(
+            kind(r#"{"id":420,"isRanked":true,"gameMode":"CLASSIC"}"#),
+            MatchKind::Ranked
+        );
+        assert_eq!(
+            kind(r#"{"id":400,"gameMode":"CLASSIC"}"#),
+            MatchKind::Normal
+        );
+        assert_eq!(kind(r#"{"id":450,"gameMode":"ARAM"}"#), MatchKind::Aram);
+        assert_eq!(kind(r#"{"id":0,"gameMode":"CLASSIC"}"#), MatchKind::Other);
+        assert_eq!(kind(r#"{"id":1700,"gameMode":"CHERRY"}"#), MatchKind::Other);
     }
 }
