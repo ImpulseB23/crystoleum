@@ -17,6 +17,7 @@
   import Capture from "$lib/Capture.svelte";
   import Games from "$lib/Games.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
+  import TitleBar from "$lib/TitleBar.svelte";
   import {
     clock,
     getState,
@@ -42,6 +43,8 @@
   let busy = $state(false);
   let message = $state<{ text: string; failed: boolean } | null>(null);
   let recordingSince = $state<number | null>(null);
+  /** Counts the clips saved since the window opened; the knob answers each one. */
+  let saves = $state(0);
   let now = $state(Date.now());
   let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -115,6 +118,7 @@
     const stops = [
       onState(accept),
       onSaved(async (saved) => {
+        saves++;
         say(`Saved ${clock(saved.seconds)}`);
         clips = await listClips();
       }),
@@ -144,11 +148,11 @@
       </div>
     </div>
   {/if}
+  <TitleBar recording={status.recording ? (now - (recordingSince ?? now)) / 1000 : null} />
   <main>
-    <aside>
-      <h1>Iterum</h1>
-
+    <aside class:replaying={status.replaying} class:recording={status.recording}>
       <Loop
+        {saves}
         seconds={settings.replaySeconds}
         buffered={status.bufferedSeconds}
         bytes={status.bufferedBytes}
@@ -222,6 +226,8 @@
         </button>
       </nav>
       <div class="scroll">
+        {#key view}
+        <div class="page">
         {#if view === "clips"}
           <Clips {clips} folder={settings.outputDir} {saveKey} />
         {:else if view === "capture"}
@@ -231,6 +237,8 @@
         {:else}
           <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} />
         {/if}
+        </div>
+        {/key}
       </div>
     </section>
   </main>
@@ -240,23 +248,46 @@
   main {
     display: grid;
     grid-template-columns: 340px 1fr;
-    height: 100vh;
+    min-height: 0;
   }
 
+  /* The panel takes on the colour of what capture is doing: amber while a replay is kept,
+     coral while recording. */
   aside {
+    --glow: transparent;
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
     padding: 1.5rem 1.75rem;
-    background: var(--surface);
+    background:
+      radial-gradient(circle at 50% 11rem, color-mix(in srgb, var(--glow) 13%, transparent), transparent 17rem),
+      var(--surface);
     border-right: 1px solid var(--line);
+    transition: --glow 600ms ease;
+  }
+  aside.replaying {
+    --glow: var(--amber);
+  }
+  aside.recording {
+    --glow: var(--coral);
   }
 
-  h1 {
-    font-size: var(--step-2);
-    font-weight: 700;
-    font-variation-settings: "wdth" 80;
-    letter-spacing: 0.01em;
+  .page {
+    animation: arrive 160ms ease-out;
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .page {
+      animation: none;
+    }
+    aside {
+      transition: none;
+    }
   }
 
   .controls {
@@ -332,7 +363,7 @@
 
   .welcome {
     position: fixed;
-    inset: 0;
+    inset: var(--titlebar) 0 0;
     z-index: 10;
     display: grid;
     place-items: center;

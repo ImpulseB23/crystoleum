@@ -13,11 +13,13 @@
     /** The disk limit is holding the replay below its set length. */
     limited: boolean;
     busy: boolean;
+    /** Goes up by one each time a clip is saved; the ring pulses in answer. */
+    saves: number;
     onsave: () => void;
     /** Called when the knob settles on a new replay length. */
     onlength: (seconds: number) => Promise<void>;
   }
-  let { seconds, buffered, bytes, capturing, waiting, limited, busy, onsave, onlength }: Props = $props();
+  let { seconds, buffered, bytes, capturing, waiting, limited, busy, saves, onsave, onlength }: Props = $props();
 
   // The knob sweeps three quarters of a circle, open at the bottom, like a volume dial.
   const CENTER = 160;
@@ -154,6 +156,11 @@
   onkeydown={key}
 >
   <svg viewBox="0 0 320 320" aria-hidden="true">
+    {#key saves}
+      {#if saves > 0}
+        <circle class="saved" cx={CENTER} cy={CENTER} r={RADIUS} />
+      {/if}
+    {/key}
     <path class="track" d={arc(START, START + SWEEP)} />
     <path class="chosen" d={arc(START, angleOf(index) + 0.01)} />
     {#if filled > START + 0.5}
@@ -225,6 +232,29 @@
   .filled {
     stroke: var(--amber);
     stroke-width: 4;
+  }
+
+  .saved {
+    fill: none;
+    stroke: var(--amber);
+    stroke-width: 3;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: saved 700ms ease-out forwards;
+  }
+  @keyframes saved {
+    from {
+      opacity: 0.9;
+    }
+    to {
+      opacity: 0;
+      scale: 1.09;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .saved {
+      display: none;
+    }
   }
 
   line {

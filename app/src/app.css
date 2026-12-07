@@ -10,6 +10,8 @@
   --amber: #f2b33d;
   --coral: #ff5a4f;
 
+  --titlebar: 2.5rem;
+
   --step--1: 0.8125rem;
   --step-0: 0.9375rem;
   --step-1: 1.125rem;
@@ -27,6 +29,12 @@
 
 * {
   box-sizing: border-box;
+}
+
+@property --glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
 }
 
 html,
@@ -170,4 +178,11 @@ button {
 }
 .panel .stack small {
   margin-left: 0;
+}
+
+/* The window: its own title bar on top, the app below. */
+.app {
+  display: grid;
+  grid-template-rows: var(--titlebar) minmax(0, 1fr);
+  height: 100vh;
 }
