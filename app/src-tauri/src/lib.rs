@@ -151,15 +151,32 @@ fn toast(app: &AppHandle, text: &str, tone: Tone) {
     }
 }
 
+/// What to add to a confirmation when sound that would normally be recorded is muted, so a
+/// silent clip never comes as a surprise.
+fn muted_note(state: &App, settings: &Settings) -> &'static str {
+    let status = lock(&state.capture).status();
+    match (
+        settings.system_audio && status.desktop_muted,
+        settings.microphone && status.mic_muted,
+    ) {
+        (true, true) => ", audio muted",
+        (true, false) => ", desktop audio muted",
+        (false, true) => ", microphone muted",
+        (false, false) => "",
+    }
+}
+
 /// Runs a hotkey, tray or UI action and confirms it on screen. Blocking: call from a worker
 /// thread.
 fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
+    // Worked out before the action takes the capture lock.
+    let note = muted_note(&state, &settings);
     let result: Result<(String, Tone, Option<Saved>), String> = match action {
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
             (
-                format!("Replay saved, {}", clock(saved.seconds)),
+                format!("Replay saved, {}{}", clock(saved.seconds), note),
                 Tone::Info,
                 Some(saved),
             )
@@ -172,7 +189,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                     Tone::Info,
                     Some(saved),
                 ),
-                None => ("Recording started".to_string(), Tone::Alert, None),
+                None => (format!("Recording started{}", note), Tone::Alert, None),
             }),
         Action::ToggleMic => {
             let muted = lock(&state.capture).toggle_mic();
@@ -258,6 +275,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.screenshot, Action::Screenshot),
         (hotkeys.bookmark, Action::Bookmark),
         (hotkeys.pause, Action::TogglePause),
+        (hotkeys.toggle_desktop_audio, Action::ToggleDesktopAudio),
     ] {
         if keys.trim().is_empty() {
             continue;

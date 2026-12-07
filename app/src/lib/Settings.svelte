@@ -15,7 +15,8 @@
   const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
     { action: "saveReplay", key: "saveReplay", label: "Save replay" },
     { action: "toggleRecording", key: "toggleRecording", label: "Toggle recording" },
-    { action: "toggleMic", key: "toggleMic", label: "Toggle microphone" },
+    { action: "toggleMic", key: "toggleMic", label: "Mute microphone" },
+    { action: "toggleDesktopAudio", key: "toggleDesktopAudio", label: "Mute desktop audio" },
     { action: "screenshot", key: "screenshot", label: "Take screenshot" },
     { action: "bookmark", key: "bookmark", label: "Bookmark while recording" },
     { action: "togglePause", key: "pause", label: "Pause recording" },

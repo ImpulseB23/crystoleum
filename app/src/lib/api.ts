@@ -10,6 +10,7 @@ export interface Hotkeys {
   screenshot: string;
   bookmark: string;
   pause: string;
+  toggleDesktopAudio: string;
 }
 
 /** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */

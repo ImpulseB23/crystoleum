@@ -304,15 +304,29 @@
             Start recording
           {/if}
         </button>
-        {#if status.recording}
-          {@const label = status.paused ? "Resume recording" : "Pause recording"}
-          <button class="shot" aria-label={label} title={label} aria-pressed={status.paused} disabled={busy} onclick={() => run(togglePause)}>
-            {#if status.paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
+        <div class="tools">
+          {#if status.recording}
+            {@const label = status.paused ? "Resume recording" : "Pause recording"}
+            <button aria-label={label} title={label} aria-pressed={status.paused} disabled={busy} onclick={() => run(togglePause)}>
+              {#if status.paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
+            </button>
+          {/if}
+          <button aria-label="Take screenshot" title="Take screenshot" disabled={busy} onclick={() => run(takeScreenshot)}>
+            <CameraIcon size={18} />
           </button>
-        {/if}
-        <button class="shot" aria-label="Take screenshot" title="Take screenshot" disabled={busy} onclick={() => run(takeScreenshot)}>
-          <CameraIcon size={18} />
-        </button>
+          {#if settings.microphone}
+            {@const label = status.micMuted ? "Unmute microphone" : "Mute microphone"}
+            <button class:muted={status.micMuted} aria-label={label} title={label} aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
+              {#if status.micMuted}<MicOffIcon size={18} />{:else}<MicIcon size={18} />{/if}
+            </button>
+          {/if}
+          {#if settings.systemAudio}
+            {@const label = status.desktopMuted ? "Unmute desktop audio" : "Mute desktop audio"}
+            <button class:muted={status.desktopMuted} aria-label={label} title={label} aria-pressed={status.desktopMuted} onclick={() => run(toggleDesktopAudio)}>
+              {#if status.desktopMuted}<VolumeOffIcon size={18} />{:else}<VolumeIcon size={18} />{/if}
+            </button>
+          {/if}
+        </div>
       </div>
 
       {#if settings.gameFeatures}
@@ -357,21 +371,25 @@
             </div>
           {/if}
           {#if settings.systemAudio}
-            {@const desktopLabel = status.desktopMuted ? "Unmute desktop audio" : "Mute desktop audio"}
-            <div class="line">
-              <button class="mute" aria-pressed={status.desktopMuted} aria-label={desktopLabel} title={desktopLabel} onclick={() => run(toggleDesktopAudio)}>
-                {#if status.desktopMuted}<VolumeOffIcon size={16} />{:else}<VolumeIcon size={16} />{/if}
-              </button>
-              <Meter level={levels.desktop} label="Desktop audio" />
+            <div class="line" class:muted={status.desktopMuted}>
+              {#if status.desktopMuted}
+                <VolumeOffIcon size={16} />
+                <span>Desktop audio muted</span>
+              {:else}
+                <VolumeIcon size={16} />
+                <Meter level={levels.desktop} label="Desktop audio" />
+              {/if}
             </div>
           {/if}
           {#if settings.microphone}
-            {@const micLabel = status.micMuted ? "Unmute microphone" : "Mute microphone"}
-            <div class="line">
-              <button class="mute" aria-pressed={status.micMuted} aria-label={micLabel} title={micLabel} onclick={() => run(toggleMic)}>
-                {#if status.micMuted}<MicOffIcon size={16} />{:else}<MicIcon size={16} />{/if}
-              </button>
-              <Meter level={levels.microphone} label="Microphone" />
+            <div class="line" class:muted={status.micMuted}>
+              {#if status.micMuted}
+                <MicOffIcon size={16} />
+                <span>Microphone muted</span>
+              {:else}
+                <MicIcon size={16} />
+                <Meter level={levels.microphone} label="Microphone" />
+              {/if}
             </div>
           {/if}
         {/if}
@@ -486,10 +504,20 @@
 
   .controls {
     display: flex;
+    flex-direction: column;
     gap: 0.6rem;
   }
-  .record {
+  .tools {
+    display: flex;
+    gap: 0.6rem;
+  }
+  .tools button {
     flex: 1;
+    justify-content: center;
+  }
+  .tools .muted {
+    border-color: var(--coral);
+    color: var(--coral);
   }
   .controls button {
     display: flex;
@@ -597,17 +625,8 @@
     color: var(--dim);
     font-size: 0.75rem;
   }
-  .mute {
-    display: flex;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--dim);
-  }
-  .mute:hover {
-    color: var(--bone);
-  }
-  .mute[aria-pressed="true"] {
+  .line.muted,
+  .line.muted > :global(svg) {
     color: var(--coral);
   }
 

@@ -203,6 +203,7 @@ pub struct Hotkeys {
     pub screenshot: String,
     pub bookmark: String,
     pub pause: String,
+    pub toggle_desktop_audio: String,
 }
 
 impl Default for Settings {
@@ -260,6 +261,7 @@ impl Default for Hotkeys {
             screenshot: "Ctrl+Alt+F7".into(),
             bookmark: "Ctrl+Alt+F6".into(),
             pause: "Ctrl+Alt+F5".into(),
+            toggle_desktop_audio: String::new(),
         }
     }
 }
