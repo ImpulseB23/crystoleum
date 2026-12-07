@@ -296,7 +296,8 @@ fn transcode(
 
         let length = (plan.seconds * 1e7) as i64;
         let frame = 10_000_000 / plan.fps as i64;
-        let mut next_frame = 0;
+        // The output has one frame per tick; this is the first tick not written yet.
+        let mut next_tick = 0;
         loop {
             let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0, None);
             reader.ReadSample(
@@ -332,17 +333,20 @@ fn transcode(
                 }
                 continue;
             }
-            sample.SetSampleTime(time)?;
             if stream == video {
-                // Halving the frame rate: keep the frames that land on the output's ticks.
-                if time + frame / 2 < next_frame {
+                // Each frame goes to the tick nearest to it, and a tick only takes one: that halves
+                // the frame rate where asked and keeps the timestamps evenly spaced either way.
+                let tick = (time + frame / 2) / frame;
+                if tick < next_tick {
                     continue;
                 }
-                next_frame += frame;
+                next_tick = tick + 1;
+                sample.SetSampleTime(tick * frame)?;
                 sample.SetSampleDuration(frame)?;
                 writer.WriteSample(video_out, &sample)?;
                 progress((time as f64 / length as f64).min(1.0));
             } else if let Some(out) = audio_out {
+                sample.SetSampleTime(time)?;
                 writer.WriteSample(out, &sample)?;
             }
         }
