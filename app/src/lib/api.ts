@@ -11,6 +11,7 @@ export interface Hotkeys {
   bookmark: string;
   pause: string;
   toggleDesktopAudio: string;
+  overlay: string;
 }
 
 /** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */
@@ -31,7 +32,8 @@ export type Action =
   | "toggleDesktopAudio"
   | "screenshot"
   | "bookmark"
-  | "togglePause";
+  | "togglePause"
+  | "toggleOverlay";
 
 export interface HotkeyError {
   action: Action;
@@ -194,6 +196,9 @@ export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");
 export const togglePause = () => invoke<void>("toggle_pause");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
+export const overlayReady = () => invoke<void>("overlay_ready");
+export const closeOverlay = () => invoke<void>("close_overlay");
+export const openMain = () => invoke<void>("open_main");
 export const takeScreenshot = () => invoke<void>("take_screenshot");
 /** Puts clips on the clipboard as files. */
 export const copyClips = (paths: string[]) => invoke<void>("copy_clips", { paths });

@@ -21,6 +21,7 @@
   let resetting = $state(false);
 
   const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
+    { action: "toggleOverlay", key: "overlay", label: "Overlay" },
     { action: "saveReplay", key: "saveReplay", label: "Save replay" },
     { action: "toggleRecording", key: "toggleRecording", label: "Toggle recording" },
     { action: "toggleMic", key: "toggleMic", label: "Mute microphone" },

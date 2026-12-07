@@ -433,6 +433,11 @@ unsafe extern "system" fn window_proc(
     LRESULT(0)
 }
 
+/// The whole of the screen the game or program in front is on.
+pub fn front_screen() -> RECT {
+    unsafe { screen(Corner::TopRight).0 }
+}
+
 /// The screen the game or program in front is on, and its scaling.
 unsafe fn screen(corner: Corner) -> (RECT, f32) {
     unsafe {

@@ -15,7 +15,10 @@ use iterum_engine::{AudioLevels, CaptureTarget, Preview};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -48,6 +51,7 @@ enum Action {
     Screenshot,
     Bookmark,
     TogglePause,
+    ToggleOverlay,
 }
 
 #[derive(Clone, Serialize)]
@@ -179,6 +183,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let note = muted_note(&state, &settings);
     let plain = |title: &str| (title.to_string(), String::new(), Tone::Info, None);
     let result: Result<(String, String, Tone, Option<Saved>), String> = match action {
+        Action::ToggleOverlay => return toggle_overlay(app),
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
             let length = clock(saved.seconds);
             let detail = if note.is_empty() {
@@ -289,6 +294,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.bookmark, Action::Bookmark),
         (hotkeys.pause, Action::TogglePause),
         (hotkeys.toggle_desktop_audio, Action::ToggleDesktopAudio),
+        (hotkeys.overlay, Action::ToggleOverlay),
     ] {
         if keys.trim().is_empty() {
             continue;
@@ -332,11 +338,64 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--bookmark" => Some(Action::Bookmark),
         "--toggle-pause" => Some(Action::TogglePause),
         "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
+        "--overlay" => Some(Action::ToggleOverlay),
         _ => None,
     })
 }
 
+/// Opens the panel over whatever is in front, or closes it. Its window is made when asked for
+/// and destroyed when closed, so it costs nothing in between. It stays out of recordings.
+fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("overlay") {
+        return window.destroy().map_err(|e| e.to_string());
+    }
+    let screen = toast::front_screen();
+    let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay".into()))
+        .title("Iterum")
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(PhysicalPosition::new(screen.left, screen.top))
+        .and_then(|()| {
+            window.set_size(PhysicalSize::new(
+                screen.right - screen.left,
+                screen.bottom - screen.top,
+            ))
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// The panel has drawn itself: showing it only now keeps an empty window from flashing up.
+#[tauri::command]
+fn overlay_ready(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn open_main(app: AppHandle) {
+    show_window(&app);
+}
+
+#[tauri::command]
+fn close_overlay(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        let _ = window.destroy();
+    }
+}
+
 fn show_window(app: &AppHandle) {
+    close_overlay(app.clone());
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -803,6 +862,9 @@ pub fn run() {
             toggle_desktop_audio,
             take_screenshot,
             toggle_pause,
+            overlay_ready,
+            open_main,
+            close_overlay,
             list_sources,
             list_microphones,
             list_games,
