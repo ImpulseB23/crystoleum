@@ -316,7 +316,7 @@
           </button>
           {#if settings.microphone}
             {@const label = status.micMuted ? "Unmute microphone" : "Mute microphone"}
-            <button class:muted={status.micMuted} aria-label={label} title={label} aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
+            <button aria-label={label} title={label} aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
               {#if status.micMuted}<MicOffIcon size={18} />{:else}<MicIcon size={18} />{/if}
             </button>
           {/if}
@@ -382,7 +382,7 @@
             </div>
           {/if}
           {#if settings.microphone}
-            <div class="line" class:muted={status.micMuted}>
+            <div class="line quiet">
               {#if status.micMuted}
                 <MicOffIcon size={16} />
                 <span>Microphone muted</span>
@@ -628,6 +628,9 @@
   .line.muted,
   .line.muted > :global(svg) {
     color: var(--coral);
+  }
+  .line.quiet {
+    color: var(--dim);
   }
 
   .link {
