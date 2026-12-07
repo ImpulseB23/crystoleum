@@ -120,9 +120,9 @@ impl Default for Custom {
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
-            save_replay: "Alt+F10".into(),
-            toggle_recording: "Alt+F9".into(),
-            toggle_mic: "Alt+F8".into(),
+            save_replay: "Ctrl+Alt+F10".into(),
+            toggle_recording: "Ctrl+Alt+F9".into(),
+            toggle_mic: "Ctrl+Alt+F8".into(),
         }
     }
 }
