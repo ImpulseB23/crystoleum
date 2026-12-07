@@ -107,7 +107,7 @@ export interface Saved {
 }
 
 /** Replay lengths the knob and the settings list offer, in seconds. */
-export const replayLengths = [15, 30, 60, 120, 180, 300, 600, 900, 1200];
+export const replayLengths = [15, 20, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360, 420, 480, 600, 720, 900, 1200];
 
 export const getState = () => invoke<AppState>("get_state");
 export const setSettings = (settings: Settings) => invoke<AppState>("set_settings", { settings });

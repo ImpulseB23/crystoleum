@@ -25,6 +25,8 @@
   const START = 135;
   const SWEEP = 270;
   const stops = replayLengths;
+  // Longer ticks, to find your place among the others.
+  const major = [15, 60, 300, 600, 1200];
 
   /** Length under the pointer while turning, before it's applied. */
   let preview = $state<number | null>(null);
@@ -58,9 +60,9 @@
 
   const handle = $derived(point(angleOf(index)));
   const ticks = $derived(
-    stops.map((_, i) => ({
+    stops.map((length, i) => ({
       outer: point(angleOf(i), RADIUS - 8),
-      inner: point(angleOf(i), RADIUS - 16),
+      inner: point(angleOf(i), RADIUS - (major.includes(length) ? 18 : 13)),
       lit: i <= index,
     })),
   );
