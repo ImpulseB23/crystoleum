@@ -3,7 +3,8 @@
   import StarIcon from "@lucide/svelte/icons/star";
   import ClipActions from "./ClipActions.svelte";
   import GameIcon from "./GameIcon.svelte";
-  import { clipThumbnail, clipUrl, clock, dragClip, fileSize, setFavourite, type Clip } from "./api";
+  import MutedIcon from "@lucide/svelte/icons/volume-x";
+  import { clipThumbnail, clipUrl, clock, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
   import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
 
   interface Props {
@@ -84,6 +85,9 @@
     {#if seconds !== undefined && !row}
       <span class="length numeric">{clock(seconds)}</span>
     {/if}
+    {#if clip.keptUntil && !row}
+      <span class="kept" title="Audio muted, recoverable for {timeLeft(clip.keptUntil)}"><MutedIcon size={13} /></span>
+    {/if}
   </button>
   <div class="meta">
     <span class="when numeric">{time.format(clip.modified)}</span>
@@ -146,6 +150,16 @@
     border-radius: 4px;
     background: rgb(23 19 28 / 0.85);
     font-size: var(--step--1);
+  }
+  .kept {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    display: flex;
+    padding: 0.25rem;
+    border-radius: 4px;
+    background: rgb(23 19 28 / 0.85);
+    color: var(--dim);
   }
 
   .meta {

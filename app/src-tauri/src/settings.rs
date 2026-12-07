@@ -26,6 +26,11 @@ pub struct Settings {
     pub audio_apps: Vec<AppAudio>,
     /// Programs whose sound is never recorded while everything else is, by file name.
     pub audio_blocked: Vec<String>,
+    /// How long the sound of a clip made with desktop audio muted can still be recovered, in
+    /// hours. 0 keeps nothing.
+    pub keep_muted_hours: u32,
+    /// Clips whose muted sound is being kept: where, and until when (seconds since 1970).
+    pub kept_audio: BTreeMap<PathBuf, KeptAudio>,
     /// How loud desktop audio and the microphones go into the recording, in percent.
     pub desktop_volume: u8,
     pub mic_volume: u8,
@@ -91,6 +96,12 @@ pub struct GameRule {
     pub record: bool,
     /// Record each match as its own file, for the games that can say when one is on.
     pub matches: MatchRule,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptAudio {
+    pub file: PathBuf,
+    pub expires: u64,
 }
 
 /// Which of a game's matches are recorded.
@@ -222,6 +233,8 @@ impl Default for Settings {
             audio_mode: AudioMode::All,
             audio_apps: Vec::new(),
             audio_blocked: Vec::new(),
+            keep_muted_hours: 0,
+            kept_audio: BTreeMap::new(),
             desktop_volume: 100,
             mic_volume: 100,
             microphone: false,
@@ -421,6 +434,7 @@ impl Settings {
                     s.audio_mode,
                     s.audio_apps.clone(),
                     s.audio_blocked.clone(),
+                    s.keep_muted_hours > 0,
                     s.desktop_volume,
                     s.mic_volume,
                 ),

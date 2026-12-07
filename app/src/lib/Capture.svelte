@@ -347,6 +347,21 @@
             <span class="numeric">{settings.desktopVolume}%</span>
           </span>
         </label>
+        {#if !settings.separateTracks}
+          <label class="row device">
+            <span>Keep muted audio</span>
+            <select
+              value={settings.keepMutedHours}
+              disabled={recording}
+              onchange={(e) => set("keepMutedHours", Number(e.currentTarget.value))}
+            >
+              <option value={0}>Off</option>
+              <option value={1}>1 hour</option>
+              <option value={24}>24 hours</option>
+              <option value={168}>7 days</option>
+            </select>
+          </label>
+        {/if}
         <div class="row device">
           <span>Muted apps</span>
           <span class="blocked">

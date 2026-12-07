@@ -59,6 +59,8 @@ export interface Settings {
   audioApps: { exe: string; volume: number }[];
   /** Programs whose sound is never recorded while everything else is. */
   audioBlocked: string[];
+  /** Hours the sound of a clip made with desktop audio muted can still be recovered. 0 is off. */
+  keepMutedHours: number;
   /** Volumes in percent. */
   desktopVolume: number;
   micVolume: number;
@@ -165,6 +167,14 @@ export interface Clip {
   game: string | null;
   bytes: number;
   modified: number;
+  /** Its sound was muted when it was made and can be recovered until this time (seconds since 1970). */
+  keptUntil: number | null;
+}
+
+/** How long is left until `until`, as "23 h" or "40 min". */
+export function timeLeft(until: number): string {
+  const minutes = Math.max(1, Math.round((until * 1000 - Date.now()) / 60000));
+  return minutes >= 90 ? `${Math.round(minutes / 60)} h` : `${minutes} min`;
 }
 
 export interface Saved {
@@ -255,6 +265,8 @@ export const sharePlan = (path: string, level: ShareLevel, range: Range | null, 
 export const exportClip = (path: string, level: ShareLevel, range: Range | null, codec: Codec) =>
   invoke<Shared>("export_clip", { path, level, range, codec });
 /** Replaces a clip with a smaller version of itself and returns the new size in bytes. */
+/** Puts back the sound a clip would have had with desktop audio unmuted. */
+export const recoverAudio = (path: string) => invoke<void>("recover_audio", { path });
 export const compressClip = (path: string, level: ShareLevel, codec: Codec) =>
   invoke<number>("compress_clip", { path, level, codec });
 /** Starts dragging a clip out of the window as a file. Resolves once it's dropped or given up. */

@@ -35,6 +35,9 @@ pub struct Clip {
     bytes: u64,
     /// Milliseconds since the Unix epoch.
     modified: u64,
+    /// Its sound was muted when it was made and can still be recovered until this time, in
+    /// seconds since the Unix epoch.
+    kept_until: Option<u64>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -81,6 +84,7 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 kind,
                 favourite: false,
                 marks: Vec::new(),
+                kept_until: None,
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -90,12 +94,13 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
 
 #[tauri::command(async)]
 pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
-    let (dir, favourites, bookmarks) = {
+    let (dir, favourites, bookmarks, kept) = {
         let settings = lock(&state.settings);
         (
             settings.output_dir.clone(),
             settings.favourites.clone(),
             settings.bookmarks.clone(),
+            settings.kept_audio.clone(),
         )
     };
     let mut clips: Vec<Clip> = clips_in(&dir, None, false).collect();
@@ -110,6 +115,7 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
     for clip in &mut clips {
         clip.favourite = favourites.contains(&clip.path);
         clip.marks = bookmarks.get(&clip.path).cloned().unwrap_or_default();
+        clip.kept_until = kept.get(&clip.path).map(|kept| kept.expires);
     }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
     clips
@@ -463,7 +469,63 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     edit_notes(&state, |settings| {
         settings.favourites.remove(&path);
         settings.bookmarks.remove(&path);
+        if let Some(kept) = settings.kept_audio.remove(&path) {
+            let _ = std::fs::remove_file(kept.file);
+        }
     });
+    Ok(())
+}
+
+/// Seconds since the Unix epoch.
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Deletes muted sound that has passed its time or whose clip is gone.
+pub fn expire_kept(state: &App) {
+    let now = now();
+    let mut settings = lock(&state.settings);
+    let before = settings.kept_audio.len();
+    settings.kept_audio.retain(|clip, kept| {
+        let keep = kept.expires > now && clip.is_file();
+        if !keep {
+            let _ = std::fs::remove_file(&kept.file);
+        }
+        keep
+    });
+    if settings.kept_audio.len() != before {
+        let _ = settings.save(&state.settings_path);
+    }
+}
+
+/// Puts back the sound a clip would have had if desktop audio hadn't been muted. The clip
+/// keeps its name; the silent original goes to the Recycle Bin.
+#[tauri::command(async)]
+pub fn recover_audio(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let kept = lock(&state.settings)
+        .kept_audio
+        .get(&path)
+        .cloned()
+        .ok_or("Its audio is no longer kept")?;
+    let part = path.with_extension("mp4.part");
+    if let Err(e) = iterum_engine::replace_audio(&path, &kept.file, &part) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.message());
+    }
+    if let Err(message) = recycle(&path) {
+        let _ = std::fs::remove_file(&part);
+        return Err(message);
+    }
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    edit_notes(&state, |settings| {
+        settings.kept_audio.remove(&path);
+    });
+    let _ = std::fs::remove_file(kept.file);
     Ok(())
 }
 
@@ -586,6 +648,9 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
         }
         if let Some(marks) = settings.bookmarks.remove(&path) {
             settings.bookmarks.insert(target.clone(), marks);
+        }
+        if let Some(kept) = settings.kept_audio.remove(&path) {
+            settings.kept_audio.insert(target.clone(), kept);
         }
     });
     Ok(target)

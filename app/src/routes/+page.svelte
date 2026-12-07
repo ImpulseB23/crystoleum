@@ -374,7 +374,12 @@
             <div class="line" class:muted={status.desktopMuted}>
               {#if status.desktopMuted}
                 <VolumeOffIcon size={16} />
-                <span>Desktop audio muted</span>
+                <div class="stack">
+                  <span>Desktop audio muted</span>
+                  {#if settings.keepMutedHours && !settings.separateTracks}
+                    <small>Kept for {settings.keepMutedHours === 1 ? "1 hour" : settings.keepMutedHours === 168 ? "7 days" : `${settings.keepMutedHours} hours`}</small>
+                  {/if}
+                </div>
               {:else}
                 <VolumeIcon size={16} />
                 <Meter level={levels.desktop} label="Desktop audio" />

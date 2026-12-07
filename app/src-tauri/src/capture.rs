@@ -13,6 +13,9 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::HSTRING;
 
 use crate::games::{Library, Running};
+
+/// Folder beside the replay buffer that holds the unmuted sound of clips, until it expires.
+pub const KEPT_DIR: &str = "kept-audio";
 use crate::matches::{Match, MatchKind};
 use crate::settings::{AudioMode, MatchRule, Settings, Source};
 
@@ -61,6 +64,8 @@ pub struct Capture {
     match_seen: bool,
     /// Where the recording in progress is being written.
     recording_path: Option<PathBuf>,
+    /// Where the unmuted sound of the recording in progress is being written.
+    recording_kept: Option<PathBuf>,
     mic_muted: Arc<AtomicBool>,
     desktop_muted: Arc<AtomicBool>,
     levels: Arc<AudioLevels>,
@@ -115,6 +120,9 @@ pub struct Saved {
     pub seconds: f64,
     /// Moments bookmarked during a recording, in seconds from its start.
     pub marks: Vec<f64>,
+    /// The sound as it would have been without the desktop mute, if that was on during the
+    /// clip and muted sound is being kept.
+    pub kept: Option<PathBuf>,
 }
 
 /// What a periodic check did by itself, for the caller to show.
@@ -567,11 +575,15 @@ impl Capture {
                 None => "Instant replay is off".to_string(),
             })?;
         let path = output_path(&settings.output_dir, game.as_deref(), "Replay", "mp4")?;
-        let length = session.save_replay(&path).map_err(|e| e.message())?;
+        let kept = self.kept_file(settings);
+        let (length, has_kept) = session
+            .save_replay(&path, kept.as_deref())
+            .map_err(|e| e.message())?;
         Ok(Saved {
             path,
             seconds: length.as_secs_f64(),
             marks: Vec::new(),
+            kept: kept.filter(|_| has_kept),
         })
     }
 
@@ -614,7 +626,8 @@ impl Capture {
                 .session
                 .as_ref()
                 .ok_or("Capture stopped during the recording")?;
-            let length = session.stop_recording().map_err(|e| e.message())?;
+            let stopped = session.stop_recording().map_err(|e| e.message())?;
+            let kept = self.recording_kept.take();
             // A game that came to the front after the recording started still gets the file.
             let since = self
                 .recording_since
@@ -632,10 +645,11 @@ impl Capture {
                 self.stop();
             }
             let marks = std::mem::take(&mut self.marks);
-            return Ok(length.map(|l| Saved {
+            return Ok(stopped.map(|(length, has_kept)| Saved {
                 path,
-                seconds: l.as_secs_f64(),
+                seconds: length.as_secs_f64(),
                 marks,
+                kept: kept.filter(|_| has_kept),
             }));
         }
 
@@ -651,11 +665,12 @@ impl Capture {
             None => self.filed_under(settings, Duration::ZERO),
         };
         let path = output_path(&settings.output_dir, game.as_deref(), "Recording", "mp4")?;
+        let kept = self.kept_file(settings);
         let session = self.session.as_ref().expect("session was just started");
         // A session that just started needs a moment to produce its first frame.
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            match session.start_recording(&path) {
+            match session.start_recording(&path, kept.as_deref()) {
                 Ok(()) => break,
                 Err(e) if Instant::now() >= deadline => {
                     if own_session {
@@ -667,9 +682,25 @@ impl Capture {
             }
         }
         self.recording_path = Some(path);
+        self.recording_kept = kept;
         self.recording_since = Some(Instant::now());
         self.marks.clear();
         Ok(None)
+    }
+
+    /// A new file for a clip's unmuted sound, if muted sound is being kept. It lives in the
+    /// app's own folder, away from the clips, so that sharing a clip never shares it.
+    fn kept_file(&self, settings: &Settings) -> Option<PathBuf> {
+        if settings.keep_muted_hours == 0 {
+            return None;
+        }
+        let dir = self.buffer_dir.with_file_name(KEPT_DIR);
+        std::fs::create_dir_all(&dir).ok()?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis();
+        Some(dir.join(format!("{stamp}.mp4")))
     }
 
     /// What a screenshot should show and where it goes: the source's monitor or window at this
@@ -722,6 +753,7 @@ impl Capture {
     /// Stops capture, finishing any recording in progress.
     pub fn stop(&mut self) {
         self.recording_path = None;
+        self.recording_kept = None;
         self.recording_since = None;
         self.replaying = false;
         self.source = None;
@@ -792,6 +824,7 @@ impl Capture {
         let opts = CaptureOptions {
             target: found.target,
             codec,
+            keep_muted: settings.keep_muted_hours > 0,
             ten_bit: settings.ten_bit,
             fps: video.fps,
             height: Some(video.height),

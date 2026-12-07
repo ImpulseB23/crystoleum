@@ -574,16 +574,29 @@ fn allow_playback(app: &AppHandle, dir: &std::path::Path) {
     let _ = app.asset_protocol_scope().allow_directory(dir, true);
 }
 
-/// Remembers the moments bookmarked in a recording that was just saved.
+/// Remembers what belongs to a clip that was just saved: the moments bookmarked in it, and
+/// where its muted sound is kept and until when.
 fn keep_marks(app: &AppHandle, saved: &Saved) {
-    if saved.marks.is_empty() {
+    if saved.marks.is_empty() && saved.kept.is_none() {
         return;
     }
     let state = app.state::<App>();
     let mut settings = lock(&state.settings);
-    settings
-        .bookmarks
-        .insert(saved.path.clone(), saved.marks.clone());
+    if !saved.marks.is_empty() {
+        settings
+            .bookmarks
+            .insert(saved.path.clone(), saved.marks.clone());
+    }
+    if let Some(file) = &saved.kept {
+        let expires = clips::now() + settings.keep_muted_hours as u64 * 3600;
+        settings.kept_audio.insert(
+            saved.path.clone(),
+            settings::KeptAudio {
+                file: file.clone(),
+                expires,
+            },
+        );
+    }
     let _ = settings.save(&state.settings_path);
 }
 
@@ -633,6 +646,7 @@ fn watch_source(app: AppHandle) {
                     capture.tick(&settings)
                 };
                 report(&app, tick);
+                clips::expire_kept(&state);
                 // Nobody is looking at the preview any more: stop capturing for it.
                 let mut preview = lock(&state.preview);
                 if preview
@@ -780,6 +794,7 @@ pub fn run() {
             clips::open_folder,
             clips::delete_clip,
             clips::compress_clip,
+            clips::recover_audio,
             clips::cut_clip,
             clips::join_clips,
             clips::rename_clip,

@@ -6,7 +6,8 @@
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import CompressIcon from "@lucide/svelte/icons/shrink";
   import CopyIcon from "@lucide/svelte/icons/copy";
-  import { copyClip, deleteClip, revealClip, type Clip } from "./api";
+  import RecoverIcon from "@lucide/svelte/icons/volume-2";
+  import { copyClip, deleteClip, recoverAudio, revealClip, timeLeft, type Clip } from "./api";
   import { compress, library, openShare, rename } from "./clipStore.svelte";
 
   interface Props {
@@ -29,6 +30,16 @@
     try {
       await copyClip(clip.path);
       library.notice = "Copied to clipboard";
+    } catch (error) {
+      library.failure = String(error);
+    }
+  }
+
+  async function recover() {
+    try {
+      await recoverAudio(clip.path);
+      library.notice = "Audio recovered";
+      library.version++;
     } catch (error) {
       library.failure = String(error);
     }
@@ -64,6 +75,11 @@
   </button>
   {#if open}
     <div class="menu" role="menu">
+      {#if clip.keptUntil}
+        <button role="menuitem" title="{timeLeft(clip.keptUntil)} left" onclick={() => pick(recover)}>
+          <RecoverIcon size={14} />Recover audio
+        </button>
+      {/if}
       <button role="menuitem" onclick={() => pick(() => (rename.clip = clip))}><RenameIcon size={14} />Rename</button>
       {#if clip.kind !== "screenshot"}
         <button role="menuitem" onclick={() => pick(() => (compress.clips = [clip]))}><CompressIcon size={14} />Compress</button>
