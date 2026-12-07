@@ -331,7 +331,7 @@ impl Quality {
             Self::Low => (2, 30),
             Self::Medium => (1, 30),
             Self::High => (1, 60),
-            Self::Ultra => (0, 120),
+            Self::Ultra => (0, 60),
             Self::Custom => {
                 let lines = (custom.resolution != 0).then_some(custom.resolution);
                 let (width, height) = iterum_engine::output_size(screen, lines);
@@ -353,10 +353,19 @@ impl Quality {
             .filter(|_| steps > 0);
         let mut lines = lines.copied();
         // High is never less than full HD: on a 1080p or smaller screen it records at the
-        // screen's resolution, where Ultra's frame rate keeps the two apart.
-        if self == Self::High && lines.is_some_and(|l| l < 1080) {
+        // screen's resolution. Ultra would then be the same, so there it doubles the frame rate.
+        let high_is_native = LADDER
+            .iter()
+            .find(|lines| **lines < screen.1)
+            .is_none_or(|lines| *lines < 1080);
+        if self == Self::High && high_is_native {
             lines = None;
         }
+        let fps = if self == Self::Ultra && high_is_native {
+            120
+        } else {
+            fps
+        };
         let (width, height) = iterum_engine::output_size(screen, lines);
         Video {
             width,
@@ -546,7 +555,7 @@ mod tests {
         assert_eq!(spec(Quality::Low, QHD), (720, 30));
         assert_eq!(spec(Quality::Medium, QHD), (1080, 30));
         assert_eq!(spec(Quality::High, QHD), (1080, 60));
-        assert_eq!(spec(Quality::Ultra, QHD), (1440, 120));
+        assert_eq!(spec(Quality::Ultra, QHD), (1440, 60));
     }
 
     #[test]
