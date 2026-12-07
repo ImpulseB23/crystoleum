@@ -1,6 +1,14 @@
 <script lang="ts">
   import RemoveIcon from "@lucide/svelte/icons/x";
-  import { listGames, listSources, type GameRule, type Settings, type Sources } from "./api";
+  import {
+    listGames,
+    listMatchGames,
+    listSources,
+    type GameRule,
+    type MatchRule,
+    type Settings,
+    type Sources,
+  } from "./api";
 
   interface Props {
     settings: Settings;
@@ -32,6 +40,11 @@
   $effect(() => {
     listGames().then((list) => (installed = list));
   });
+  // The games that can say when a match is on.
+  let matchGames = $state<string[]>([]);
+  $effect(() => {
+    listMatchGames().then((list) => (matchGames = list));
+  });
 
   // A game with a rule stays listed after it's uninstalled, so the rule can still be turned off.
   const names = $derived(
@@ -45,8 +58,8 @@
       .sort((a, b) => Number(managed(b)) - Number(managed(a))),
   );
 
-  function set(name: string, key: keyof GameRule, value: boolean) {
-    const current = settings.gameRules[name] ?? { replay: false, record: false };
+  function set<K extends keyof GameRule>(name: string, key: K, value: GameRule[K]) {
+    const current: GameRule = settings.gameRules[name] ?? { replay: false, record: false, matches: "off" };
     const rule = { ...current, [key]: value };
     onchange({ ...settings, gameRules: { ...settings.gameRules, [name]: rule } });
   }
@@ -78,6 +91,7 @@
             <th>Game</th>
             <th>Instant replay</th>
             <th>Auto-record</th>
+            {#if matchGames.length}<th>Matches</th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -114,6 +128,21 @@
                   onchange={(e) => set(name, "record", e.currentTarget.checked)}
                 />
               </td>
+              {#if matchGames.length}
+                <td>
+                  {#if matchGames.includes(name)}
+                    <select
+                      aria-label="Record matches of {name}"
+                      value={rule?.matches ?? "off"}
+                      onchange={(e) => set(name, "matches", e.currentTarget.value as MatchRule)}
+                    >
+                      <option value="off">Off</option>
+                      <option value="all">All</option>
+                      <option value="ranked">Ranked</option>
+                    </select>
+                  {/if}
+                </td>
+              {/if}
             </tr>
           {/each}
         </tbody>

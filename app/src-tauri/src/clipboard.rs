@@ -3,14 +3,14 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
-use windows::core::Result;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Shell::DROPFILES;
+use windows::core::Result;
 
 pub fn copy_files(paths: &[PathBuf]) -> Result<()> {
     // A DROPFILES header followed by the path list: wide strings, each null-terminated, with an

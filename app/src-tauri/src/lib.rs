@@ -2,6 +2,7 @@ mod capture;
 mod clipboard;
 mod clips;
 mod games;
+mod matches;
 mod media;
 mod settings;
 mod toast;
@@ -451,7 +452,9 @@ fn preview_frame(state: State<'_, App>) -> Result<tauri::ipc::Response, String> 
     let (_, preview, used) = slot.as_mut().expect("the preview was just set");
     *used = Instant::now();
     let frame = preview.frame().map_err(|e| e.message())?;
-    Ok(tauri::ipc::Response::new(frame.unwrap_or_default().to_vec()))
+    Ok(tauri::ipc::Response::new(
+        frame.unwrap_or_default().to_vec(),
+    ))
 }
 
 /// Loudest the desktop audio and the microphones have been since the last call, 0 to 1.
@@ -487,6 +490,12 @@ fn list_audio_programs() -> Result<Vec<String>, String> {
 #[tauri::command(async)]
 fn list_games() -> Vec<String> {
     games::installed()
+}
+
+/// The games whose matches can be recorded one by one.
+#[tauri::command]
+fn list_match_games() -> Vec<&'static str> {
+    matches::SUPPORTED.to_vec()
 }
 
 /// Lets the window play the clips in `dir`. The window can only load files from folders it has
@@ -540,19 +549,28 @@ fn report(app: &AppHandle, tick: Tick) {
 fn watch_source(app: AppHandle) {
     std::thread::Builder::new()
         .name("iterum-watch".into())
-        .spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(2));
-            let state = app.state::<App>();
-            let settings = lock(&state.settings).clone();
-            let tick = lock(&state.capture).tick(&settings);
-            report(&app, tick);
-            // Nobody is looking at the preview any more: stop capturing for it.
-            let mut preview = lock(&state.preview);
-            if preview
-                .as_ref()
-                .is_some_and(|(_, _, used)| used.elapsed() > Duration::from_secs(5))
-            {
-                *preview = None;
+        .spawn(move || {
+            let mut matches = matches::Matches::new();
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let state = app.state::<App>();
+                let settings = lock(&state.settings).clone();
+                // Asked before the lock is taken: it's a request to the game, which can be slow.
+                let playing = matches.playing(&settings);
+                let tick = {
+                    let mut capture = lock(&state.capture);
+                    capture.set_playing(playing);
+                    capture.tick(&settings)
+                };
+                report(&app, tick);
+                // Nobody is looking at the preview any more: stop capturing for it.
+                let mut preview = lock(&state.preview);
+                if preview
+                    .as_ref()
+                    .is_some_and(|(_, _, used)| used.elapsed() > Duration::from_secs(5))
+                {
+                    *preview = None;
+                }
             }
         })
         .expect("spawn watch thread");
@@ -672,6 +690,7 @@ pub fn run() {
             list_sources,
             list_microphones,
             list_games,
+            list_match_games,
             list_audio_programs,
             list_codecs,
             list_ten_bit_codecs,

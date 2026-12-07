@@ -8,7 +8,6 @@ use std::time::UNIX_EPOCH;
 
 use iterum_engine::Candidate;
 
-use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::{GENERIC_WRITE, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
 use windows::Win32::Graphics::Imaging::{
@@ -16,10 +15,11 @@ use windows::Win32::Graphics::Imaging::{
     IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapIgnoreAlpha,
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_Media_Duration;
-use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncrementMTAUsage};
 use windows::Win32::UI::Shell::{
     IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
 };
+use windows::core::{HSTRING, Result};
 
 const THUMB_WIDTH: i32 = 640;
 const THUMB_HEIGHT: i32 = 360;
@@ -74,7 +74,11 @@ fn thumbnail_candidates(recording: bool) -> Vec<Candidate> {
             let position = 0.05 + 0.1 * i as f64;
             Candidate {
                 position,
-                weight: if recording { 1.0 } else { 1.0 + 0.3 * position as f32 },
+                weight: if recording {
+                    1.0
+                } else {
+                    1.0 + 0.3 * position as f32
+                },
             }
         })
         .collect()

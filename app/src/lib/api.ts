@@ -69,7 +69,11 @@ export interface Settings {
   trayNoticeShown: boolean;
 }
 
+export type MatchRule = "off" | "all" | "ranked";
+
 export interface GameRule {
+  /** Record each match as its own file, for the games that can say when one is on. */
+  matches: MatchRule;
   /** Keep instant replay while the game is open, even if it's otherwise off. */
   replay: boolean;
   /** Record from the moment the game opens until it closes. */
@@ -174,6 +178,8 @@ export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 /** Programs that have played sound, for choosing which ones to record. */
 export const listAudioPrograms = () => invoke<string[]>("list_audio_programs");
 export const listGames = () => invoke<string[]>("list_games");
+/** The games whose matches can be recorded one by one. */
+export const listMatchGames = () => invoke<string[]>("list_match_games");
 /** The codecs this computer's graphics card can record in. */
 export const listCodecs = () => invoke<Codec[]>("list_codecs");
 

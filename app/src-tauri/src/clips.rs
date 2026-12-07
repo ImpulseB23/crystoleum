@@ -8,17 +8,16 @@ use iterum_engine::{Codec, Compression, ShareOptions};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
-use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{IBindCtx, IDataObject};
-use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource};
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
-    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
-    SHFILEOPSTRUCTW,
+    BHID_DataObject, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+    IShellItem, SHCreateItemFromParsingName, SHDoDragDrop, SHFILEOPSTRUCTW, SHFileOperationW,
 };
+use windows::core::{HSTRING, PCWSTR};
 
-use crate::{clipboard, lock, media, App};
+use crate::{App, clipboard, lock, media};
 
 const SHARED_DIR: &str = "Shared";
 
@@ -66,7 +65,11 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
             let name = entry.path().file_stem()?.to_string_lossy().into_owned();
             let kind = match () {
                 () if shared => Kind::Shared,
-                () if entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => {
+                () if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png")) =>
+                {
                     Kind::Screenshot
                 }
                 () if name.contains("Recording") => Kind::Recording,
@@ -253,8 +256,7 @@ pub fn share_plan(
     codec: crate::settings::Codec,
 ) -> Result<ShareInfo, String> {
     let options = share_options(level, range, Some(codec.engine()));
-    let plan = iterum_engine::plan_share(&path, &options)
-        .map_err(|e| e.message())?;
+    let plan = iterum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
         height: plan.height,
@@ -381,7 +383,9 @@ fn recycle(path: &Path) -> Result<(), String> {
     };
     match unsafe { SHFileOperationW(&mut operation) } {
         0 => Ok(()),
-        code => Err(format!("Couldn't move it to the Recycle Bin (error {code})")),
+        code => Err(format!(
+            "Couldn't move it to the Recycle Bin (error {code})"
+        )),
     }
 }
 
@@ -420,7 +424,8 @@ pub fn compress_clip(
     }
     // Not an .mp4 until it's whole, so a half-written file never shows up as a clip.
     let part = path.with_extension("mp4.part");
-    let written = iterum_engine::share(&path, &part, &options, progress(&app)).map_err(|e| e.message());
+    let written =
+        iterum_engine::share(&path, &part, &options, progress(&app)).map_err(|e| e.message());
     let bytes = match written {
         Ok((_, bytes)) if bytes < before => bytes,
         Ok(_) => {

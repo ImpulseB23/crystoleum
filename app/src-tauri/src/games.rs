@@ -47,12 +47,11 @@ impl Library {
             return;
         }
         self.games = scan();
-        self.games
-            .extend(self.added.iter().map(|(name, exe)| Game {
-                name: name.clone(),
-                dir: String::new(),
-                exe: Some(exe.clone()),
-            }));
+        self.games.extend(self.added.iter().map(|(name, exe)| Game {
+            name: name.clone(),
+            dir: String::new(),
+            exe: Some(exe.clone()),
+        }));
         let running: Vec<String> = iterum_engine::programs()
             .iter()
             .map(|path| normalized(path))
@@ -131,6 +130,14 @@ fn owner(games: &[Game], window: &WindowInfo, running: &[String]) -> Option<usiz
 
 fn scan() -> Vec<Game> {
     steam().into_iter().chain(epic()).chain(riot()).collect()
+}
+
+/// Where the game with this name is installed, if a launcher has it.
+pub fn install_dir(name: &str) -> Option<PathBuf> {
+    scan()
+        .into_iter()
+        .find(|game| game.name == name && !game.dir.is_empty())
+        .map(|game| PathBuf::from(game.dir))
 }
 
 /// Names of the installed games, A to Z.
@@ -337,17 +344,25 @@ mod tests {
                 r"C:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\",
             ),
         ]);
-        let game = |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
+        let game =
+            |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
         assert_eq!(
-            game(r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"),
+            game(
+                r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"
+            ),
             Some("VALORANT")
         );
         assert_eq!(
-            game(r"c:\steamlibrary\steamapps\common\counter-strike global offensive\game\bin\win64\cs2.exe"),
+            game(
+                r"c:\steamlibrary\steamapps\common\counter-strike global offensive\game\bin\win64\cs2.exe"
+            ),
             Some("Counter-Strike 2")
         );
         assert_eq!(game(r"C:\Riot Games\VALORANT\live2\x.exe"), None);
-        assert_eq!(game(r"C:\Riot Games\Riot Client\RiotClientServices.exe"), None);
+        assert_eq!(
+            game(r"C:\Riot Games\Riot Client\RiotClientServices.exe"),
+            None
+        );
     }
 
     #[test]
@@ -374,8 +389,12 @@ mod tests {
             dir: String::new(),
             exe: Some("javaw.exe".into()),
         });
-        let game = |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
-        assert_eq!(game("C:/Program Files/Java/bin/JAVAW.EXE"), Some("Minecraft"));
+        let game =
+            |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
+        assert_eq!(
+            game("C:/Program Files/Java/bin/JAVAW.EXE"),
+            Some("Minecraft")
+        );
         assert_eq!(game("C:/Windows/notepad.exe"), None);
     }
 

@@ -84,6 +84,18 @@ pub struct GameRule {
     pub replay: bool,
     /// Record from the moment the game opens until it closes.
     pub record: bool,
+    /// Record each match as its own file, for the games that can say when one is on.
+    pub matches: MatchRule,
+}
+
+/// Which of a game's matches are recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchRule {
+    #[default]
+    Off,
+    All,
+    Ranked,
 }
 
 /// How recordings are compressed. Newer codecs make smaller files but play in fewer places.
@@ -290,7 +302,9 @@ impl Quality {
         // Bitrate needs grow slower than pixel count, roughly to the power of 0.75.
         let pixels_per_second = width as f64 * height as f64 * fps as f64;
         let scale = (pixels_per_second / (2560.0 * 1440.0 * 60.0)).powf(0.75);
-        let mbps = (mbps_1440p60 * scale * codec.bitrate_factor()).round().max(1.0) as u32;
+        let mbps = (mbps_1440p60 * scale * codec.bitrate_factor())
+            .round()
+            .max(1.0) as u32;
         Video {
             width,
             height,
@@ -377,7 +391,13 @@ impl Settings {
     pub fn capture_differs(&self, other: &Self) -> bool {
         let key = |s: &Self| {
             (
-                (s.replay_enabled, s.quality, s.source.clone(), s.codec, s.ten_bit),
+                (
+                    s.replay_enabled,
+                    s.quality,
+                    s.source.clone(),
+                    s.codec,
+                    s.ten_bit,
+                ),
                 s.microphones.clone(),
                 (
                     s.audio_mode,

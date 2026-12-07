@@ -1,19 +1,20 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use iterum_engine::{
-    AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo, Session,
-    WindowInfo,
+    AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo,
+    Session, WindowInfo,
 };
 use serde::Serialize;
-use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::core::HSTRING;
 
 use crate::games::{Library, Running};
-use crate::settings::{AudioMode, Settings, Source};
+use crate::matches::Match;
+use crate::settings::{AudioMode, MatchRule, Settings, Source};
 
 /// Owns the capture session and decides when one needs to exist: while instant replay is on, or
 /// for as long as a recording runs.
@@ -51,6 +52,13 @@ pub struct Capture {
     /// The open game whose rule has already started a recording, so stopping that recording by
     /// hand doesn't start another.
     auto_recorded: Option<String>,
+    /// The match being played, as the game last reported it.
+    playing: Option<Match>,
+    /// The recording in progress was started for the match and ends with it.
+    match_recording: bool,
+    /// The match being played has had its recording started, so stopping it by hand doesn't
+    /// start another.
+    match_seen: bool,
     /// Where the recording in progress is being written.
     recording_path: Option<PathBuf>,
     mic_muted: Arc<AtomicBool>,
@@ -226,10 +234,8 @@ impl Capture {
         match source {
             Source::Screen { monitor: index } => size(monitor(*index)),
             Source::Games => self.frame.unwrap_or_else(|| size(monitor(0))),
-            Source::Window { exe, title } => {
-                find_window(&iterum_engine::windows(), exe, title)
-                    .map_or_else(|| size(monitor(0)), |w| (w.width, w.height))
-            }
+            Source::Window { exe, title } => find_window(&iterum_engine::windows(), exe, title)
+                .map_or_else(|| size(monitor(0)), |w| (w.width, w.height)),
         }
     }
 
@@ -334,6 +340,11 @@ impl Capture {
             changed: true,
             ..self.tick(settings)
         }
+    }
+
+    /// Tells capture which match is being played, if any, for the next check to act on.
+    pub fn set_playing(&mut self, playing: Option<Match>) {
+        self.playing = playing;
     }
 
     /// Brings capture in line with the settings and with what's open. Called every couple of
@@ -457,7 +468,48 @@ impl Capture {
             if !self.is_recording() {
                 match self.toggle(settings, name.clone()) {
                     Ok(_) => {
-                        self.auto_recording = name;
+                        self.auto_recording = name.clone();
+                        tick.recording_started = true;
+                        tick.changed = true;
+                    }
+                    Err(e) => tick.failed = Some(e),
+                }
+            }
+        }
+
+        // A match counts once its own program has a window, and with games as the source once
+        // that window is the one being captured: the recording must not start on the launcher.
+        let playing = self.playing.as_ref().is_some_and(|played| {
+            let wanted = match rule.matches {
+                MatchRule::Off => false,
+                MatchRule::All => true,
+                MatchRule::Ranked => played.ranked,
+            };
+            let captured = running
+                .as_ref()
+                .is_some_and(|game| game.program.eq_ignore_ascii_case(played.program));
+            wanted
+                && name.as_deref() == Some(played.game)
+                && windows
+                    .iter()
+                    .any(|w| w.exe.eq_ignore_ascii_case(played.program))
+                && (!games_only || captured)
+        });
+        if !playing {
+            self.match_seen = false;
+            if std::mem::take(&mut self.match_recording) && self.is_recording() {
+                match self.toggle(settings, None) {
+                    Ok(saved) => tick.saved = saved,
+                    Err(e) => tick.failed = Some(e),
+                }
+                tick.changed = true;
+            }
+        } else if !self.match_seen {
+            self.match_seen = true;
+            if !self.is_recording() {
+                match self.toggle(settings, name) {
+                    Ok(_) => {
+                        self.match_recording = true;
                         tick.recording_started = true;
                         tick.changed = true;
                     }
@@ -486,7 +538,10 @@ impl Capture {
     }
 
     pub fn save_replay(&mut self, settings: &Settings) -> Result<Saved, String> {
-        let held = self.session.as_ref().map_or(Duration::ZERO, |s| s.buffered().0);
+        let held = self
+            .session
+            .as_ref()
+            .map_or(Duration::ZERO, |s| s.buffered().0);
         let game = self.filed_under(settings, held);
         let session = self
             .session
@@ -509,6 +564,7 @@ impl Capture {
     /// user's own action: a recording they started or stopped is no longer tied to a game.
     pub fn toggle_recording(&mut self, settings: &Settings) -> Result<Option<Saved>, String> {
         self.auto_recording = None;
+        self.match_recording = false;
         self.toggle(settings, None)
     }
 
@@ -533,7 +589,11 @@ impl Capture {
 
     /// `game` files the recording under a game from the start; otherwise it goes under whichever
     /// game was on screen.
-    fn toggle(&mut self, settings: &Settings, game: Option<String>) -> Result<Option<Saved>, String> {
+    fn toggle(
+        &mut self,
+        settings: &Settings,
+        game: Option<String>,
+    ) -> Result<Option<Saved>, String> {
         if let Some(mut path) = self.recording_path.take() {
             let session = self
                 .session
@@ -541,10 +601,14 @@ impl Capture {
                 .ok_or("Capture stopped during the recording")?;
             let length = session.stop_recording().map_err(|e| e.message())?;
             // A game that came to the front after the recording started still gets the file.
-            let since = self.recording_since.take().map_or(Duration::ZERO, |at| at.elapsed());
+            let since = self
+                .recording_since
+                .take()
+                .map_or(Duration::ZERO, |at| at.elapsed());
             if let Some(game) = self.filed_under(settings, since)
                 && path.parent() != Some(settings.output_dir.join(&game).as_path())
-                && let Ok(target) = output_path(&settings.output_dir, Some(&game), "Recording", "mp4")
+                && let Ok(target) =
+                    output_path(&settings.output_dir, Some(&game), "Recording", "mp4")
                 && std::fs::rename(&path, &target).is_ok()
             {
                 path = target;
