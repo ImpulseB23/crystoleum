@@ -48,6 +48,20 @@
     await appWindow.setFullscreen(value);
     full = value;
   }
+  // In full screen the controls get out of the way while the clip plays and nothing moves.
+  let idle = $state(false);
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  function wake() {
+    idle = false;
+    clearTimeout(resting);
+    resting = setTimeout(() => (idle = true), 2500);
+  }
+  $effect(() => () => clearTimeout(resting));
+  // The countdown also starts by itself when full screen or playback does.
+  $effect(() => {
+    if (full && !paused) wake();
+  });
+
   // Leaving the player leaves full screen with it.
   $effect(() => () => void appWindow.setFullscreen(false));
 
@@ -240,7 +254,8 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="player" class:full>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="player" class:full class:idle={full && idle && !paused} onpointermove={wake} onkeydown={wake}>
   <header>
     <button class="icon" aria-label="Back to clips" title="Back to clips" onclick={() => (player.clip = null)}>
       <BackIcon size={18} />
@@ -394,12 +409,62 @@
     height: 100%;
     min-height: 0;
   }
+  /* Full screen: the picture takes the whole screen and the controls lie over it. */
   .player.full {
     position: fixed;
     inset: 0;
     z-index: 20;
-    padding: 1rem 1.25rem;
-    background: var(--ink);
+    gap: 0;
+    background: #000;
+  }
+  .player.full .screen,
+  .player.full .still {
+    position: absolute;
+    inset: 0;
+    border-radius: 0;
+  }
+  .player.full header,
+  .player.full .track,
+  .player.full .bar {
+    position: absolute;
+    z-index: 2;
+    transition: opacity 200ms;
+  }
+  .player.full header {
+    inset: 0 0 auto;
+    padding: 0.9rem 1.25rem 2rem;
+    background: linear-gradient(rgb(0 0 0 / 0.7), transparent);
+  }
+  .player.full .track {
+    inset: auto 1.25rem 3.75rem;
+  }
+  .player.full .bar {
+    inset: auto 0 0;
+    padding: 0.75rem 1.25rem 0.9rem;
+  }
+  .player.full::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 1;
+    height: 9rem;
+    background: linear-gradient(transparent, rgb(0 0 0 / 0.75));
+    pointer-events: none;
+    transition: opacity 200ms;
+  }
+  .player.full .action {
+    display: none;
+  }
+  .player.idle,
+  .player.idle video {
+    cursor: none;
+  }
+  .player.idle header,
+  .player.idle .track,
+  .player.idle .bar,
+  .player.idle::after {
+    opacity: 0;
+    pointer-events: none;
   }
   .icon:disabled {
     opacity: 0.35;
