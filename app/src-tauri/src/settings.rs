@@ -139,10 +139,10 @@ impl Quality {
     pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
         // (steps down the ladder, fps, quantizer floor, Mbps at 1440p60)
         let (steps, fps, qp, mbps_1440p60) = match self {
-            Self::Low => (2, 30, 28, 14.0),
-            Self::Medium => (1, 30, 26, 16.0),
-            Self::High => (1, 60, 24, 18.0),
-            Self::Ultra => (0, 120, 20, 40.0),
+            Self::Low => (2, 30, 26, 20.0),
+            Self::Medium => (1, 30, 24, 28.0),
+            Self::High => (1, 60, 20, 45.0),
+            Self::Ultra => (0, 120, 18, 40.0),
             Self::Custom => {
                 let lines = (custom.resolution != 0).then_some(custom.resolution);
                 let (width, height) = iterum_engine::output_size(screen, lines);
@@ -299,9 +299,9 @@ mod tests {
 
     #[test]
     fn presets_on_a_1440p_screen() {
-        assert_eq!(spec(Quality::Low, QHD), (720, 30, 3));
-        assert_eq!(spec(Quality::Medium, QHD), (1080, 30, 6));
-        assert_eq!(spec(Quality::High, QHD), (1080, 60, 12));
+        assert_eq!(spec(Quality::Low, QHD), (720, 30, 4));
+        assert_eq!(spec(Quality::Medium, QHD), (1080, 30, 11));
+        assert_eq!(spec(Quality::High, QHD), (1080, 60, 29));
         assert_eq!(spec(Quality::Ultra, QHD), (1440, 120, 67));
     }
 
@@ -309,8 +309,8 @@ mod tests {
     fn presets_step_down_from_a_1080p_screen() {
         let screen = (1920, 1080);
         assert_eq!(spec(Quality::Low, screen), (480, 30, 2));
-        assert_eq!(spec(Quality::Medium, screen), (720, 30, 3));
-        assert_eq!(spec(Quality::High, screen), (1080, 60, 12));
+        assert_eq!(spec(Quality::Medium, screen), (720, 30, 6));
+        assert_eq!(spec(Quality::High, screen), (1080, 60, 29));
         assert_eq!(spec(Quality::Ultra, screen), (1080, 120, 44));
     }
 
