@@ -11,7 +11,8 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:layout": "playwright test"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
@@ -22,6 +23,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",

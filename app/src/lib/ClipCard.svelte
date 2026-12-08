@@ -315,6 +315,7 @@
 
   /* List layout: one line per clip. */
   .row {
+    container-type: inline-size;
     display: flex;
     align-items: center;
     gap: 0.9rem;
@@ -329,9 +330,23 @@
   .row .meta {
     flex: 1;
     display: grid;
-    grid-template-columns: 4rem minmax(6rem, 14rem) 4rem 1fr;
+    grid-template-columns: 4rem minmax(0, 14rem) 4rem 1fr;
     gap: 1rem;
+    min-width: 0;
     padding: 0;
+  }
+  .row .meta > * {
+    white-space: nowrap;
+  }
+  /* A narrow row drops the length: the time, what it is and its size stay. */
+  @container (max-width: 30rem) {
+    .row .meta {
+      grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+      gap: 0.75rem;
+    }
+    .row .duration {
+      display: none;
+    }
   }
   .row .size {
     margin: 0;

@@ -212,7 +212,7 @@
     {#if !picking.on}
       <button class="select" onclick={() => (picking.on = true)}><SelectIcon size={15} />Select</button>
     {/if}
-    <div class="views" role="radiogroup" aria-label="View">
+    <div class="views" class:away={picking.on} role="radiogroup" aria-label="View">
       {#each views as v}
         <button role="radio" aria-checked={view === v.value} aria-label={v.label} title={v.label} onclick={() => show(v.value)}>
           <v.icon size={16} />
@@ -244,15 +244,20 @@
 
 <style>
   /* One bar, one height: what to show on the left, how to show it on the right. */
+  /* Wraps onto a second line when the window is narrow, instead of piling up. */
   header {
     display: flex;
-    align-items: stretch;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 0.6rem;
-    height: 2.25rem;
     margin-bottom: 1.25rem;
   }
+  header > :global(*) {
+    min-height: 2.25rem;
+  }
   .search {
-    flex: 0 1 15rem;
+    flex: 1 1 8rem;
+    max-width: 15rem;
     min-width: 6rem;
     display: flex;
     align-items: center;
@@ -280,6 +285,8 @@
   }
   .chosen {
     display: flex;
+    flex: 1;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
@@ -296,7 +303,12 @@
   }
   .chosen > * {
     flex: none;
+    min-height: 2.25rem;
     white-space: nowrap;
+  }
+  .chosen > span {
+    display: inline-flex;
+    align-items: center;
   }
   .chosen button:disabled {
     opacity: 0.45;
@@ -324,6 +336,10 @@
   }
   .select + .views {
     margin-left: 0;
+  }
+  /* The selection bar has the line to itself. */
+  .views.away {
+    display: none;
   }
   .chosen button:hover {
     border-color: var(--dim);

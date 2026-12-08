@@ -68,6 +68,7 @@
   }
 </script>
 
+<div class="sideways">
 <table>
   <thead>
     <tr>
@@ -127,10 +128,15 @@
     {/each}
   </tbody>
 </table>
+</div>
 
 <style>
   .picked {
     background: color-mix(in srgb, var(--amber) 12%, transparent);
+  }
+  /* Too many columns for a narrow window: the table scrolls sideways, the page doesn't. */
+  .sideways {
+    overflow-x: auto;
   }
   table {
     width: 100%;
