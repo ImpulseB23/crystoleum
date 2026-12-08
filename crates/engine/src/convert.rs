@@ -47,15 +47,21 @@ struct Input {
 }
 
 impl Converter {
-    /// For the encoder: video colours, BT.709 limited range.
-    pub fn new(gpu: &Gpu, out_size: (u32, u32), fps: u32, stretch: bool) -> Result<Self> {
-        Self::with_output(
-            gpu,
-            out_size,
-            fps,
-            stretch,
-            DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
-        )
+    /// For the encoder: video colours, BT.709 limited range. With `rgb` the colours stay as
+    /// captured, for an encoder that converts them itself.
+    pub fn new(
+        gpu: &Gpu,
+        out_size: (u32, u32),
+        fps: u32,
+        stretch: bool,
+        rgb: bool,
+    ) -> Result<Self> {
+        let output = if rgb {
+            DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        } else {
+            DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709
+        };
+        Self::with_output(gpu, out_size, fps, stretch, output)
     }
 
     /// For showing on screen: scales only and leaves the colours as captured.

@@ -18,12 +18,13 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_FRIENDLY_NAME_Attribute, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
     MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC,
-    MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
-    MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, eAVEncAV1VProfile_Main_420_8,
-    eAVEncAV1VProfile_Main_420_10, eAVEncCommonRateControlMode_CBR,
-    eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncH264VProfile_High,
-    eAVEncH265VProfile_Main_420_8, eAVEncH265VProfile_Main_420_10,
+    MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_A2R10G10B10, MFVideoFormat_AV1,
+    MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_P010,
+    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
+    MFVideoTransferMatrix_BT709, eAVEncAV1VProfile_Main_420_8, eAVEncAV1VProfile_Main_420_10,
+    eAVEncCommonRateControlMode_CBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
+    eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_8, eAVEncH265VProfile_Main_420_10,
+    eAVEncH265VProfile_Main_444_10,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_UI4};
@@ -75,15 +76,22 @@ impl Codec {
         }
     }
 
-    /// The 8-bit 4:2:0 profile, which is what screen capture produces and everything plays.
-    pub(crate) fn profile(self, ten_bit: bool) -> u32 {
-        match (self, ten_bit) {
-            (Self::H264, _) => eAVEncH264VProfile_High.0 as u32,
-            (Self::Hevc, false) => eAVEncH265VProfile_Main_420_8.0 as u32,
-            (Self::Hevc, true) => eAVEncH265VProfile_Main_420_10.0 as u32,
-            (Self::Av1, false) => eAVEncAV1VProfile_Main_420_8.0 as u32,
-            (Self::Av1, true) => eAVEncAV1VProfile_Main_420_10.0 as u32,
+    /// The profile for a bit depth and colour resolution. Eight bits with colour at half
+    /// resolution is what everything plays; the others are for footage that gets edited.
+    pub(crate) fn profile(self, ten_bit: bool, full_chroma: bool) -> u32 {
+        match (self, ten_bit, full_chroma) {
+            (Self::H264, ..) => eAVEncH264VProfile_High.0 as u32,
+            (Self::Hevc, false, false) => eAVEncH265VProfile_Main_420_8.0 as u32,
+            (Self::Hevc, true, false) => eAVEncH265VProfile_Main_420_10.0 as u32,
+            (Self::Hevc, _, true) => eAVEncH265VProfile_Main_444_10.0 as u32,
+            (Self::Av1, false, _) => eAVEncAV1VProfile_Main_420_8.0 as u32,
+            (Self::Av1, true, _) => eAVEncAV1VProfile_Main_420_10.0 as u32,
         }
+    }
+
+    /// Graphics cards keep colour at full resolution in HEVC only, and there in ten bits.
+    pub fn has_full_chroma(self) -> bool {
+        self == Self::Hevc
     }
 
     /// Graphics cards encode 10-bit in the two newer codecs only.
@@ -150,15 +158,20 @@ pub struct EncoderConfig {
     pub rate: RateControl,
     /// Ten bits per colour channel instead of eight, which keeps smooth gradients from banding.
     pub ten_bit: bool,
+    /// Colour at the full resolution of the picture instead of half of it (4:4:4 instead of
+    /// 4:2:0), which keeps thin coloured edges and text sharp.
+    pub full_chroma: bool,
 }
 
 impl EncoderConfig {
     /// The uncompressed frames the encoder is fed.
     pub(crate) fn pixel_format(&self) -> GUID {
-        if self.ten_bit {
-            MFVideoFormat_P010
-        } else {
-            MFVideoFormat_NV12
+        match (self.ten_bit, self.full_chroma) {
+            (false, false) => MFVideoFormat_NV12,
+            (true, false) => MFVideoFormat_P010,
+            // The encoder turns this into 4:4:4 itself: nothing else on the card writes that
+            // format. It takes it in ten bits only.
+            (_, true) => MFVideoFormat_A2R10G10B10,
         }
     }
 }
@@ -281,7 +294,10 @@ impl Encoder {
             output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             output.SetGUID(&MF_MT_SUBTYPE, &cfg.codec.subtype())?;
             output.SetUINT32(&MF_MT_AVG_BITRATE, cfg.rate.max_bitrate())?;
-            output.SetUINT32(&MF_MT_MPEG2_PROFILE, cfg.codec.profile(cfg.ten_bit))?;
+            output.SetUINT32(
+                &MF_MT_MPEG2_PROFILE,
+                cfg.codec.profile(cfg.ten_bit, cfg.full_chroma),
+            )?;
             set_video_format(&output, cfg)?;
             mft.SetOutputType(0, &output, 0)?;
 
@@ -476,13 +492,22 @@ fn set_u32(codec: &ICodecAPI, api: &GUID, value: u32) -> Result<()> {
 
 /// The codecs this computer's graphics card encodes in 10-bit, found by opening each encoder.
 pub fn ten_bit_codecs() -> Vec<Codec> {
+    opening([Codec::Hevc, Codec::Av1], false)
+}
+
+/// The codecs it encodes with colour at full resolution.
+pub fn full_chroma_codecs() -> Vec<Codec> {
+    opening([Codec::Hevc], true)
+}
+
+fn opening<const N: usize>(codecs: [Codec; N], full_chroma: bool) -> Vec<Codec> {
     let Ok(_runtime) = Runtime::start() else {
         return Vec::new();
     };
     let Ok(gpu) = Gpu::new() else {
         return Vec::new();
     };
-    [Codec::Hevc, Codec::Av1]
+    codecs
         .into_iter()
         .filter(|&codec| {
             let config = EncoderConfig {
@@ -494,6 +519,7 @@ pub fn ten_bit_codecs() -> Vec<Codec> {
                     bitrate: 10_000_000,
                 },
                 ten_bit: true,
+                full_chroma,
             };
             Encoder::new(&gpu, &config).is_ok()
         })
@@ -525,6 +551,7 @@ pub fn encoder_inputs(codec: Codec, profile: Option<u32>) -> Vec<String> {
             bitrate: 10_000_000,
         },
         ten_bit: false,
+        full_chroma: false,
     };
     let formats = (|| unsafe {
         let mft: IMFTransform = activate.ActivateObject().ok()?;
@@ -539,7 +566,7 @@ pub fn encoder_inputs(codec: Codec, profile: Option<u32>) -> Vec<String> {
         output
             .SetUINT32(
                 &MF_MT_MPEG2_PROFILE,
-                profile.unwrap_or(codec.profile(false)),
+                profile.unwrap_or(codec.profile(false, false)),
             )
             .ok()?;
         set_video_format(&output, &cfg).ok()?;

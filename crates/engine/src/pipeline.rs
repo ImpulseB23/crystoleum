@@ -145,16 +145,23 @@ impl Pipeline {
             (size.Width as u32, size.Height as u32)
         });
         let (width, height) = output_size(size, opts.height);
+        let full_chroma = opts.full_chroma && opts.codec.has_full_chroma();
         let config = EncoderConfig {
             codec: opts.codec,
             width,
             height,
             fps: opts.fps,
             rate: opts.rate,
-            ten_bit: opts.ten_bit && opts.codec.has_ten_bit(),
+            ten_bit: (opts.ten_bit && opts.codec.has_ten_bit()) || full_chroma,
+            full_chroma,
         };
-        let converter =
-            Converter::new(&gpu, (config.width, config.height), opts.fps, opts.stretch)?;
+        let converter = Converter::new(
+            &gpu,
+            (config.width, config.height),
+            opts.fps,
+            opts.stretch,
+            config.full_chroma,
+        )?;
         let encoder = Encoder::new(&gpu, &config)?;
         let allocator = sample_allocator(&gpu, &config)?;
 

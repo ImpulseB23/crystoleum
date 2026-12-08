@@ -39,6 +39,7 @@ fn main() {
             max_bitrate: 50_000_000,
         },
         ten_bit: false,
+        full_chroma: false,
         stretch: true,
         cursor: true,
         audio: vec![

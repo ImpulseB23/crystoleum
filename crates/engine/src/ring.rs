@@ -277,6 +277,7 @@ mod tests {
                     fps: 10,
                     rate: RateControl::Cbr { bitrate: 1 },
                     ten_bit: false,
+                    full_chroma: false,
                 },
                 sequence_header: Vec::new(),
             },

@@ -844,6 +844,7 @@ impl Capture {
             codec,
             keep_muted: settings.keep_muted_hours > 0,
             ten_bit: settings.ten_bit,
+            full_chroma: false,
             fps: video.fps,
             height: Some(video.height),
             frame: found.frame,

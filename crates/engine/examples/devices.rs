@@ -23,6 +23,10 @@ fn main() {
         crystoleum_engine::audio_programs()
     );
     println!("10-bit codecs: {:?}", crystoleum_engine::ten_bit_codecs());
+    println!(
+        "full colour codecs: {:?}",
+        crystoleum_engine::full_chroma_codecs()
+    );
     for codec in crystoleum_engine::codecs() {
         println!(
             "{codec:?} encoder accepts: {:?}",

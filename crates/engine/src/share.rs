@@ -258,7 +258,7 @@ fn ten_bit(native: &IMFMediaType) -> bool {
             .and_then(Codec::from_subtype)
         {
             Some(Codec::Hevc) => {
-                native.GetUINT32(&MF_MT_MPEG2_PROFILE) == Ok(Codec::Hevc.profile(true))
+                native.GetUINT32(&MF_MT_MPEG2_PROFILE) == Ok(Codec::Hevc.profile(true, false))
             }
             Some(Codec::Av1) => {
                 let Ok(len) = native.GetBlobSize(&MF_MT_MPEG4_SAMPLE_DESCRIPTION) else {
@@ -677,7 +677,10 @@ unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaTy
         output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         output.SetGUID(&MF_MT_SUBTYPE, &plan.codec.subtype())?;
         output.SetUINT32(&MF_MT_AVG_BITRATE, plan.video_bps)?;
-        output.SetUINT32(&MF_MT_MPEG2_PROFILE, plan.codec.profile(plan.ten_bit))?;
+        output.SetUINT32(
+            &MF_MT_MPEG2_PROFILE,
+            plan.codec.profile(plan.ten_bit, false),
+        )?;
         output.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
         output.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
         output.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;

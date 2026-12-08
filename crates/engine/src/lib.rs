@@ -29,7 +29,10 @@ use pipeline::{Pipeline, Track};
 
 pub use audio::{AudioInput, AudioLevels, AudioSource, Microphone, audio_programs, microphones};
 pub use capture::{source_lost, watch_capture};
-pub use encoder::{Codec, RateControl, codecs, encoder_inputs, encoder_settings, ten_bit_codecs};
+pub use encoder::{
+    Codec, RateControl, codecs, encoder_inputs, encoder_settings, full_chroma_codecs,
+    ten_bit_codecs,
+};
 pub use pipeline::output_size;
 pub use poster::{Candidate, poster};
 pub use preview::Preview;
@@ -58,6 +61,9 @@ pub struct CaptureOptions {
     /// Record ten bits per colour channel. Ignored for H.264, which graphics cards only encode
     /// in eight.
     pub ten_bit: bool,
+    /// Keep colour at full resolution, which also records ten bits. Ignored for codecs graphics
+    /// cards only encode with colour at half resolution.
+    pub full_chroma: bool,
     /// Fill the output frame instead of letterboxing (stretched-res recording).
     pub stretch: bool,
     pub cursor: bool,
