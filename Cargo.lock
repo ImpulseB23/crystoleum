@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "crystoleum-engine",
  "serde",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum-engine"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "windows 0.101.0",
  "windows-core 0.101.0",
@@ -680,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum-overlay-proto"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "windows 0.101.0",
 ]
