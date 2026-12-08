@@ -430,6 +430,14 @@ impl Capture {
             None
         } else if games_only {
             name.clone()
+        } else if crystoleum_engine::own_window_in_front() {
+            // Our own overlay or window in front takes nothing away from the game behind it:
+            // it's still the one being played for as long as it's open.
+            self.game.clone().filter(|game| {
+                windows
+                    .iter()
+                    .any(|w| self.library.game_of(w.pid) == Some(game.as_str()))
+            })
         } else {
             self.library.in_front(&windows).map(str::to_string)
         };

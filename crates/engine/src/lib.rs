@@ -37,7 +37,8 @@ pub use screenshot::screenshot;
 pub use session::Session;
 pub use share::{Compression, Part, ShareOptions, SharePlan, join, join_audio, plan_share, share};
 pub use source::{
-    CaptureTarget, MonitorInfo, WindowInfo, monitors, programs, window_exists, windows,
+    CaptureTarget, MonitorInfo, WindowInfo, monitors, own_window_in_front, programs, window_exists,
+    windows,
 };
 
 #[derive(Clone)]

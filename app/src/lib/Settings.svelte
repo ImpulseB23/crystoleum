@@ -175,6 +175,10 @@
       {/if}
     </div>
     <div class="row">
+      <span>Tour</span>
+      <button class="plain" onclick={() => onchange({ ...settings, toured: false })}>Show</button>
+    </div>
+    <div class="row">
       <span>License</span>
       <span class="fact">GPL-3.0-or-later</span>
     </div>

@@ -225,6 +225,16 @@ fn desktop_size(device: &[u16; 32]) -> Option<(u32, u32)> {
         .then_some((mode.dmPelsWidth, mode.dmPelsHeight))
 }
 
+/// Whether the window in front belongs to this program. `windows` leaves our own windows out,
+/// so this is how a caller tells "we are in front" from "nothing listed is in front".
+pub fn own_window_in_front() -> bool {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
 /// Top-level windows a person would recognise as an app: visible, titled, not tool windows.
 pub fn windows() -> Vec<WindowInfo> {
     struct Scan {

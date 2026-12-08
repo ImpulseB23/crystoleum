@@ -25,6 +25,7 @@
   import Games from "$lib/Games.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
+  import Tour, { type Step } from "$lib/Tour.svelte";
   import {
     audioLevels,
     clock,
@@ -244,6 +245,45 @@
     }
   }
 
+  /** The stops of the tour a new user gets once, each pointing at the real control. */
+  function tourSteps(settings: Settings): Step[] {
+    const steps: Step[] = [
+      {
+        target: ".loop",
+        title: "Instant replay",
+        lines: ["Click to save what it holds.", "Hold to turn it on or off.", "Scroll to change its length."],
+        keys: settings.hotkeys.saveReplay,
+      },
+      {
+        target: ".controls",
+        title: "Record",
+        lines: ["Starts and stops a recording.", "Below it: screenshot, microphone and desktop audio."],
+        keys: settings.hotkeys.toggleRecording,
+      },
+    ];
+    if (settings.gameFeatures) {
+      steps.push({
+        target: "aside .scope",
+        title: "Game or Desktop",
+        lines: ["Game records only the game's window.", "Desktop records the whole screen."],
+      });
+    }
+    steps.push(
+      {
+        target: "nav",
+        title: "Clips",
+        lines: ["Everything you save shows up here.", "Open a clip to play, trim and share it."],
+        before: () => (view = "clips"),
+      },
+      {
+        title: "Overlay",
+        lines: ["The same controls, over your game."],
+        keys: settings.hotkeys.overlay,
+      },
+    );
+    return steps;
+  }
+
   /** Opens the clip another window asked for, such as a thumbnail clicked in the overlay. */
   async function showPending() {
     const path = await takePendingClip();
@@ -376,6 +416,9 @@
         </div>
       </div>
     </div>
+  {/if}
+  {#if settings.welcomed && !settings.toured}
+    <Tour steps={tourSteps(settings)} ondone={() => change({ ...settings, toured: true })} />
   {/if}
   <TitleBar recording={status.recording ? elapsed : null} paused={status.paused} />
   <main>

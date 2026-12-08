@@ -84,6 +84,7 @@ export interface Settings {
   gameFeatures: boolean;
   hotkeys: Hotkeys;
   welcomed: boolean;
+  toured: boolean;
   trayNoticeShown: boolean;
 }
 

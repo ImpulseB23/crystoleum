@@ -60,6 +60,8 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     /// The first-run notice has been dismissed.
     pub welcomed: bool,
+    /// The tour of the window has been seen or skipped.
+    pub toured: bool,
     /// The "still running in the tray" notice has been shown once.
     pub tray_notice_shown: bool,
 }
@@ -286,6 +288,7 @@ impl Default for Settings {
             storage_limit_gb: 0,
             hotkeys: Hotkeys::default(),
             welcomed: false,
+            toured: false,
             tray_notice_shown: false,
         }
     }
@@ -408,6 +411,7 @@ impl Settings {
             bookmarks: self.bookmarks.clone(),
             kept_audio: self.kept_audio.clone(),
             welcomed: self.welcomed,
+            toured: self.toured,
             tray_notice_shown: self.tray_notice_shown,
             ..Self::default()
         }

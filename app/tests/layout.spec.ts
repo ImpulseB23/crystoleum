@@ -2,8 +2,8 @@
 // spills out of its place: a page that scrolls sideways, an element past the edge of the
 // window, two controls on top of each other, or text cut off without an ellipsis.
 //
-// It drives the real app over the webview's debugging port and only looks: it changes no
-// setting and touches no clip.
+// It drives the real app over the webview's debugging port and only looks: it touches no
+// clip, and the only setting it can change is marking the first-run tour as seen.
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
@@ -35,6 +35,9 @@ test.beforeAll(async () => {
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   page = browser.contexts()[0].pages()[0];
   await page.locator("nav").waitFor();
+  // The first-run tour covers the window; skipping it is the one thing this writes.
+  const skip = page.locator(".tour button", { hasText: "Skip" });
+  if (await skip.count()) await skip.click();
 });
 
 test.afterAll(async () => {
