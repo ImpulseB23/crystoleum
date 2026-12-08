@@ -6,7 +6,17 @@
   import MutedIcon from "@lucide/svelte/icons/volume-x";
   import { clipThumbnail, clipUrl, clock, deleteClip, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
   import { smooth } from "./smooth";
-  import { durations, kindOf, library, loadDuration, player, selected, whenVisible } from "./clipStore.svelte";
+  import {
+    durations,
+    kindOf,
+    library,
+    loadDuration,
+    picking,
+    player,
+    selected,
+    togglePicked,
+    whenVisible,
+  } from "./clipStore.svelte";
 
   interface Props {
     clip: Clip;
@@ -37,11 +47,6 @@
     } catch (error) {
       library.failure = String(error);
     }
-  }
-
-  function pick() {
-    if (picked) selected.delete(clip.path);
-    else selected.add(clip.path);
   }
 
   async function star() {
@@ -83,7 +88,10 @@
   bind:this={element}
   class:row
   class:picked
-  class:selecting={selected.size > 0}
+  class:selecting={picking.on}
+  onclick={(event) => {
+    if (picking.on && !(event.target as HTMLElement).closest(".tools, .marks button")) togglePicked(clip.path);
+  }}
   oncontextmenu={(event) => {
     event.preventDefault();
     menu = true;
@@ -101,7 +109,15 @@
     }}
     onpointerenter={enter}
     onpointerleave={leave}
-    onclick={() => (player.clip = clip)}
+    onclick={(event) => {
+      // While selecting, the click belongs to the whole card.
+      if (picking.on) return;
+      if (event.ctrlKey) {
+        event.stopPropagation();
+        picking.on = true;
+        togglePicked(clip.path);
+      } else player.clip = clip;
+    }}
     aria-label="Play {kind.toLowerCase()} from {time.format(clip.modified)}"
   >
     {#if thumbnail}
@@ -134,9 +150,9 @@
     <button class="mark" class:on={clip.favourite} aria-pressed={clip.favourite} aria-label="Favourite" title="Favourite" onclick={star}>
       <StarIcon size={15} fill={clip.favourite ? "currentColor" : "none"} />
     </button>
-    <button class="mark" class:on={picked} aria-pressed={picked} aria-label="Select" title="Select" onclick={pick}>
-      <SelectedIcon size={15} />
-    </button>
+    {#if picking.on}
+      <span class="mark tick" class:on={picked} aria-hidden="true"><SelectedIcon size={15} /></span>
+    {/if}
   </div>
 </article>
 
@@ -268,6 +284,18 @@
   .selecting .mark,
   .mark:focus-visible {
     opacity: 1;
+  }
+  .tick {
+    border: 1px solid var(--dim);
+    color: transparent;
+  }
+  .tick.on {
+    border-color: var(--amber);
+    background: var(--amber);
+    color: var(--ink);
+  }
+  .selecting {
+    cursor: pointer;
   }
   .picked .frame {
     border-color: var(--amber);

@@ -4,6 +4,14 @@ import { clipSeconds, type Clip, type Range } from "./api";
 /** Paths of the clips ticked in the list, to act on together. */
 export const selected = new SvelteSet<string>();
 
+/** While on, clicking a clip ticks it instead of opening it. */
+export const picking = $state({ on: false });
+
+export function togglePicked(path: string) {
+  if (selected.has(path)) selected.delete(path);
+  else selected.add(path);
+}
+
 export type ClipView = "large" | "small" | "list" | "details";
 
 const VIEW_KEY = "iterum.clipView";

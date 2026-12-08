@@ -1,7 +1,7 @@
 <script lang="ts">
   import ClipActions from "./ClipActions.svelte";
   import { clock, dragClip, fileSize, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, player, whenVisible } from "./clipStore.svelte";
+  import { durations, kindOf, loadDuration, picking, player, selected, togglePicked, whenVisible } from "./clipStore.svelte";
 
   let { clips }: { clips: Clip[] } = $props();
 
@@ -90,6 +90,7 @@
   <tbody>
     {#each sorted as clip (clip.path)}
       <tr
+        class:picked={selected.has(clip.path)}
         use:lazyLength={clip}
         oncontextmenu={(event) => {
           event.preventDefault();
@@ -103,7 +104,12 @@
               event.preventDefault();
               dragClip(clip.path).catch(() => {});
             }}
-            onclick={() => (player.clip = clip)}
+            onclick={(event) => {
+              if (picking.on || event.ctrlKey) {
+                picking.on = true;
+                togglePicked(clip.path);
+              } else player.clip = clip;
+            }}
             title="Play {clip.name}"
           >
             {clip.name}
@@ -123,6 +129,9 @@
 </table>
 
 <style>
+  .picked {
+    background: color-mix(in srgb, var(--amber) 12%, transparent);
+  }
   table {
     width: 100%;
     border-collapse: collapse;

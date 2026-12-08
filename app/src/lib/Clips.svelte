@@ -1,5 +1,6 @@
 <script lang="ts">
   import SearchIcon from "@lucide/svelte/icons/search";
+  import SelectIcon from "@lucide/svelte/icons/square-check-big";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import LargeIcon from "@lucide/svelte/icons/grid-2x2";
   import SmallIcon from "@lucide/svelte/icons/grid-3x3";
@@ -12,7 +13,7 @@
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import { copyClips, deleteClip, fileSize, joinClips, openFolder, type Clip } from "./api";
-  import { compress, library, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
+  import { compress, library, picking, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -65,6 +66,11 @@
     } catch (error) {
       library.failure = String(error);
     }
+  }
+
+  function stopPicking() {
+    selected.clear();
+    picking.on = false;
   }
 
   async function deleteSelected() {
@@ -139,6 +145,7 @@
   onkeydown={(event) => {
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
     if (event.key === "Delete" && selected.size && !player.clip && !typing) deleteSelected();
+    if (event.key === "Escape" && picking.on && !player.clip) stopPicking();
   }}
 />
 
@@ -162,18 +169,26 @@
   </div>
 {:else}
   <header>
-    {#if selected.size}
+    {#if picking.on}
       <div class="chosen" role="toolbar" aria-label="Selected clips">
         <span class="numeric">{selected.size} selected</span>
-        <button onclick={copySelected}>Copy</button>
+        <button
+          onclick={() => {
+            if (shown.every((clip) => selected.has(clip.path))) selected.clear();
+            else for (const clip of shown) selected.add(clip.path);
+          }}
+        >
+          {shown.length && shown.every((clip) => selected.has(clip.path)) ? "Select none" : "Select all"}
+        </button>
+        <button disabled={!selected.size} onclick={copySelected}>Copy</button>
         {#if videos.length}
           <button onclick={() => (compress.clips = videos)}>Compress</button>
         {/if}
         {#if videos.length > 1}
           <button disabled={joining} onclick={joinSelected}>Join</button>
         {/if}
-        <button onclick={deleteSelected}>Delete</button>
-        <button onclick={() => selected.clear()}>Clear</button>
+        <button disabled={!selected.size} onclick={deleteSelected}>Delete</button>
+        <button class="done" onclick={stopPicking}>Done</button>
       </div>
     {:else}
       <select aria-label="Show" value={filter} onchange={(e) => (filter = e.currentTarget.value as Filter)}>
@@ -193,6 +208,9 @@
         <SearchIcon size={15} />
         <input type="search" placeholder="Search" aria-label="Search clips" bind:value={query} />
       </label>
+    {/if}
+    {#if !picking.on}
+      <button class="select" onclick={() => (picking.on = true)}><SelectIcon size={15} />Select</button>
     {/if}
     <div class="views" role="radiogroup" aria-label="View">
       {#each views as v}
@@ -275,6 +293,33 @@
     border-radius: 8px;
     background: transparent;
     color: var(--bone);
+  }
+  .chosen button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .chosen .done {
+    margin-left: auto;
+    border-color: var(--amber);
+    color: var(--amber);
+  }
+  .select {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex: none;
+    margin-left: auto;
+    padding: 0 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    font-size: var(--step--1);
+  }
+  .select:hover {
+    border-color: var(--dim);
+  }
+  .select + .views {
+    margin-left: 0;
   }
   .chosen button:hover {
     border-color: var(--dim);
