@@ -147,10 +147,24 @@ impl Library {
     }
 }
 
+/// Programs that live in a game's folder without being the game: its client or launcher. One
+/// of these being open doesn't mean the game is being played.
+const CLIENTS: [&str; 3] = [
+    "LeagueClient.exe",
+    "LeagueClientUx.exe",
+    "LeagueClientUxRender.exe",
+];
+
 /// The game a window belongs to: the one whose folder its program runs from. Some games run a
 /// copy of their program from elsewhere while a helper keeps running from the install folder;
 /// those are recognised by the program's file name being in that folder too.
 fn owner(games: &[Game], window: &WindowInfo, running: &[String]) -> Option<usize> {
+    if CLIENTS
+        .iter()
+        .any(|client| client.eq_ignore_ascii_case(&window.exe))
+    {
+        return None;
+    }
     let path = normalized(&window.path);
     let by_hand = |game: &Game| {
         game.exe
@@ -413,6 +427,21 @@ mod tests {
         );
         assert_eq!(folder_name("R.E.P.O."), "R.E.P.O");
         assert_eq!(folder_name("  A  <B>  "), "A B");
+    }
+
+    #[test]
+    fn a_games_client_is_not_the_game() {
+        let games = games(&[("League of Legends", "C:/Riot Games/League of Legends")]);
+        let game =
+            |path: &str| owner(&games, &window(1, path), &[]).map(|i| games[i].name.as_str());
+        assert_eq!(
+            game("C:/Riot Games/League of Legends/LeagueClientUx.exe"),
+            None
+        );
+        assert_eq!(
+            game("C:/Riot Games/League of Legends/Game/League of Legends.exe"),
+            Some("League of Legends")
+        );
     }
 
     #[test]

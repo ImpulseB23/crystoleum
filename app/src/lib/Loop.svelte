@@ -285,6 +285,8 @@
   .loop {
     position: relative;
     width: min(100%, var(--dial, 220px));
+    /* The text inside is sized against the dial, so it keeps fitting when the dial shrinks. */
+    container-type: inline-size;
     aspect-ratio: 1;
     margin: 0 auto;
     border-radius: 50%;
@@ -430,11 +432,11 @@
   }
 
   .verb {
-    font-size: var(--step-0);
+    font-size: min(var(--step-0), 7.3cqw);
     color: var(--dim);
   }
   .length {
-    font-size: 3.5rem;
+    font-size: min(3.5rem, 25.5cqw);
     font-weight: 650;
     font-variation-settings: "wdth" 82;
     line-height: 1;
@@ -450,7 +452,7 @@
   }
   .of {
     margin-top: 0.3rem;
-    font-size: var(--step--1);
+    font-size: min(var(--step--1), 6.2cqw);
     color: var(--dim);
   }
 </style>
