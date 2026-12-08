@@ -113,9 +113,9 @@
   {@const scope = settings.source.kind === "games" ? "games" : "screen"}
   <aside>
     <header>
-      <h1>Iterum</h1>
+      <h1>Crystoleum</h1>
       <span class="where">{status.game ?? ""}</span>
-      <button class="icon" aria-label="Open Iterum" title="Open Iterum" onclick={() => openMain()}>
+      <button class="icon" aria-label="Open Crystoleum" title="Open Crystoleum" onclick={() => openMain()}>
         <OpenIcon size={17} />
       </button>
       <button class="icon" aria-label="Close" title="Close" onclick={() => closeOverlay()}>

@@ -1,5 +1,5 @@
 [package]
-name = "iterum-overlay-proto"
+name = "crystoleum-overlay-proto"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

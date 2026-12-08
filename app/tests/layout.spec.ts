@@ -8,7 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 
-const exe = fileURLToPath(new URL("../../target/release/iterum.exe", import.meta.url));
+const exe = fileURLToPath(new URL("../../target/release/crystoleum.exe", import.meta.url));
 const port = 9333;
 
 const sizes = [

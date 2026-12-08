@@ -269,7 +269,7 @@
   {#if !settings.welcomed}
     <div class="welcome" role="dialog" aria-labelledby="welcome-title">
       <div>
-        <h2 id="welcome-title">Set up Iterum</h2>
+        <h2 id="welcome-title">Set up Crystoleum</h2>
         <p>Capture starts after setup.</p>
         <div class="setup">
           <div class="setting">

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use iterum_engine::{AudioLevels, CaptureTarget, Preview};
+use crystoleum_engine::{AudioLevels, CaptureTarget, Preview};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -228,7 +228,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             // Only finding the target needs the capture lock; taking the picture doesn't.
             let target = lock(&state.capture).screenshot_target(&settings);
             target.and_then(|(target, path)| {
-                iterum_engine::screenshot(target, settings.cursor, &path)
+                crystoleum_engine::screenshot(target, settings.cursor, &path)
                     .map_err(|e| e.message())?;
                 let _ = app.emit("screenshot", &path);
                 Ok(done("Screenshot saved"))
@@ -334,7 +334,7 @@ fn register_hotkeys(app: &AppHandle) {
 }
 
 /// The action a command line asks for, e.g. from a Stream Deck key running
-/// `iterum.exe --save-replay`.
+/// `crystoleum.exe --save-replay`.
 fn cli_action(args: &[String]) -> Option<Action> {
     args.iter().find_map(|arg| match arg.as_str() {
         "--save-replay" => Some(Action::SaveReplay),
@@ -359,7 +359,7 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
     // takes the focus back, which closes the panel.
     let (screen, scale) = toast::front_screen();
     let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay".into()))
-        .title("Iterum")
+        .title("Crystoleum")
         .transparent(true)
         .decorations(false)
         .shadow(false)
@@ -426,7 +426,7 @@ fn window_closed(app: &AppHandle) {
     drop(settings);
     toast(
         app,
-        "Iterum is still running",
+        "Crystoleum is still running",
         "Open it from the tray",
         Tone::Info,
     );
@@ -490,7 +490,7 @@ fn reset_settings(app: AppHandle, state: State<'_, App>) -> Result<Snapshot, Str
         .path()
         .video_dir()
         .map_err(|e| e.to_string())?
-        .join("Iterum");
+        .join("Crystoleum");
     let settings = lock(&state.settings).reset(default_output);
     set_settings(app, state, settings)
 }
@@ -527,7 +527,7 @@ fn toggle_desktop_audio(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn list_sources() -> Sources {
-    let mut windows: Vec<WindowChoice> = iterum_engine::windows()
+    let mut windows: Vec<WindowChoice> = crystoleum_engine::windows()
         .into_iter()
         .map(|w| WindowChoice {
             exe: w.exe,
@@ -536,7 +536,7 @@ fn list_sources() -> Sources {
         .collect();
     windows.sort_by_key(|w| w.exe.to_lowercase());
     Sources {
-        monitors: iterum_engine::monitors()
+        monitors: crystoleum_engine::monitors()
             .into_iter()
             .map(|m| MonitorChoice {
                 name: capture::monitor_name(&m),
@@ -560,7 +560,7 @@ struct MicrophoneChoice {
 
 #[tauri::command(async)]
 fn list_microphones() -> Result<Vec<MicrophoneChoice>, String> {
-    let devices = iterum_engine::microphones().map_err(|e| e.message())?;
+    let devices = crystoleum_engine::microphones().map_err(|e| e.message())?;
     Ok(devices
         .into_iter()
         .map(|m| MicrophoneChoice {
@@ -599,7 +599,7 @@ fn audio_levels(state: State<'_, App>) -> (f32, f32) {
 /// The codecs this computer's graphics card can record in.
 #[tauri::command(async)]
 fn list_codecs() -> Vec<settings::Codec> {
-    iterum_engine::codecs()
+    crystoleum_engine::codecs()
         .into_iter()
         .map(settings::Codec::from_engine)
         .collect()
@@ -608,7 +608,7 @@ fn list_codecs() -> Vec<settings::Codec> {
 /// The codecs among them that it can record with ten bits per colour channel.
 #[tauri::command(async)]
 fn list_ten_bit_codecs() -> Vec<settings::Codec> {
-    iterum_engine::ten_bit_codecs()
+    crystoleum_engine::ten_bit_codecs()
         .into_iter()
         .map(settings::Codec::from_engine)
         .collect()
@@ -617,7 +617,7 @@ fn list_ten_bit_codecs() -> Vec<settings::Codec> {
 /// Programs that have sound right now or had it earlier, for choosing which ones to record.
 #[tauri::command(async)]
 fn list_audio_programs() -> Result<Vec<String>, String> {
-    iterum_engine::audio_programs().map_err(|e| e.message())
+    crystoleum_engine::audio_programs().map_err(|e| e.message())
 }
 
 #[tauri::command(async)]
@@ -728,7 +728,7 @@ fn report(app: &AppHandle, tick: Tick) {
 /// stopping.
 fn watch_source(app: AppHandle) {
     std::thread::Builder::new()
-        .name("iterum-watch".into())
+        .name("crystoleum-watch".into())
         .spawn(move || {
             let mut matches = matches::Matches::new();
             loop {
@@ -760,7 +760,7 @@ fn watch_source(app: AppHandle) {
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let settings_path = app.path().app_config_dir()?.join("settings.json");
-    let settings = Settings::load(&settings_path, app.path().video_dir()?.join("Iterum"));
+    let settings = Settings::load(&settings_path, app.path().video_dir()?.join("Crystoleum"));
     let levels = Arc::new(AudioLevels::default());
     app.manage(App {
         settings: Mutex::new(settings.clone()),
@@ -796,7 +796,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "open", "Open Iterum", true, None::<&str>)?,
+            &MenuItem::with_id(app, "open", "Open Crystoleum", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "save", "Save replay", true, None::<&str>)?,
             &MenuItem::with_id(app, "record", "Toggle recording", true, None::<&str>)?,
@@ -807,7 +807,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().ok_or("missing app icon")?.clone())
-        .tooltip("Iterum")
+        .tooltip("Crystoleum")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -904,7 +904,7 @@ pub fn run() {
         ])
         .setup(setup)
         .build(tauri::generate_context!())
-        .expect("failed to start Iterum")
+        .expect("failed to start Crystoleum")
         .run(|app, event| match event {
             // Closing the last window leaves the app in the tray; only Quit ends it.
             RunEvent::ExitRequested {

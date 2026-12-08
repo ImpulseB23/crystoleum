@@ -1,5 +1,5 @@
 [package]
-name = "iterum"
+name = "crystoleum"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,14 +8,14 @@ publish = false
 
 [lib]
 # Tauri needs a library target; the suffix keeps it from clashing with the binary on Windows.
-name = "iterum_lib"
+name = "crystoleum_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-iterum-engine = { path = "../../crates/engine" }
+crystoleum-engine = { path = "../../crates/engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-registry = "0.6"

@@ -17,7 +17,7 @@
   } from "./api";
   import { durations, share } from "./clipStore.svelte";
 
-  const LEVEL_KEY = "iterum.shareLevel";
+  const LEVEL_KEY = "crystoleum.shareLevel";
   const levels: { value: ShareLevel; label: string }[] = [
     { value: "original", label: "Original" },
     { value: "high", label: "High" },
@@ -28,7 +28,7 @@
   const cuts = [15, 30, 60];
 
   // AV1 makes a smaller file that looks the same, where this computer can encode it.
-  const FORMAT_KEY = "iterum.shareFormat";
+  const FORMAT_KEY = "crystoleum.shareFormat";
   let av1 = $state(false);
   $effect(() => {
     listCodecs().then((list) => (av1 = list.includes("av1")));

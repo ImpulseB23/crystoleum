@@ -2,7 +2,7 @@
 //! corner without injecting into anything, to find out which games and fullscreen modes a plain
 //! window can draw over.
 //!
-//! iterum-overlay-proto [--seconds N] [--capturable]
+//! crystoleum-overlay-proto [--seconds N] [--capturable]
 //!
 //! Ctrl+Alt+O hides and shows the badge. By default the badge is excluded from screen capture,
 //! the way the real overlay should be; --capturable turns that off.
@@ -48,7 +48,7 @@ fn main() -> Result<()> {
 
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("IterumOverlayProto");
+        let class = w!("CrystoleumOverlayProto");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
@@ -61,7 +61,7 @@ fn main() -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             class,
-            w!("Iterum overlay test"),
+            w!("Crystoleum overlay test"),
             WS_POPUP,
             GetSystemMetrics(SM_CXSCREEN) - WIDTH - MARGIN,
             MARGIN,
@@ -175,7 +175,7 @@ unsafe fn paint(hwnd: HWND) {
 
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(0x00f0f0f0));
-        let mut text: Vec<u16> = format!("ITERUM overlay test  {elapsed:.1}s")
+        let mut text: Vec<u16> = format!("CRYSTOLEUM overlay test  {elapsed:.1}s")
             .encode_utf16()
             .collect();
         let mut area = RECT {

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use iterum_engine::{
+use crystoleum_engine::{
     AudioLayout, AudioSource, CaptureOptions, CaptureTarget, RateControl, Session,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -31,7 +31,7 @@ fn main() {
     let desktop_muted = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
     let opts = CaptureOptions {
         target: CaptureTarget::Monitor(0),
-        codec: iterum_engine::Codec::H264,
+        codec: crystoleum_engine::Codec::H264,
         fps: 60,
         height: None,
         rate: RateControl::Quality {
@@ -52,7 +52,7 @@ fn main() {
         keep_muted: true,
         levels: Default::default(),
     };
-    let buffer = std::env::temp_dir().join("iterum-example");
+    let buffer = std::env::temp_dir().join("crystoleum-example");
     let replay = Session::start(opts, Duration::from_secs(seconds as u64), &buffer, 1 << 30)
         .unwrap_or_else(|e| {
             eprintln!("replay failed to start: {e}");

@@ -531,7 +531,7 @@ fn reader_lists_tracks_backwards() -> bool {
 
 fn first_track_reads_last() -> Result<bool> {
     const RATES: [u32; 2] = [44_100, 48_000];
-    let path = std::env::temp_dir().join(format!("iterum-tracks-{}.mp4", std::process::id()));
+    let path = std::env::temp_dir().join(format!("crystoleum-tracks-{}.mp4", std::process::id()));
     let result = (|| unsafe {
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 2)?;

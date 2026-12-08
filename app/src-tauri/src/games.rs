@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use iterum_engine::WindowInfo;
+use crystoleum_engine::WindowInfo;
 use serde::Deserialize;
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
@@ -75,7 +75,7 @@ impl Library {
             exe: Some(exe.clone()),
             icon: None,
         }));
-        let running: Vec<String> = iterum_engine::programs()
+        let running: Vec<String> = crystoleum_engine::programs()
             .iter()
             .map(|path| normalized(path))
             .collect();
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn matches_a_copy_run_from_elsewhere_while_a_helper_runs_from_the_folder() {
-        let dir = std::env::temp_dir().join("iterum-games-test");
+        let dir = std::env::temp_dir().join("crystoleum-games-test");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("Game.exe"), []).unwrap();
         let games = games(&[("Siege", dir.to_str().unwrap())]);

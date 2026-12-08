@@ -120,7 +120,7 @@ impl Toast {
         CORNER.store(corner as u8, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
-            .name("iterum-toast".into())
+            .name("crystoleum-toast".into())
             .spawn(move || {
                 let hwnd = unsafe { create() };
                 let _ = tx.send(hwnd.as_ref().map(|h| h.0 as isize).map_err(Clone::clone));
@@ -167,7 +167,7 @@ impl Toast {
 unsafe fn create() -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("IterumToast");
+        let class = w!("CrystoleumToast");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
@@ -185,7 +185,7 @@ unsafe fn create() -> Result<HWND> {
                 | WS_EX_NOACTIVATE
                 | WS_EX_TOOLWINDOW,
             class,
-            w!("Iterum"),
+            w!("Crystoleum"),
             WS_POPUP,
             0,
             0,

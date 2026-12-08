@@ -33,7 +33,7 @@
       <circle class="handle" cx="512" cy="217" r="70" />
       <circle class="core" cx="512" cy="512" r="96" />
     </svg>
-    Iterum
+    Crystoleum
   </span>
 
   {#if recording !== null}

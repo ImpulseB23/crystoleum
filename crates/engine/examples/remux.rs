@@ -6,7 +6,7 @@ fn main() {
         eprintln!("usage: remux video.mp4 audio.mp4 out.mp4");
         std::process::exit(2);
     };
-    if let Err(e) = iterum_engine::replace_audio(video.as_ref(), audio.as_ref(), out.as_ref()) {
+    if let Err(e) = crystoleum_engine::replace_audio(video.as_ref(), audio.as_ref(), out.as_ref()) {
         eprintln!("remux failed: {e}");
         std::process::exit(1);
     }

@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use iterum_engine::{Codec, Compression, Part, ShareOptions};
+use crystoleum_engine::{Codec, Compression, Part, ShareOptions};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -262,7 +262,7 @@ pub fn share_plan(
     codec: crate::settings::Codec,
 ) -> Result<ShareInfo, String> {
     let options = share_options(level, range, Some(codec.engine()));
-    let plan = iterum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
+    let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
         height: plan.height,
@@ -308,7 +308,7 @@ pub fn export_clip(
         copy += 1;
     }
 
-    let (_, bytes) = iterum_engine::share(
+    let (_, bytes) = crystoleum_engine::share(
         &path,
         &target,
         &share_options(level, range, Some(codec.engine())),
@@ -348,7 +348,7 @@ pub fn trim_clip(
     }
     let target = beside(&path, "trimmed");
     let options = share_options(Level::Original, Some((start, end)), None);
-    iterum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
+    crystoleum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
     let kept = Part {
         src: path,
         range: options.range,
@@ -385,7 +385,7 @@ fn carry_kept(state: &App, parts: &[Part], target: &Path) {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
     let file = dir.join(format!("{stamp}.mp4"));
-    if iterum_engine::join_audio(&sound, &file).is_err() {
+    if crystoleum_engine::join_audio(&sound, &file).is_err() {
         let _ = std::fs::remove_file(&file);
         return;
     }
@@ -435,7 +435,7 @@ pub fn cut_clip(
         return Err("Nothing would be left".into());
     }
     let target = beside(&path, "cut");
-    iterum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
+    crystoleum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
         let _ = std::fs::remove_file(&target);
         e.message()
     })?;
@@ -461,7 +461,7 @@ pub fn join_clips(
         })
         .collect();
     let target = beside(&paths[0], "joined");
-    iterum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
+    crystoleum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
         let _ = std::fs::remove_file(&target);
         e.message()
     })?;
@@ -572,7 +572,7 @@ pub fn recover_audio(state: State<'_, App>, path: PathBuf) -> Result<(), String>
         .cloned()
         .ok_or("Its audio is no longer kept")?;
     let part = path.with_extension("mp4.part");
-    if let Err(e) = iterum_engine::replace_audio(&path, &kept.file, &part) {
+    if let Err(e) = crystoleum_engine::replace_audio(&path, &kept.file, &part) {
         let _ = std::fs::remove_file(&part);
         return Err(e.message());
     }
@@ -603,14 +603,14 @@ pub fn compress_clip(
     }
     let options = share_options(level, None, Some(codec.engine()));
     let before = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-    let plan = iterum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
+    let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     if plan.copy || plan.bytes >= before {
         return Err("Already this small".into());
     }
     // Not an .mp4 until it's whole, so a half-written file never shows up as a clip.
     let part = path.with_extension("mp4.part");
     let written =
-        iterum_engine::share(&path, &part, &options, progress(&app)).map_err(|e| e.message());
+        crystoleum_engine::share(&path, &part, &options, progress(&app)).map_err(|e| e.message());
     let bytes = match written {
         Ok((_, bytes)) if bytes < before => bytes,
         Ok(_) => {

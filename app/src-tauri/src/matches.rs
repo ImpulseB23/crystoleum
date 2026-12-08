@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(parse_lockfile(""), None);
     }
 
-    /// Needs the League client running: `cargo test -p iterum -- --ignored client_answers`.
+    /// Needs the League client running: `cargo test -p crystoleum -- --ignored client_answers`.
     #[test]
     #[ignore]
     fn client_answers() {

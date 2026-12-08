@@ -83,7 +83,7 @@ impl Session {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 
         let worker = thread::Builder::new()
-            .name("iterum-capture".into())
+            .name("crystoleum-capture".into())
             .spawn({
                 let state = state.clone();
                 let stop = stop.clone();

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iterum_engine::{Compression, ShareOptions, share};
+use crystoleum_engine::{Compression, ShareOptions, share};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,9 +31,9 @@ fn main() {
             .find(|w| w[0] == "--codec")
             .map(|w| w[1].as_str())
         {
-            Some("h264") => Some(iterum_engine::Codec::H264),
-            Some("hevc") => Some(iterum_engine::Codec::Hevc),
-            Some("av1") => Some(iterum_engine::Codec::Av1),
+            Some("h264") => Some(crystoleum_engine::Codec::H264),
+            Some("hevc") => Some(crystoleum_engine::Codec::Hevc),
+            Some("av1") => Some(crystoleum_engine::Codec::Av1),
             _ => None,
         },
         range: {

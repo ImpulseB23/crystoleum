@@ -260,7 +260,7 @@ impl AudioTrack {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (tx, packets) = mpsc::channel();
         let worker = thread::Builder::new()
-            .name("iterum-audio".into())
+            .name("crystoleum-audio".into())
             .spawn({
                 let stop = stop.clone();
                 move || {

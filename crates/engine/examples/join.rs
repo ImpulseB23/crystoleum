@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use iterum_engine::Part;
+use crystoleum_engine::Part;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,7 +22,7 @@ fn main() {
             )),
         })
         .collect();
-    match iterum_engine::join(&parts, out.as_ref(), |_| {}) {
+    match crystoleum_engine::join(&parts, out.as_ref(), |_| {}) {
         Ok(bytes) => println!("wrote {out} ({bytes} bytes)"),
         Err(e) => {
             eprintln!("join failed: {e}");

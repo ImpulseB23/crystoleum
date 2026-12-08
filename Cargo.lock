@@ -649,6 +649,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "crystoleum"
+version = "0.1.0"
+dependencies = [
+ "crystoleum-engine",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "ureq",
+ "windows 0.101.0",
+ "windows-numerics 0.101.0",
+ "windows-registry",
+]
+
+[[package]]
+name = "crystoleum-engine"
+version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
+name = "crystoleum-overlay-proto"
+version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "cssparser"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1815,41 +1850,6 @@ checksum = "173609498df190136aa7dea1a91db051746d339e18476eed5ca40521f02d7aa5"
 dependencies = [
  "is-docker",
  "once_cell",
-]
-
-[[package]]
-name = "iterum"
-version = "0.1.0"
-dependencies = [
- "iterum-engine",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "ureq",
- "windows 0.101.0",
- "windows-numerics 0.101.0",
- "windows-registry",
-]
-
-[[package]]
-name = "iterum-engine"
-version = "0.1.0"
-dependencies = [
- "windows 0.101.0",
- "windows-core 0.101.0",
-]
-
-[[package]]
-name = "iterum-overlay-proto"
-version = "0.1.0"
-dependencies = [
- "windows 0.101.0",
 ]
 
 [[package]]

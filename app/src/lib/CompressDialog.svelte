@@ -2,8 +2,8 @@
   import { compressClip, fileSize, listCodecs, onShareProgress, sharePlan, type Codec, type ShareLevel } from "./api";
   import { compress, library, selected } from "./clipStore.svelte";
 
-  const LEVEL_KEY = "iterum.compressLevel";
-  const FORMAT_KEY = "iterum.compressFormat";
+  const LEVEL_KEY = "crystoleum.compressLevel";
+  const FORMAT_KEY = "crystoleum.compressFormat";
   const levels: { value: ShareLevel; label: string }[] = [
     { value: "high", label: "High" },
     { value: "balanced", label: "Balanced" },

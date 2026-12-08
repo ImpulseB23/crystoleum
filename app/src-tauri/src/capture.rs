@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use iterum_engine::{
+use crystoleum_engine::{
     AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo,
     Session, WindowInfo,
 };
@@ -172,7 +172,7 @@ impl Missing {
 
 /// The monitor at `index`, or the primary one if that monitor is gone.
 fn monitor(index: u32) -> MonitorInfo {
-    let mut monitors = iterum_engine::monitors();
+    let mut monitors = crystoleum_engine::monitors();
     let at = monitors.iter().position(|m| m.index == index).unwrap_or(0);
     if monitors.is_empty() {
         return MonitorInfo {
@@ -245,14 +245,14 @@ impl Capture {
         match source {
             Source::Screen { monitor: index } => size(monitor(*index)),
             Source::Games => self.frame.unwrap_or_else(|| size(monitor(0))),
-            Source::Window { exe, title } => find_window(&iterum_engine::windows(), exe, title)
+            Source::Window { exe, title } => find_window(&crystoleum_engine::windows(), exe, title)
                 .map_or_else(|| size(monitor(0)), |w| (w.width, w.height)),
         }
     }
 
     /// Finds the monitor or window a source names.
     fn resolve(&mut self, source: &Source) -> Result<Target, Missing> {
-        let windows = iterum_engine::windows();
+        let windows = crystoleum_engine::windows();
         self.library.refresh(&windows);
         let screen = |index: u32, game: Option<String>| {
             let monitor = monitor(index);
@@ -401,7 +401,7 @@ impl Capture {
     fn follow_window(&mut self, settings: &Settings, exe: &str) -> bool {
         if self
             .window
-            .is_some_and(|hwnd| !iterum_engine::window_exists(hwnd))
+            .is_some_and(|hwnd| !crystoleum_engine::window_exists(hwnd))
         {
             self.stop();
             self.waiting = Some(Missing::Program(exe.to_string()));
@@ -419,7 +419,7 @@ impl Capture {
     /// capture also follows the game to another window or size. A recording is never
     /// interrupted.
     fn follow_game(&mut self, settings: &Settings) -> Tick {
-        let windows = iterum_engine::windows();
+        let windows = crystoleum_engine::windows();
         self.library.refresh(&windows);
         let running = self.library.running(&windows, self.window);
         let name = running.as_ref().map(|game| game.name.clone());
@@ -465,7 +465,7 @@ impl Capture {
             let closed = games_only
                 && self
                     .window
-                    .is_some_and(|hwnd| !iterum_engine::window_exists(hwnd));
+                    .is_some_and(|hwnd| !crystoleum_engine::window_exists(hwnd));
             let lingering = self.linger(closed);
             if self.session.is_some() && (!wanted || moved) && !lingering {
                 self.stop();
@@ -605,7 +605,7 @@ impl Capture {
         if !matches!(settings.source, Source::Screen { .. }) {
             return self.game.clone();
         }
-        let windows = iterum_engine::windows();
+        let windows = crystoleum_engine::windows();
         self.library.refresh(&windows);
         if let Some(game) = self.library.in_front(&windows) {
             self.in_front = Some((game.to_string(), Instant::now()));
@@ -823,8 +823,8 @@ impl Capture {
         }
         // A setting carried over from another computer may name a codec this one can't encode.
         let codec = Some(settings.codec.engine())
-            .filter(|codec| iterum_engine::codecs().contains(codec))
-            .unwrap_or(iterum_engine::Codec::H264);
+            .filter(|codec| crystoleum_engine::codecs().contains(codec))
+            .unwrap_or(crystoleum_engine::Codec::H264);
         let opts = CaptureOptions {
             target: found.target,
             codec,
@@ -869,7 +869,7 @@ enum StartError {
     Failed(String),
 }
 
-/// `<dir>/Iterum <kind> 2026-12-06 14.03.22.mp4`, or `<dir>/<game>/<game> <kind> ...` for a clip
+/// `<dir>/Crystoleum <kind> 2026-12-06 14.03.22.mp4`, or `<dir>/<game>/<game> <kind> ...` for a clip
 /// of a game. Creates the folder if needed.
 fn output_path(
     dir: &Path,
@@ -882,7 +882,7 @@ fn output_path(
     let t = unsafe { GetLocalTime() };
     let stem = format!(
         "{} {kind} {:04}-{:02}-{:02} {:02}.{:02}.{:02}",
-        game.unwrap_or("Iterum"),
+        game.unwrap_or("Crystoleum"),
         t.wYear,
         t.wMonth,
         t.wDay,

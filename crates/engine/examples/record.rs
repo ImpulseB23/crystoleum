@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use iterum_engine::{
+use crystoleum_engine::{
     AudioLayout, AudioSource, CaptureOptions, CaptureTarget, Codec, RateControl,
     record_primary_monitor,
 };

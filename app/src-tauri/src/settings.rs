@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use iterum_engine::RateControl;
+use crystoleum_engine::RateControl;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,19 +160,19 @@ pub enum Codec {
 }
 
 impl Codec {
-    pub fn engine(self) -> iterum_engine::Codec {
+    pub fn engine(self) -> crystoleum_engine::Codec {
         match self {
-            Self::H264 => iterum_engine::Codec::H264,
-            Self::Hevc => iterum_engine::Codec::Hevc,
-            Self::Av1 => iterum_engine::Codec::Av1,
+            Self::H264 => crystoleum_engine::Codec::H264,
+            Self::Hevc => crystoleum_engine::Codec::Hevc,
+            Self::Av1 => crystoleum_engine::Codec::Av1,
         }
     }
 
-    pub fn from_engine(codec: iterum_engine::Codec) -> Self {
+    pub fn from_engine(codec: crystoleum_engine::Codec) -> Self {
         match codec {
-            iterum_engine::Codec::H264 => Self::H264,
-            iterum_engine::Codec::Hevc => Self::Hevc,
-            iterum_engine::Codec::Av1 => Self::Av1,
+            crystoleum_engine::Codec::H264 => Self::H264,
+            crystoleum_engine::Codec::Hevc => Self::Hevc,
+            crystoleum_engine::Codec::Av1 => Self::Av1,
         }
     }
 }
@@ -334,7 +334,7 @@ impl Quality {
             Self::Ultra => (0, 60),
             Self::Custom => {
                 let lines = (custom.resolution != 0).then_some(custom.resolution);
-                let (width, height) = iterum_engine::output_size(screen, lines);
+                let (width, height) = crystoleum_engine::output_size(screen, lines);
                 return Video {
                     width,
                     height,
@@ -366,7 +366,7 @@ impl Quality {
         } else {
             fps
         };
-        let (width, height) = iterum_engine::output_size(screen, lines);
+        let (width, height) = crystoleum_engine::output_size(screen, lines);
         Video {
             width,
             height,

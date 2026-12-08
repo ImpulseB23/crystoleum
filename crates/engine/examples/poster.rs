@@ -2,7 +2,7 @@
 //!
 //! Picks the best-looking of ten frames spread across the video.
 
-use iterum_engine::Candidate;
+use crystoleum_engine::Candidate;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -16,7 +16,7 @@ fn main() {
             weight: 1.0,
         })
         .collect();
-    match iterum_engine::poster(video.as_ref(), &candidates, 640, jpeg.as_ref()) {
+    match crystoleum_engine::poster(video.as_ref(), &candidates, 640, jpeg.as_ref()) {
         Ok(()) => println!("wrote {jpeg}"),
         Err(e) => {
             eprintln!("poster failed: {e}");

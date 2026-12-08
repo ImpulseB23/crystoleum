@@ -241,7 +241,7 @@ mod tests {
     const SEC: i64 = 10_000_000;
 
     fn ring(seconds: u64, max_bytes: u64) -> Ring {
-        let dir = std::env::temp_dir().join("iterum-ring-tests");
+        let dir = std::env::temp_dir().join("crystoleum-ring-tests");
         Ring::new(&dir, Duration::from_secs(seconds), max_bytes).unwrap()
     }
 
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn segments_leave_the_disk_once_nothing_holds_them() {
-        let dir = std::env::temp_dir().join("iterum-ring-segment-test");
+        let dir = std::env::temp_dir().join("crystoleum-ring-segment-test");
         let files = || fs::read_dir(&dir).unwrap().count();
         let mut ring = Ring::new(&dir, Duration::from_secs(1), u64::MAX).unwrap();
         ring.formats = Some(formats());

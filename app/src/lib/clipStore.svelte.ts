@@ -14,7 +14,7 @@ export function togglePicked(path: string) {
 
 export type ClipView = "large" | "small" | "list" | "details";
 
-const VIEW_KEY = "iterum.clipView";
+const VIEW_KEY = "crystoleum.clipView";
 const views: ClipView[] = ["large", "small", "list", "details"];
 
 /** The layout the clips were last shown in. */

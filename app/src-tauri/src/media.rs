@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
-use iterum_engine::Candidate;
+use crystoleum_engine::Candidate;
 
 use windows::Win32::Foundation::{GENERIC_WRITE, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
@@ -59,7 +59,7 @@ pub fn thumbnail(path: &Path, cache_dir: &Path) -> std::result::Result<Vec<u8>, 
         .is_some_and(|stem| stem.to_string_lossy().contains("Recording"));
     let candidates = thumbnail_candidates(recording);
     let picked =
-        video && iterum_engine::poster(path, &candidates, THUMB_WIDTH as u32, &cached).is_ok();
+        video && crystoleum_engine::poster(path, &candidates, THUMB_WIDTH as u32, &cached).is_ok();
     // Screenshots, and any video that couldn't be read, get the picture Explorer shows.
     if !picked {
         render(path, &cached).map_err(|e| e.message())?;
