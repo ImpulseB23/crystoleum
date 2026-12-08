@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Crystoleum",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "app.crystoleum.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -36,13 +36,19 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQyQ0ZBQUI0NzI4NTQ1Q0MKUldUTVJZVnl0S3JQUWwzZXJUdGRFMDAybHN4RFY4c2hrNlRsdUVGMzR1aldQa1g0VVFBYjUrVUQK",
-      "endpoints": ["https://github.com/ImpulseB23/crystoleum/releases/latest/download/latest.json"],
-      "windows": { "installMode": "quiet" }
+      "endpoints": [
+        "https://github.com/ImpulseB23/crystoleum/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "createUpdaterArtifacts": true,
     "publisher": "Crystoleum",
     "copyright": "Copyright (C) 2026 Crystoleum contributors",
