@@ -182,6 +182,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     // Worked out before the action takes the capture lock.
     let note = muted_note(&state, &settings);
     let plain = |title: &str| (title.to_string(), String::new(), Tone::Info, None);
+    let done = |title: &str| (title.to_string(), String::new(), Tone::Done, None);
     let result: Result<(String, String, Tone, Option<Saved>), String> = match action {
         Action::ToggleOverlay => return toggle_overlay(app),
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
@@ -191,7 +192,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             } else {
                 format!("{length}, {}", note.to_lowercase())
             };
-            ("Replay saved".to_string(), detail, Tone::Info, Some(saved))
+            ("Replay saved".to_string(), detail, Tone::Done, Some(saved))
         }),
         Action::ToggleRecording => lock(&state.capture)
             .toggle_recording(&settings)
@@ -199,7 +200,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                 Some(saved) => (
                     "Recording saved".to_string(),
                     clock(saved.seconds),
-                    Tone::Info,
+                    Tone::Done,
                     Some(saved),
                 ),
                 None => (
@@ -210,7 +211,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                     } else {
                         note.to_string()
                     },
-                    Tone::Alert,
+                    Tone::Recording,
                     None,
                 ),
             }),
@@ -230,12 +231,12 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                 iterum_engine::screenshot(target, settings.cursor, &path)
                     .map_err(|e| e.message())?;
                 let _ = app.emit("screenshot", &path);
-                Ok(plain("Screenshot saved"))
+                Ok(done("Screenshot saved"))
             })
         }
         Action::Bookmark => lock(&state.capture)
             .bookmark()
-            .map(|()| plain("Bookmark added")),
+            .map(|()| done("Bookmark added")),
         Action::TogglePause => lock(&state.capture).toggle_pause().map(|paused| {
             let text = if paused {
                 "Recording paused"
@@ -271,7 +272,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             Ok(())
         }
         Err(message) => {
-            toast(app, &message, "", Tone::Alert);
+            toast(app, &message, "", Tone::Failure);
             let _ = app.emit("failed", &message);
             Err(message)
         }
@@ -709,16 +710,16 @@ fn report(app: &AppHandle, tick: Tick) {
     }
     notify(app);
     if tick.recording_started {
-        toast(app, "Recording started", "", Tone::Alert);
+        toast(app, "Recording started", "", Tone::Recording);
     }
     if let Some(saved) = tick.saved {
         keep_marks(app, &saved);
         clips::enforce_limit(&lock(&state.settings).clone());
-        toast(app, "Recording saved", &clock(saved.seconds), Tone::Info);
+        toast(app, "Recording saved", &clock(saved.seconds), Tone::Done);
         let _ = app.emit("saved", saved);
     }
     if let Some(message) = tick.failed {
-        toast(app, &message, "", Tone::Alert);
+        toast(app, &message, "", Tone::Failure);
         let _ = app.emit("failed", &message);
     }
 }
