@@ -273,7 +273,8 @@ pub fn share_plan(
     })
 }
 
-/// Writes a compressed copy of the clip into the Shared folder.
+/// Writes a compressed copy of the clip: into the Shared folder, or with `download` into the
+/// user's Downloads folder, under a name that isn't taken there.
 #[tauri::command(async)]
 pub fn export_clip(
     app: AppHandle,
@@ -282,8 +283,13 @@ pub fn export_clip(
     level: Level,
     range: Option<(f64, f64)>,
     codec: crate::settings::Codec,
+    download: bool,
 ) -> Result<Shared, String> {
-    let dir = lock(&state.settings).output_dir.join(SHARED_DIR);
+    let dir = if download {
+        app.path().download_dir().map_err(|e| e.to_string())?
+    } else {
+        lock(&state.settings).output_dir.join(SHARED_DIR)
+    };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let cut = range.map_or(String::new(), |(start, end)| {
@@ -294,7 +300,13 @@ pub fn export_clip(
         crate::settings::Codec::Hevc => ", hevc",
         crate::settings::Codec::Av1 => ", av1",
     };
-    let target = dir.join(format!("{stem} ({}{cut}{format}).mp4", level.name()));
+    let name = format!("{stem} ({}{cut}{format})", level.name());
+    let mut target = dir.join(format!("{name}.mp4"));
+    let mut copy = 2;
+    while download && target.exists() {
+        target = dir.join(format!("{name} ({copy}).mp4"));
+        copy += 1;
+    }
 
     let (_, bytes) = iterum_engine::share(
         &path,

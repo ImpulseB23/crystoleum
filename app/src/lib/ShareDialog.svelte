@@ -1,6 +1,6 @@
 <script lang="ts">
   import CopyIcon from "@lucide/svelte/icons/copy";
-  import FolderIcon from "@lucide/svelte/icons/folder-open";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import {
     clock,
     fileSize,
@@ -8,7 +8,6 @@
     copyClip,
     exportClip,
     listCodecs,
-    revealClip,
     sharePlan,
     type ShareInfo,
     type ShareLevel,
@@ -112,17 +111,16 @@
     done = null;
   }
 
-  type Destination = "clipboard" | "folder";
+  type Destination = "clipboard" | "downloads";
 
   async function run(destination: Destination) {
     if (!clip) return;
     progress = 0;
     error = null;
     try {
-      const copy = await exportClip(clip.path, level, range, codec);
+      const copy = await exportClip(clip.path, level, range, codec, destination === "downloads");
       if (destination === "clipboard") await copyClip(copy.path);
-      else await revealClip(copy.path);
-      done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved" };
+      done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
     } catch (message) {
       error = String(message);
     } finally {
@@ -198,12 +196,12 @@
       <button onclick={() => dialog.close()}>{done ? "Done" : "Cancel"}</button>
       <button
         class="icon"
-        aria-label="Show in folder"
-        title="Show in folder"
+        aria-label="Download"
+        title="Download"
         disabled={!info || progress !== null}
-        onclick={() => run("folder")}
+        onclick={() => run("downloads")}
       >
-        <FolderIcon size={17} />
+        <DownloadIcon size={17} />
       </button>
       <!-- svelte-ignore a11y_autofocus -->
       <button
