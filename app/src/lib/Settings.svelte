@@ -4,15 +4,18 @@
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
+  import { checkForUpdate, installUpdate, updates } from "./updates.svelte";
   import type { Action, HotkeyError, Settings } from "./api";
 
   interface Props {
     settings: Settings;
     hotkeyErrors: HotkeyError[];
+    /** A recording is running: installing an update now would cut it off. */
+    recording: boolean;
     onchange: (settings: Settings) => void;
     onreset: () => void;
   }
-  let { settings, hotkeyErrors, onchange, onreset }: Props = $props();
+  let { settings, hotkeyErrors, recording, onchange, onreset }: Props = $props();
 
   let version = $state("");
   $effect(() => {
@@ -147,6 +150,29 @@
     <div class="row">
       <span>Version</span>
       <span class="numeric fact">{version}</span>
+    </div>
+    <div class="row">
+      <span class="stack">
+        Updates
+        {#if updates.status === "ready"}
+          <small class="numeric">{updates.version} downloaded</small>
+        {:else if updates.status === "downloading"}
+          <small class="numeric">Downloading {updates.version}, {Math.round(updates.progress * 100)}%</small>
+        {:else if updates.status === "none"}
+          <small>Up to date</small>
+        {:else if updates.status === "error"}
+          <small class="problem">{updates.error}</small>
+        {/if}
+      </span>
+      {#if updates.status === "ready"}
+        <button class="plain" disabled={recording} title={recording ? "Stop the recording first" : undefined} onclick={installUpdate}>
+          Restart to update
+        </button>
+      {:else}
+        <button class="plain" disabled={updates.status === "checking" || updates.status === "downloading"} onclick={checkForUpdate}>
+          Check for updates
+        </button>
+      {/if}
     </div>
     <div class="row">
       <span>License</span>

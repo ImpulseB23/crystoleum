@@ -50,6 +50,12 @@
     type Settings,
   } from "$lib/api";
   import { library } from "$lib/clipStore.svelte";
+  import { scheduleUpdateChecks, updates } from "$lib/updates.svelte";
+
+  // A build run from source has nothing to update to.
+  $effect(() => {
+    if (!import.meta.env.DEV) return scheduleUpdateChecks();
+  });
 
   let app = $state<AppState | null>(null);
   let clips = $state<Clip[]>([]);
@@ -510,7 +516,7 @@
           <button aria-current={view === "games"} onclick={() => (view = "games")}><GamepadIcon size={16} />Games</button>
         {/if}
         <button aria-current={view === "settings"} onclick={() => (view = "settings")}>
-          <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{/if}
+          <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{:else if updates.status === "ready"}<span class="flag" title="Update ready"></span>{/if}
         </button>
       </nav>
       <div class="scroll">
@@ -523,7 +529,13 @@
         {:else if view === "games" && settings.gameFeatures}
           <Games {settings} running={status.game} {played} onchange={change} />
         {:else}
-          <SettingsPanel {settings} hotkeyErrors={app.hotkeyErrors} onchange={change} onreset={reset} />
+          <SettingsPanel
+            {settings}
+            hotkeyErrors={app.hotkeyErrors}
+            recording={status.recording}
+            onchange={change}
+            onreset={reset}
+          />
         {/if}
         </div>
         {/key}
