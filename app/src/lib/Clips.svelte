@@ -200,12 +200,14 @@
       </div>
     {:else}
       <select aria-label="Show" value={filter} onchange={(e) => (filter = e.currentTarget.value as Filter)}>
+        <button><selectedcontent></selectedcontent></button>
         {#each filters as f}
           <option value={f.value}>{f.label} ({sets[f.value].length})</option>
         {/each}
       </select>
       {#if games.length}
         <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
+          <button><selectedcontent></selectedcontent></button>
           <option value="">All games</option>
           {#each games as name}
             <option value={name}>{name}</option>
@@ -265,7 +267,8 @@
     min-height: 2.25rem;
   }
   .search {
-    flex: 1 1 8rem;
+    /* Gives up its width long before anything else in the line does. */
+    flex: 1 100 8rem;
     max-width: 15rem;
     min-width: 2.25rem;
     overflow: hidden;
@@ -329,6 +332,28 @@
     .select span {
       display: none;
     }
+    .select {
+      padding: 0 0.6rem;
+    }
+    .views button {
+      padding: 0 0.5rem;
+    }
+  }
+  /* The narrowest the window goes: everything sits a little closer together. */
+  @container (max-width: 29rem) {
+    header select {
+      gap: 0.3rem;
+      padding-inline: 0.55rem;
+    }
+    .views button {
+      padding: 0 0.42rem;
+    }
+    .search {
+      margin-inline: -0.1rem;
+    }
+  }
+  .search :global(svg) {
+    flex: none;
   }
   .chosen button:disabled {
     opacity: 0.45;
@@ -365,9 +390,9 @@
     border-color: var(--dim);
   }
 
+  /* As wide as what they say, up to a limit: a long game name is cut short with an ellipsis. */
   header select {
-    flex: 0 1 auto;
-    min-width: 4.75rem;
+    flex: none;
     max-width: 14rem;
     font-size: var(--step--1);
     white-space: nowrap;

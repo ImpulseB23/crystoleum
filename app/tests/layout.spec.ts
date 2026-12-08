@@ -82,6 +82,15 @@ function problems(): string[] {
     ) {
       found.push(`text cut off: ${name(el)}`);
     }
+    // A bordered box whose contents run out over its own edge.
+    if (
+      el.scrollWidth > el.clientWidth + 1 &&
+      style.overflowX === "visible" &&
+      parseFloat(style.borderRightWidth) > 0 &&
+      style.display !== "inline"
+    ) {
+      found.push(`contents spill out of: ${name(el)}`);
+    }
     // Sticking out of what holds it, sideways. Things scrolled out of view up or down are fine.
     const frame = clipper(el).getBoundingClientRect();
     const inView = box.bottom > frame.top && box.top < frame.bottom;

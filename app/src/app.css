@@ -202,7 +202,19 @@ select {
 select:hover:not(:disabled) {
   border-color: var(--dim);
 }
+/* A dropdown that shows its choice through <selectedcontent> can get narrower than the
+   choice: the text is cut short with an ellipsis and the arrow keeps its place. */
+select > button {
+  display: contents;
+}
+selectedcontent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 select::picker-icon {
+  flex: none;
   color: var(--dim);
   transition: rotate 120ms;
 }
