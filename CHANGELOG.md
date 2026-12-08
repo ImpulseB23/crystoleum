@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/ImpulseB23/crystoleum/compare/v0.2.1...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* first-run tour, game name stays while the overlay is open ([3612da9](https://github.com/ImpulseB23/crystoleum/commit/3612da9053d253a98bc51b8b32170573537ebc77))
+* link preview image ([3086db6](https://github.com/ImpulseB23/crystoleum/commit/3086db65041ff50697329b4ef8d2ad9e7941abc7))
+
+
+### Bug Fixes
+
+* overlay thumbnails open their clip ([640226f](https://github.com/ImpulseB23/crystoleum/commit/640226ff2cbb539d1d6cedd790cb5457761b8a83))
+
 ## [0.2.1](https://github.com/ImpulseB23/crystoleum/compare/v0.2.0...v0.2.1) (2026-12-08)
 
 
