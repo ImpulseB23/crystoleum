@@ -381,8 +381,11 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// These three run off the main thread (`async`): making or destroying a window from a
+// command on the main thread deadlocks the app on Windows.
+
 /// The panel has drawn itself: showing it only now keeps an empty window from flashing up.
-#[tauri::command]
+#[tauri::command(async)]
 fn overlay_ready(app: AppHandle) {
     if let Some(window) = app.get_webview_window("overlay") {
         let _ = window.show();
@@ -390,12 +393,12 @@ fn overlay_ready(app: AppHandle) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_main(app: AppHandle) {
     show_window(&app);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn close_overlay(app: AppHandle) {
     if let Some(window) = app.get_webview_window("overlay") {
         let _ = window.destroy();
