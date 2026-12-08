@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ImpulseB23/crystoleum/compare/v0.2.0...v0.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* app froze when opening clips from the overlay with the window closed ([6de45be](https://github.com/ImpulseB23/crystoleum/commit/6de45be5f7aec1024e450031f915e833ae04f7bf))
+
 ## [0.2.0](https://github.com/ImpulseB23/crystoleum/compare/v0.1.0...v0.2.0) (2026-12-08)
 
 
