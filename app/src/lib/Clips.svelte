@@ -294,6 +294,10 @@
     background: transparent;
     color: var(--bone);
   }
+  .chosen > * {
+    flex: none;
+    white-space: nowrap;
+  }
   .chosen button:disabled {
     opacity: 0.45;
     cursor: default;

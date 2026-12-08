@@ -294,6 +294,9 @@
     background: var(--amber);
     color: var(--ink);
   }
+  .row .tick.on {
+    background: var(--amber);
+  }
   .selecting {
     cursor: pointer;
   }
