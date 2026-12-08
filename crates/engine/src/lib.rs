@@ -3,6 +3,7 @@ mod capture;
 mod convert;
 mod d3d;
 mod encoder;
+mod faststart;
 mod mux;
 mod pipeline;
 mod poster;

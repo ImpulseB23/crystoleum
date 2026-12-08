@@ -25,6 +25,8 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::core::{Error, GUID, HSTRING, Result};
 
+use crate::faststart;
+
 use crate::Runtime;
 use crate::d3d::Gpu;
 use crate::encoder::{Codec, pack};
@@ -117,7 +119,11 @@ pub fn share(
     let source = probe(&open(src, None)?.0, src)?;
     let plan = plan(&source, opts)?;
     if plan.copy {
-        std::fs::copy(src, dst).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        let copied = faststart::copy(src, dst).and_then(|moved| match moved {
+            true => Ok(()),
+            false => std::fs::copy(src, dst).map(drop),
+        });
+        copied.map_err(|e| Error::new(E_FAIL, e.to_string()))?;
     } else {
         let whole = Stretch {
             src,
@@ -126,6 +132,7 @@ pub fn share(
             has_audio: source.has_audio,
         };
         transcode(&[whole], dst, &plan, &mut progress)?;
+        index_first(dst)?;
     }
     progress(1.0);
     let bytes = std::fs::metadata(dst)
@@ -464,6 +471,10 @@ fn transcode(
     }
 }
 
+fn index_first(path: &Path) -> Result<()> {
+    faststart::apply(path).map_err(|e| Error::new(E_FAIL, e.to_string()))
+}
+
 /// A stretch of a video file: all of it, or the part between two times.
 #[derive(Clone, Debug)]
 pub struct Part {
@@ -501,6 +512,7 @@ pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result
         })
         .collect();
     transcode(&stretches, dst, &format, &mut progress)?;
+    index_first(dst)?;
     progress(1.0);
     std::fs::metadata(dst)
         .map(|file| file.len())
