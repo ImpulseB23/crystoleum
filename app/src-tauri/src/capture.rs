@@ -381,11 +381,17 @@ impl Capture {
             .collect();
         self.library.set_added(&added);
         if self.session.as_ref().is_some_and(|s| !s.is_running()) {
+            let recording = self.is_recording();
             let session = self.session.take().expect("session was just checked");
             self.stop();
-            self.error = session.stop().err().map(|e| e.message());
+            let ended = session.stop().err();
+            // A source that went away (the displays were rearranged) is no fault: with no error
+            // set, capture starts again on the next tick.
+            let lost = ended.as_ref().is_some_and(crystoleum_engine::source_lost);
+            self.error = ended.filter(|_| !lost).map(|e| e.message());
             return Tick {
                 changed: true,
+                failed: (lost && recording).then(|| "Recording stopped, display changed".into()),
                 ..Default::default()
             };
         }

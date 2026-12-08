@@ -1,8 +1,11 @@
-use windows::core::{Error, HSTRING, Interface, Result, factory};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::core::{Error, HSTRING, IInspectable, Interface, Result, factory};
 
 use crate::source::{self, CaptureTarget};
 use windows::Foundation::Metadata::ApiInformation;
-use windows::Foundation::TimeSpan;
+use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureAccess,
     GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -13,6 +16,7 @@ use windows::Graphics::SizeInt32;
 use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
 use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dxgi::DXGI_ERROR_ACCESS_LOST;
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
@@ -40,6 +44,16 @@ pub struct ScreenCapture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
+    item: GraphicsCaptureItem,
+    closed_token: i64,
+    /// Windows has ended the capture: the window closed, or the displays were rearranged and
+    /// the monitor it pointed at no longer exists as such. No frame arrives after this.
+    closed: Arc<AtomicBool>,
+}
+
+/// Whether capture ended because its source went away, which starting again recovers from.
+pub fn source_lost(error: &Error) -> bool {
+    error.code() == DXGI_ERROR_ACCESS_LOST
 }
 
 impl ScreenCapture {
@@ -59,6 +73,14 @@ impl ScreenCapture {
             CaptureTarget::Window(hwnd) => unsafe { interop.CreateForWindow(HWND(hwnd as _))? },
         };
         let size = item.Size()?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let flag = closed.clone();
+        let closed_token = item.Closed(
+            &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                flag.store(true, Ordering::Release);
+                Ok(())
+            }),
+        )?;
 
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, BUFFERS, size)?;
         let session = pool.CreateCaptureSession(&item)?;
@@ -81,6 +103,9 @@ impl ScreenCapture {
             pool,
             session,
             size,
+            item,
+            closed_token,
+            closed,
         })
     }
 
@@ -90,6 +115,9 @@ impl ScreenCapture {
 
     /// Newest frame since the last call, or `None` if the screen hasn't changed.
     pub fn next(&mut self) -> Result<Option<Frame>> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Error::new(DXGI_ERROR_ACCESS_LOST, "capture source closed"));
+        }
         let mut newest: Option<Direct3D11CaptureFrame> = None;
         loop {
             match self.pool.TryGetNextFrame() {
@@ -127,6 +155,7 @@ impl ScreenCapture {
 
 impl Drop for ScreenCapture {
     fn drop(&mut self) {
+        let _ = self.item.RemoveClosed(self.closed_token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -140,4 +169,35 @@ fn borderless_allowed() -> Result<bool> {
     let status =
         GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)?.join()?;
     Ok(status == AppCapabilityAccessStatus::Allowed)
+}
+
+/// Captures `target` for `length` and reports once a second how many frames arrived, then the
+/// error capture ended with, if it did. A way to see what Windows does to a running capture.
+pub fn watch_capture(
+    target: CaptureTarget,
+    length: std::time::Duration,
+    mut report: impl FnMut(u32, Option<&Error>),
+) -> Result<()> {
+    let _runtime = crate::Runtime::start()?;
+    let gpu = crate::d3d::Gpu::new()?;
+    let mut capture = ScreenCapture::new(&gpu.winrt, target, true, 60)?;
+    let started = std::time::Instant::now();
+    let (mut frames, mut second) = (0, 0);
+    while started.elapsed() < length {
+        match capture.next() {
+            Ok(Some(_)) => frames += 1,
+            Ok(None) => {}
+            Err(e) => {
+                report(frames, Some(&e));
+                return Ok(());
+            }
+        }
+        if started.elapsed().as_secs() > second {
+            second = started.elapsed().as_secs();
+            report(frames, None);
+            frames = 0;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+    Ok(())
 }
