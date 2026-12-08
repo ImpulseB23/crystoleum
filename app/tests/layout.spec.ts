@@ -90,6 +90,13 @@ function problems(): string[] {
     }
   }
 
+  // A line marked as one line has to stay one: nothing in it may drop to a second row.
+  for (const line of document.querySelectorAll<HTMLElement>("[data-one-line]")) {
+    const kids = [...line.querySelectorAll<HTMLElement>(":scope > *, :scope > .chosen > *")].filter(shown);
+    const tops = kids.map((kid) => kid.getBoundingClientRect().top + kid.getBoundingClientRect().height / 2);
+    if (Math.max(...tops) - Math.min(...tops) > 8) found.push(`wrapped onto a second line: ${name(line)}`);
+  }
+
   // Two controls in the same place: the middle of each one has to be its own.
   for (const el of document.querySelectorAll<HTMLElement>("button, select, input, a, [role=slider]")) {
     if (!shown(el) || (el as HTMLButtonElement).disabled) continue;
@@ -122,6 +129,8 @@ const screens: Record<string, () => Promise<void>> = {
   "clips, selecting": async () => {
     await clipsView("List");
     await page.locator("button.select").click();
+    // With everything ticked the bar shows every action it has.
+    await page.locator("div.chosen button", { hasText: "Select all" }).click();
   },
   capture: () => tab("Capture"),
   games: () => tab("Games"),
@@ -147,7 +156,7 @@ async function reset() {
 }
 
 for (const [label, open] of Object.entries(screens)) {
-  test(label, async () => {
+  test(label, async ({}, testInfo) => {
     await reset();
     await open();
     const failures: string[] = [];
@@ -156,6 +165,8 @@ for (const [label, open] of Object.entries(screens)) {
       await page.waitForTimeout(250);
       expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
       for (const problem of await page.evaluate(problems)) failures.push(`${width}x${height}  ${problem}`);
+      // A picture of the narrowest size, to look over by eye.
+      if (width === 820 && height === 860) await page.screenshot({ path: testInfo.outputPath("narrow.png") });
     }
     await reset();
     expect(failures).toEqual([]);

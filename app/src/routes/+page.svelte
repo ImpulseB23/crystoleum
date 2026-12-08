@@ -880,4 +880,9 @@
     overflow-y: auto;
     padding: 1.5rem 2rem;
   }
+  @media (max-width: 920px) {
+    .scroll {
+      padding-inline: 1.25rem;
+    }
+  }
 </style>

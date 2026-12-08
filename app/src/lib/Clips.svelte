@@ -1,5 +1,9 @@
 <script lang="ts">
+  import JoinIcon from "@lucide/svelte/icons/combine";
+  import CopyIcon from "@lucide/svelte/icons/copy";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import CompressIcon from "@lucide/svelte/icons/shrink";
+  import DeleteIcon from "@lucide/svelte/icons/trash";
   import SelectIcon from "@lucide/svelte/icons/square-check-big";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import LargeIcon from "@lucide/svelte/icons/grid-2x2";
@@ -168,7 +172,7 @@
     <button class="folder" onclick={() => openFolder()}><FolderIcon size={16} />Open folder</button>
   </div>
 {:else}
-  <header>
+  <header data-one-line>
     {#if picking.on}
       <div class="chosen" role="toolbar" aria-label="Selected clips">
         <span class="numeric">{selected.size} selected</span>
@@ -180,14 +184,18 @@
         >
           {shown.length && shown.every((clip) => selected.has(clip.path)) ? "Select none" : "Select all"}
         </button>
-        <button disabled={!selected.size} onclick={copySelected}>Copy</button>
+        <button title="Copy" disabled={!selected.size} onclick={copySelected}><CopyIcon size={15} /><span>Copy</span></button>
         {#if videos.length}
-          <button onclick={() => (compress.clips = videos)}>Compress</button>
+          <button title="Compress" onclick={() => (compress.clips = videos)}>
+            <CompressIcon size={15} /><span>Compress</span>
+          </button>
         {/if}
         {#if videos.length > 1}
-          <button disabled={joining} onclick={joinSelected}>Join</button>
+          <button title="Join" disabled={joining} onclick={joinSelected}><JoinIcon size={15} /><span>Join</span></button>
         {/if}
-        <button disabled={!selected.size} onclick={deleteSelected}>Delete</button>
+        <button title="Delete" disabled={!selected.size} onclick={deleteSelected}>
+          <DeleteIcon size={15} /><span>Delete</span>
+        </button>
         <button class="done" onclick={stopPicking}>Done</button>
       </div>
     {:else}
@@ -210,7 +218,7 @@
       </label>
     {/if}
     {#if !picking.on}
-      <button class="select" onclick={() => (picking.on = true)}><SelectIcon size={15} />Select</button>
+      <button class="select" onclick={() => (picking.on = true)}><SelectIcon size={15} /><span>Select</span></button>
     {/if}
     <div class="views" class:away={picking.on} role="radiogroup" aria-label="View">
       {#each views as v}
@@ -244,10 +252,11 @@
 
 <style>
   /* One bar, one height: what to show on the left, how to show it on the right. */
-  /* Wraps onto a second line when the window is narrow, instead of piling up. */
+  /* Always one line. When the window is narrow the search box gives up its width first, then
+     the buttons drop their words and keep their icons. */
   header {
+    container-type: inline-size;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 0.6rem;
     margin-bottom: 1.25rem;
@@ -258,7 +267,8 @@
   .search {
     flex: 1 1 8rem;
     max-width: 15rem;
-    min-width: 6rem;
+    min-width: 2.25rem;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 0.4rem;
@@ -286,7 +296,6 @@
   .chosen {
     display: flex;
     flex: 1;
-    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
@@ -309,6 +318,17 @@
   .chosen > span {
     display: inline-flex;
     align-items: center;
+  }
+  .chosen button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  @container (max-width: 36rem) {
+    .chosen button span,
+    .select span {
+      display: none;
+    }
   }
   .chosen button:disabled {
     opacity: 0.45;
@@ -346,7 +366,8 @@
   }
 
   header select {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 4.75rem;
     max-width: 14rem;
     font-size: var(--step--1);
     white-space: nowrap;
