@@ -499,3 +499,58 @@ pub fn ten_bit_codecs() -> Vec<Codec> {
         })
         .collect()
 }
+
+/// The picture formats this computer's encoder for `codec` takes when asked for `profile`
+/// (`None`: the profile recordings use), as four-letter codes. Empty if it refuses the profile.
+/// For diagnostics: which formats exist decides whether full colour detail can be recorded.
+pub fn encoder_inputs(codec: Codec, profile: Option<u32>) -> Vec<String> {
+    let Ok(_runtime) = Runtime::start() else {
+        return Vec::new();
+    };
+    let Ok(gpu) = Gpu::new() else {
+        return Vec::new();
+    };
+    let Some(activate) = hardware_encoders(codec)
+        .ok()
+        .and_then(|list| list.into_iter().next())
+    else {
+        return Vec::new();
+    };
+    let cfg = EncoderConfig {
+        codec,
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        rate: RateControl::Cbr {
+            bitrate: 10_000_000,
+        },
+        ten_bit: false,
+    };
+    let formats = (|| unsafe {
+        let mft: IMFTransform = activate.ActivateObject().ok()?;
+        let attrs = mft.GetAttributes().ok()?;
+        attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1).ok()?;
+        mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.manager.as_raw() as usize)
+            .ok()?;
+        let output = MFCreateMediaType().ok()?;
+        output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
+        output.SetGUID(&MF_MT_SUBTYPE, &codec.subtype()).ok()?;
+        output.SetUINT32(&MF_MT_AVG_BITRATE, 10_000_000).ok()?;
+        output
+            .SetUINT32(
+                &MF_MT_MPEG2_PROFILE,
+                profile.unwrap_or(codec.profile(false)),
+            )
+            .ok()?;
+        set_video_format(&output, &cfg).ok()?;
+        mft.SetOutputType(0, &output, 0).ok()?;
+        let mut found = Vec::new();
+        while let Ok(t) = mft.GetInputAvailableType(0, found.len() as u32) {
+            let code = t.GetGUID(&MF_MT_SUBTYPE).ok()?.data1.to_le_bytes();
+            found.push(String::from_utf8_lossy(&code).into_owned());
+        }
+        Some(found)
+    })();
+    let _ = unsafe { activate.ShutdownObject() };
+    formats.unwrap_or_default()
+}

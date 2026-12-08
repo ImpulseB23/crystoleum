@@ -29,7 +29,7 @@ use pipeline::{Pipeline, Track};
 
 pub use audio::{AudioInput, AudioLevels, AudioSource, Microphone, audio_programs, microphones};
 pub use capture::{source_lost, watch_capture};
-pub use encoder::{Codec, RateControl, codecs, encoder_settings, ten_bit_codecs};
+pub use encoder::{Codec, RateControl, codecs, encoder_inputs, encoder_settings, ten_bit_codecs};
 pub use pipeline::output_size;
 pub use poster::{Candidate, poster};
 pub use preview::Preview;

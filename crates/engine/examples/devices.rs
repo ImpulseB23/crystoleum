@@ -28,5 +28,12 @@ fn main() {
             "{codec:?} encoder accepts: {:?}",
             crystoleum_engine::encoder_settings(codec)
         );
+        // 244: H.264 High 4:4:4. 6 and 7: HEVC Main 4:4:4 in 8 and 10 bits.
+        for profile in [None, Some(244), Some(6), Some(7)] {
+            println!(
+                "{codec:?} profile {profile:?} takes: {:?}",
+                crystoleum_engine::encoder_inputs(codec, profile)
+            );
+        }
     }
 }
