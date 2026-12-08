@@ -329,7 +329,7 @@
               happens, press one key and it's a clip.
             </p>
             <a class="get" href="/download/windows">Download for Windows</a>
-            <span class="small">Free and open source. Windows 10 and 11.</span>
+            <span class="small" id="note">Free and open source. Windows 10 and 11.</span>
           </div>
 
           <div class="dial">
@@ -391,6 +391,12 @@
     </div>
 
     <script>
+      // The download button comes back here with ?soon while no version has been released.
+      if (new URLSearchParams(location.search).has("soon")) {
+        document.getElementById("note").textContent = "The first version isn't out yet. It's coming soon.";
+        history.replaceState(null, "", location.pathname);
+      }
+
       // The dial counts up like the app's replay buffer; pressing it "saves" what it holds.
       const length = 120;
       const turn = 14000;

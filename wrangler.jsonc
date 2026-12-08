@@ -1,9 +1,12 @@
 {
   "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
   "name": "crystoleum",
+  "main": "web-worker.js",
   "compatibility_date": "2026-12-03",
   "assets": {
-    "directory": "web"
+    "directory": "web",
+    "binding": "ASSETS",
+    "run_worker_first": ["/download/*"]
   },
   "routes": [{ "pattern": "crystoleum.app", "custom_domain": true }]
 }
