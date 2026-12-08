@@ -94,10 +94,10 @@ unsafe fn install() -> Result<()> {
             None,
             None,
         );
-        let address = made.and_then(|()| {
+        let address = made.map(|()| {
             let swap_chain: IDXGISwapChain = swap_chain.expect("swap chain was made");
             let table = *(swap_chain.as_raw() as *const *const *mut c_void);
-            Ok(*table.add(PRESENT_SLOT))
+            *table.add(PRESENT_SLOT)
         });
         let _ = DestroyWindow(window);
 

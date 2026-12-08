@@ -48,7 +48,10 @@ fn main() -> Result<()> {
             process,
             None,
             0,
-            Some(std::mem::transmute(load)),
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+            >(load)),
             Some(there),
             0,
             None,
