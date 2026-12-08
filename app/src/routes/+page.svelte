@@ -32,6 +32,8 @@
     getState,
     listClips,
     onFailed,
+    onOpenClip,
+    takePendingClip,
     onSaved,
     onScreenshot,
     onState,
@@ -49,7 +51,7 @@
     type Clip,
     type Settings,
   } from "$lib/api";
-  import { library } from "$lib/clipStore.svelte";
+  import { library, player } from "$lib/clipStore.svelte";
   import { scheduleUpdateChecks, updates } from "$lib/updates.svelte";
 
   // A build run from source has nothing to update to.
@@ -242,7 +244,19 @@
     }
   }
 
+  /** Opens the clip another window asked for, such as a thumbnail clicked in the overlay. */
+  async function showPending() {
+    const path = await takePendingClip();
+    if (!path) return;
+    clips = await listClips();
+    const clip = clips.find((c) => c.path === path);
+    if (!clip) return;
+    view = "clips";
+    player.clip = clip;
+  }
+
   onMount(() => {
+    showPending();
     getState().then(accept);
     listClips().then((list) => (clips = list));
     const tick = setInterval(() => {
@@ -252,6 +266,7 @@
     }, 1000);
     const stops = [
       onState(accept),
+      onOpenClip(showPending),
       onSaved(async (saved) => {
         saves++;
         say(`Saved ${clock(saved.seconds)}`);

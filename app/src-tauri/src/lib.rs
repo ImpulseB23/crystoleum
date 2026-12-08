@@ -37,6 +37,9 @@ pub(crate) struct App {
     /// The live picture of the source shown in the window: what it's of, and when it was last
     /// asked for. It's dropped once the window stops asking.
     preview: Mutex<Option<(CaptureTarget, Preview, Instant)>>,
+    /// A clip the main window was asked to show, kept until the window picks it up. The
+    /// window may still be opening when the request comes.
+    pending_clip: Mutex<Option<PathBuf>>,
     /// Absent if the toast window couldn't be created; actions still work without it.
     toast: Option<Toast>,
 }
@@ -393,9 +396,20 @@ fn overlay_ready(app: AppHandle) {
     }
 }
 
+/// Opens the main window, on `clip` if one is given.
 #[tauri::command(async)]
-fn open_main(app: AppHandle) {
+fn open_main(app: AppHandle, state: State<'_, App>, clip: Option<PathBuf>) {
+    let wanted = clip.is_some();
+    *lock(&state.pending_clip) = clip;
     show_window(&app);
+    if wanted {
+        let _ = app.emit("open-clip", ());
+    }
+}
+
+#[tauri::command]
+fn take_pending_clip(state: State<'_, App>) -> Option<PathBuf> {
+    lock(&state.pending_clip).take()
 }
 
 #[tauri::command(async)]
@@ -775,6 +789,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         levels,
         hotkey_errors: Mutex::new(Vec::new()),
         preview: Mutex::new(None),
+        pending_clip: Mutex::new(None),
         toast: Toast::start(settings.notification_position).ok(),
     });
     register_hotkeys(&handle);
@@ -877,6 +892,7 @@ pub fn run() {
             toggle_pause,
             overlay_ready,
             open_main,
+            take_pending_clip,
             close_overlay,
             list_sources,
             list_microphones,

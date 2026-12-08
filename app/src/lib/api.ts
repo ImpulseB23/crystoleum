@@ -199,7 +199,10 @@ export const togglePause = () => invoke<void>("toggle_pause");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
 export const overlayReady = () => invoke<void>("overlay_ready");
 export const closeOverlay = () => invoke<void>("close_overlay");
-export const openMain = () => invoke<void>("open_main");
+/** Opens the main window, showing the clip at `clip` if one is given. */
+export const openMain = (clip?: string) => invoke<void>("open_main", { clip: clip ?? null });
+export const takePendingClip = () => invoke<string | null>("take_pending_clip");
+export const onOpenClip = (handler: () => void) => listen("open-clip", handler);
 export const takeScreenshot = () => invoke<void>("take_screenshot");
 /** Puts clips on the clipboard as files. */
 export const copyClips = (paths: string[]) => invoke<void>("copy_clips", { paths });

@@ -131,7 +131,7 @@
       </button>
       <div class="recent">
         {#each recent as item (item.clip.path)}
-          <button onclick={() => openMain()} title={item.clip.name}>
+          <button onclick={() => openMain(item.clip.path)} title={item.clip.name}>
             <img src={item.picture} alt="" draggable="false" />
           </button>
         {/each}
