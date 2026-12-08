@@ -360,7 +360,7 @@ impl Quality {
             .filter(|_| steps > 0);
         let mut lines = lines.copied();
         // High is never less than full HD: on a 1080p or smaller screen it records at the
-        // screen's resolution. Ultra would then be the same, so there it doubles the frame rate.
+        // screen's resolution, like Ultra, which then differs only by its quantizer.
         let high_is_native = LADDER
             .iter()
             .find(|lines| **lines < screen.1)
@@ -368,11 +368,6 @@ impl Quality {
         if self == Self::High && high_is_native {
             lines = None;
         }
-        let fps = if self == Self::Ultra && high_is_native {
-            120
-        } else {
-            fps
-        };
         let (width, height) = crystoleum_engine::output_size(screen, lines);
         Video {
             width,
@@ -576,7 +571,7 @@ mod tests {
         assert_eq!(spec(Quality::Low, screen), (480, 30));
         assert_eq!(spec(Quality::Medium, screen), (720, 30));
         assert_eq!(spec(Quality::High, screen), (1080, 60));
-        assert_eq!(spec(Quality::Ultra, screen), (1080, 120));
+        assert_eq!(spec(Quality::Ultra, screen), (1080, 60));
     }
 
     #[test]
