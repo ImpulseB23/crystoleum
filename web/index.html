@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crystoleum: screen recorder and instant replay for Windows</title>
+    <meta
+      name="description"
+      content="Crystoleum records your screen or a single game and keeps the last few minutes ready to save with one key. Free and open source, for Windows."
+    />
+    <meta property="og:title" content="Crystoleum" />
+    <meta property="og:description" content="Screen recorder and instant replay for Windows. Free and open source." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://crystoleum.app" />
+    <meta name="theme-color" content="#17131c" />
+    <link rel="icon" href="/icon.png" />
+    <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      @font-face {
+        font-family: "Bricolage Grotesque";
+        src: url("/fonts/bricolage.woff2") format("woff2");
+        font-weight: 200 800;
+        font-stretch: 75% 100%;
+        font-display: swap;
+      }
+      :root {
+        --ink: #17131c;
+        --surface: #221c2b;
+        --raised: #2d2538;
+        --line: #3a3147;
+        --bone: #ece6dc;
+        --dim: #a59bb0;
+        --amber: #f2b33d;
+        --coral: #ff5a4f;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        background: var(--ink);
+        color: var(--bone);
+        font: 17px/1.55 "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        overflow-x: hidden;
+      }
+      a {
+        color: inherit;
+      }
+      :focus-visible {
+        outline: 2px solid var(--amber);
+        outline-offset: 3px;
+      }
+      .wrap {
+        width: min(68rem, 100% - 3rem);
+        margin-inline: auto;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        padding-block: 1.4rem;
+      }
+      header img {
+        width: 26px;
+        height: 26px;
+      }
+      header b {
+        font-size: 1.1rem;
+        font-weight: 700;
+      }
+      header a {
+        margin-left: auto;
+        color: var(--dim);
+        text-decoration: none;
+      }
+      header a:hover {
+        color: var(--bone);
+      }
+
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+        align-items: center;
+        gap: clamp(2rem, 6vw, 5rem);
+        padding-block: clamp(2rem, 8vh, 5.5rem) clamp(3rem, 10vh, 6.5rem);
+      }
+      h1 {
+        margin: 0 0 1.2rem;
+        font-size: clamp(2.5rem, 6vw, 4.4rem);
+        font-weight: 750;
+        font-stretch: 82%;
+        line-height: 1.02;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+      }
+      .hero p {
+        max-width: 34rem;
+        margin: 0 0 2rem;
+        color: var(--dim);
+        font-size: 1.15rem;
+      }
+      .get {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.95rem 1.5rem;
+        border-radius: 10px;
+        background: var(--amber);
+        color: var(--ink);
+        font-weight: 700;
+        text-decoration: none;
+        transition: translate 120ms;
+      }
+      .get:hover {
+        translate: 0 -2px;
+      }
+      .small {
+        display: block;
+        margin-top: 0.9rem;
+        color: var(--dim);
+        font-size: 0.86rem;
+      }
+
+      /* The dial from the app: the ring fills as the replay buffer does, and pressing the
+         middle saves it. */
+      .dial {
+        position: relative;
+        width: min(100%, 24rem);
+        aspect-ratio: 1;
+        margin-inline: auto;
+        container-type: inline-size;
+      }
+      .dial::before {
+        content: "";
+        position: absolute;
+        inset: -18%;
+        background: radial-gradient(circle, rgb(242 179 61 / 0.16), transparent 62%);
+        pointer-events: none;
+      }
+      .dial svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        rotate: -90deg;
+      }
+      .track,
+      .fill {
+        fill: none;
+        stroke-width: 5;
+        stroke-linecap: round;
+      }
+      .track {
+        stroke: var(--line);
+      }
+      .fill {
+        stroke: var(--amber);
+        stroke-dasharray: 1;
+        stroke-dashoffset: 1;
+        animation: fill 14s linear infinite;
+      }
+      @keyframes fill {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+      .dial button {
+        position: absolute;
+        inset: 16%;
+        display: grid;
+        place-content: center;
+        gap: 0.2em;
+        border: 1px solid var(--line);
+        border-radius: 50%;
+        background: var(--ink);
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        transition:
+          background 120ms,
+          scale 160ms;
+      }
+      .dial button:hover {
+        background: var(--raised);
+      }
+      .dial button:active {
+        scale: 0.97;
+      }
+      .dial small {
+        color: var(--dim);
+        font-size: 6.4cqw;
+      }
+      .dial output {
+        font-size: 23cqw;
+        font-weight: 650;
+        font-stretch: 82%;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* The notification the app shows over a game, sliding out of the edge of the screen. */
+      .saved {
+        position: fixed;
+        top: 12vh;
+        right: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 0.9rem;
+        height: 72px;
+        padding: 0 1.75rem 0 0.9rem;
+        border: 1px solid rgb(242 179 61 / 0.4);
+        border-right: 0;
+        border-radius: 36px 0 0 36px;
+        background: rgb(23 19 28 / 0.95);
+        translate: 105% 0;
+        transition: translate 380ms cubic-bezier(0.2, 0.9, 0.2, 1);
+      }
+      .saved.on {
+        translate: 0 0;
+      }
+      .saved i {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border: 3px solid var(--amber);
+        border-radius: 50%;
+        color: var(--amber);
+        font-style: normal;
+        font-weight: 800;
+      }
+      .saved b {
+        display: block;
+        font-weight: 650;
+      }
+      .saved span {
+        color: var(--dim);
+        font-size: 0.82rem;
+      }
+
+      .does {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: clamp(1.5rem, 4vw, 3.5rem);
+        padding-block: clamp(2.5rem, 7vh, 4.5rem);
+        border-top: 1px solid var(--line);
+      }
+      h2 {
+        margin: 0 0 0.5rem;
+        font-size: 1.3rem;
+        font-weight: 650;
+      }
+      .does p,
+      .open p {
+        margin: 0;
+        color: var(--dim);
+      }
+
+      .open {
+        padding-block: clamp(2.5rem, 7vh, 4.5rem);
+        border-top: 1px solid var(--line);
+      }
+      .open p {
+        max-width: 44rem;
+      }
+      .open a {
+        color: var(--bone);
+        text-underline-offset: 3px;
+      }
+
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.5rem;
+        padding-block: 2rem 3rem;
+        border-top: 1px solid var(--line);
+        color: var(--dim);
+        font-size: 0.86rem;
+      }
+      footer a {
+        text-underline-offset: 3px;
+      }
+
+      @media (max-width: 52rem) {
+        .hero {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .dial {
+          order: -1;
+          width: min(70%, 18rem);
+        }
+        .does {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fill {
+          animation: none;
+          stroke-dashoffset: 0.25;
+        }
+        .saved,
+        .get,
+        .dial button {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <img src="/icon.png" alt="" />
+        <b>Crystoleum</b>
+        <a href="https://github.com/ImpulseB23/crystoleum">GitHub</a>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div>
+            <h1>The last two minutes are already recorded.</h1>
+            <p>
+              Crystoleum keeps a rolling replay of your screen or your game. When something worth keeping
+              happens, press one key and it's a clip.
+            </p>
+            <a class="get" href="/download/windows">Download for Windows</a>
+            <span class="small">Free and open source. Windows 10 and 11.</span>
+          </div>
+
+          <div class="dial">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <circle class="track" cx="50" cy="50" r="46" pathLength="1" />
+              <circle class="fill" cx="50" cy="50" r="46" pathLength="1" />
+            </svg>
+            <button type="button" aria-label="Save replay">
+              <small>Save replay</small>
+              <output>0:00</output>
+            </button>
+          </div>
+        </section>
+
+        <section class="does">
+          <div>
+            <h2>Instant replay</h2>
+            <p>
+              Keep the last 15 seconds to 20 minutes. The replay is held on disk, not in memory, and
+              encoded on the graphics card.
+            </p>
+          </div>
+          <div>
+            <h2>Knows your games</h2>
+            <p>
+              Clips are filed under the game they came from. Record a whole session by itself, or only while
+              a game is open.
+            </p>
+          </div>
+          <div>
+            <h2>Trim, shrink, share</h2>
+            <p>
+              Cut a clip down in the built-in player, compress it to a size you can send, and drag it
+              straight into a chat.
+            </p>
+          </div>
+        </section>
+
+        <section class="open">
+          <h2>Yours, on your PC</h2>
+          <p>
+            No account, no upload, no telemetry. The code is public under the GPL, so anyone can read what it
+            does or build it themselves on <a href="https://github.com/ImpulseB23/crystoleum">GitHub</a>.
+          </p>
+        </section>
+      </main>
+
+      <footer>
+        <span>Crystoleum</span>
+        <a href="https://github.com/ImpulseB23/crystoleum/releases">Releases</a>
+        <a href="https://github.com/ImpulseB23/crystoleum/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/ImpulseB23/crystoleum/blob/main/LICENSE">License</a>
+      </footer>
+    </div>
+
+    <div class="saved" role="status" aria-live="polite">
+      <i>&#10003;</i>
+      <div><b>Replay saved</b><span></span></div>
+    </div>
+
+    <script>
+      // The dial counts up like the app's replay buffer; pressing it "saves" what it holds.
+      const length = 120;
+      const turn = 14000;
+      const time = document.querySelector(".dial output");
+      const fill = document.querySelector(".fill");
+      const saved = document.querySelector(".saved");
+      const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      let started = performance.now();
+      let hide;
+
+      const held = () => Math.min(length, ((performance.now() - started) / turn) * length);
+      setInterval(() => (time.textContent = clock(held())), 250);
+
+      document.querySelector(".dial button").addEventListener("click", () => {
+        saved.querySelector("span").textContent = clock(held());
+        saved.classList.add("on");
+        clearTimeout(hide);
+        hide = setTimeout(() => saved.classList.remove("on"), 2800);
+      });
+      fill.addEventListener("animationiteration", () => (started = performance.now()));
+    </script>
+  </body>
+</html>

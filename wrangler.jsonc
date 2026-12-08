@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "crystoleum",
+  "compatibility_date": "2026-12-03",
+  "assets": {
+    "directory": "web"
+  },
+  "routes": [{ "pattern": "crystoleum.app", "custom_domain": true }]
+}
