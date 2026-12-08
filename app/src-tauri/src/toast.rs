@@ -20,8 +20,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1DeviceContext,
-    ID2D1Factory1, ID2D1SolidColorBrush,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1,
+    ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
@@ -32,7 +32,7 @@ use windows::Win32::Graphics::DirectComposition::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_LIGHT,
     DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
     IDWriteTextLayout,
@@ -70,16 +70,13 @@ const HOLD: usize = 2;
 
 // Sizes are in pixels at 100% scaling.
 const MARGIN: f32 = 24.0;
-const CARD_HEIGHT: f32 = 52.0;
-const CARD_RADIUS: f32 = 6.0;
-const ACCENT: f32 = 3.0;
-const PADDING: f32 = 14.0;
-const GAP: f32 = 12.0;
+const CARD_WIDTH: f32 = 380.0;
+const CARD_HEIGHT: f32 = 92.0;
+const ACCENT: f32 = 5.0;
+const PADDING: f32 = 28.0;
 const MAX_TEXT: f32 = 380.0;
 const INDICATOR: f32 = 22.0;
-/// How far the card travels as it comes in and leaves.
-const SLIDE: f32 = 18.0;
-const IN_MS: f32 = 190.0;
+const IN_MS: f32 = 220.0;
 const OUT_MS: f32 = 240.0;
 const HOLD_MS: u32 = 2600;
 
@@ -362,7 +359,9 @@ impl Graphics {
 /// A notification laid out for the screen it shows on.
 struct Card {
     title: IDWriteTextLayout,
-    detail: Option<IDWriteTextLayout>,
+    title_width: f32,
+    /// The second line and its width.
+    detail: Option<(IDWriteTextLayout, f32)>,
     tone: Tone,
     width: f32,
     scale: f32,
@@ -460,27 +459,25 @@ unsafe fn screen(corner: Corner) -> (RECT, f32) {
 }
 
 impl State {
-    /// Sizes the window for `width` x `height` of content and puts it in its corner. The
-    /// window is `slide` wider than the content, on the side the content comes in from.
+    /// Sizes the window for `width` x `height` and shows it `inset` in from the side of the
+    /// screen its corner is on, and `drop` from the top or bottom.
     unsafe fn place(
         &mut self,
         hwnd: HWND,
         area: RECT,
-        width: f32,
-        height: f32,
-        slide: f32,
+        (width, height): (f32, f32),
+        (inset, drop): (i32, i32),
     ) -> Result<()> {
-        let margin = (MARGIN * self.scale) as i32;
-        let size = ((width + slide).ceil() as i32, height.ceil() as i32);
+        let size = (width.ceil() as i32, height.ceil() as i32);
         let x = if self.corner.is_left() {
-            area.left + margin - slide as i32
+            area.left + inset
         } else {
-            area.right - margin - width.ceil() as i32
+            area.right - inset - size.0
         };
         let y = if self.corner.is_top() {
-            area.top + margin
+            area.top + drop
         } else {
-            area.bottom - margin - size.1
+            area.bottom - drop - size.1
         };
         unsafe {
             let pixels = (size.0 as u32, size.1 as u32);
@@ -516,8 +513,8 @@ impl State {
             let max = MAX_TEXT * scale;
             let (title, title_width) = graphics.line(
                 &content.title,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                15.0 * scale,
+                DWRITE_FONT_WEIGHT_SEMI_LIGHT,
+                19.0 * scale,
                 max,
             )?;
             let detail = if content.detail.is_empty() {
@@ -533,15 +530,20 @@ impl State {
             let text_width = detail
                 .as_ref()
                 .map_or(title_width, |(_, width)| width.max(title_width));
-            let width = ((PADDING + ACCENT + GAP + PADDING + 4.0) * scale + text_width).ceil();
+            let width = ((PADDING * 2.0 + ACCENT) * scale + text_width)
+                .max(CARD_WIDTH * scale)
+                .ceil();
             self.card = Some(Card {
                 title,
-                detail: detail.map(|(layout, _)| layout),
+                title_width,
+                detail,
                 tone: content.tone,
                 width,
                 scale,
             });
-            self.place(hwnd, area, width, CARD_HEIGHT * scale, SLIDE * scale)?;
+            // Against the edge of the screen, a tenth of the way down it.
+            let drop = ((area.bottom - area.top) as f32 * 0.1) as i32;
+            self.place(hwnd, area, (width, CARD_HEIGHT * scale), (0, drop))?;
 
             let _ = KillTimer(Some(hwnd), HOLD);
             // A card already on screen changes in place instead of coming in again.
@@ -608,7 +610,8 @@ impl State {
             let (area, scale) = screen(self.corner);
             self.scale = scale;
             let size = INDICATOR * scale;
-            self.place(hwnd, area, size, size, 0.0)?;
+            let margin = (MARGIN * scale) as i32;
+            self.place(hwnd, area, (size, size), (margin, margin))?;
             self.phase = Phase::Dot;
             let graphics = self.graphics.as_ref().expect("place made the graphics");
             graphics.frame(|g| {
@@ -630,75 +633,64 @@ impl State {
         }
     }
 
-    /// Draws the card `shown` of the way in: 0 is just off its place and clear, 1 is settled.
+    /// Draws the banner `shown` of the way in from the edge of the screen: 0 is out of sight,
+    /// 1 is in place.
     unsafe fn draw_card(&self, shown: f32) -> Result<()> {
         let (Some(graphics), Some(card)) = (&self.graphics, &self.card) else {
             return Ok(());
         };
         let s = card.scale;
-        let slide = SLIDE * s;
-        // It comes in from the edge of the screen it sits against.
-        let left = if self.corner.is_left() {
-            slide * shown
-        } else {
-            slide * (1.0 - shown)
-        };
+        let height = CARD_HEIGHT * s;
+        let bar = ACCENT * s;
+        let on_left = self.corner.is_left();
+        let hidden = card.width * (1.0 - shown);
+        let left = if on_left { -hidden } else { hidden };
         unsafe {
             graphics.frame(|g| {
-                let height = CARD_HEIGHT * s;
-                let shape = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: left + 0.5,
-                        top: 0.5,
-                        right: left + card.width - 0.5,
-                        bottom: height - 0.5,
-                    },
-                    radiusX: CARD_RADIUS * s,
-                    radiusY: CARD_RADIUS * s,
+                let slab = |left: f32, right: f32| D2D_RECT_F {
+                    left,
+                    top: 0.0,
+                    right,
+                    bottom: height,
                 };
                 g.context
-                    .FillRoundedRectangle(&shape, &g.brush(INK, 0.95 * shown)?);
-                g.context.DrawRoundedRectangle(
-                    &shape,
-                    &g.brush((1.0, 1.0, 1.0), 0.1 * shown)?,
-                    1.0,
-                    None,
-                );
-
-                // A bar down the leading edge: amber, or red for recording and failures.
+                    .FillRectangle(&slab(left, left + card.width), &g.brush(INK, 0.86)?);
+                // A bar down the side that faces the screen: amber, or red for recording and
+                // failures.
                 let colour = if card.tone == Tone::Alert {
                     CORAL
                 } else {
                     AMBER
                 };
-                let inset = 11.0 * s;
-                g.context.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: left + PADDING * s,
-                            top: inset,
-                            right: left + (PADDING + ACCENT) * s,
-                            bottom: height - inset,
-                        },
-                        radiusX: ACCENT * s / 2.0,
-                        radiusY: ACCENT * s / 2.0,
-                    },
-                    &g.brush(colour, shown)?,
-                );
+                let bar_left = if on_left {
+                    left + card.width - bar
+                } else {
+                    left
+                };
+                g.context
+                    .FillRectangle(&slab(bar_left, bar_left + bar), &g.brush(colour, 1.0)?);
 
-                let x = left + (PADDING + ACCENT + GAP) * s;
-                let title_top = if card.detail.is_some() { 7.0 } else { 15.5 } * s;
+                // The text sits in the middle of what's left.
+                let room_left = if on_left { left } else { left + bar };
+                let centred = |width: f32| room_left + (card.width - bar - width) / 2.0;
+                let title_top = if card.detail.is_some() { 20.0 } else { 32.0 } * s;
                 g.context.DrawTextLayout(
-                    Vector2 { x, y: title_top },
+                    Vector2 {
+                        x: centred(card.title_width),
+                        y: title_top,
+                    },
                     &card.title,
-                    &g.brush(BONE, shown)?,
+                    &g.brush(BONE, 1.0)?,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
-                if let Some(detail) = &card.detail {
+                if let Some((detail, width)) = &card.detail {
                     g.context.DrawTextLayout(
-                        Vector2 { x, y: 27.5 * s },
+                        Vector2 {
+                            x: centred(*width),
+                            y: 52.0 * s,
+                        },
                         detail,
-                        &g.brush(DIM, shown)?,
+                        &g.brush(DIM, 1.0)?,
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }

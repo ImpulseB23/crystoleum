@@ -140,9 +140,10 @@
     }
   }
 
-  // Holding the middle switches instant replay on or off; a short press saves. The button
-  // swells and a ring closes around it while held, so the switch never comes as a surprise.
-  const HOLD = 650;
+  // Holding the middle switches instant replay on or off; a short press saves. Nothing shows
+  // for as long as the press could still be a tap. After that the button swells and a ring
+  // closes around it, so the switch never comes as a surprise.
+  const HOLD = 600;
   const TAP = 250;
   /** How far the hold has come, 0 to 1. */
   let hold = $state(0);
@@ -157,7 +158,7 @@
     pressed = performance.now();
     const step = (now: number) => {
       if (!holding) return;
-      hold = Math.min(1, (now - pressed) / HOLD);
+      hold = Math.min(1, Math.max(0, now - pressed - TAP) / HOLD);
       if (hold < 1) {
         frame = requestAnimationFrame(step);
         return;
@@ -247,7 +248,7 @@
 
   <button
     class="save"
-    class:holding
+    class:holding={hold > 0}
     style:--hold={hold}
     disabled={busy}
     title={locked ? undefined : capturing || waiting ? "Hold to turn off" : "Hold to turn on"}
