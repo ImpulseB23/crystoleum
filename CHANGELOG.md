@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/ImpulseB23/crystoleum/compare/v0.4.0...v0.5.0) (2026-12-09)
+
+
+### Features
+
+* resolution, frame rate and bitrate dials replace the presets ([9105ee3](https://github.com/ImpulseB23/crystoleum/commit/9105ee3b370ba17f4592e2bc9a3d9102493810c0))
+
 ## [0.4.0](https://github.com/ImpulseB23/crystoleum/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 
