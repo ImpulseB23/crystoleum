@@ -127,3 +127,23 @@ pub fn replace_audio(video: &Path, audio: &Path, dst: &Path) -> Result<()> {
         writer.Finalize()
     }
 }
+
+/// Writes sound track `nth` of `src` to `dst` as a sound-only file, as it is stored.
+pub fn copy_audio_track(src: &Path, nth: usize, dst: &Path) -> Result<()> {
+    let _runtime = Runtime::start()?;
+    unsafe {
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 1)?;
+        let attrs = attrs.expect("MFCreateAttributes succeeded without attributes");
+        attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
+        let mut stream = Stream::open(src, MFMediaType_Audio, nth, &writer)?;
+        writer.BeginWriting()?;
+        stream.advance()?;
+        while let Some((_, sample)) = stream.next.take() {
+            writer.WriteSample(stream.out, &sample)?;
+            stream.advance()?;
+        }
+        writer.Finalize()
+    }
+}

@@ -4,6 +4,7 @@ mod convert;
 mod d3d;
 mod encoder;
 mod faststart;
+mod mixdown;
 mod mux;
 mod pipeline;
 mod poster;
@@ -34,10 +35,11 @@ pub use encoder::{
     Codec, RateControl, codecs, encoder_inputs, encoder_settings, full_chroma_codecs,
     ten_bit_codecs,
 };
+pub use mixdown::{audio_tracks, mix_audio};
 pub use pipeline::output_size;
 pub use poster::{Candidate, poster};
 pub use preview::Preview;
-pub use remux::replace_audio;
+pub use remux::{copy_audio_track, replace_audio};
 pub use screenshot::screenshot;
 pub use session::Session;
 pub use share::{Compression, Part, ShareOptions, SharePlan, join, join_audio, plan_share, share};

@@ -33,7 +33,7 @@ use crate::encoder::{Codec, pack};
 
 const ANY_STREAM: u32 = 0xFFFF_FFFE;
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
-const AUDIO_BPS: u32 = 128_000;
+pub(crate) const AUDIO_BPS: u32 = 128_000;
 const HEIGHTS: [u32; 4] = [1080, 720, 480, 360];
 
 /// How hard to compress the shared copy, from untouched to as small as still watchable.
@@ -201,7 +201,7 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
 }
 
 /// Opens `path` for reading. With a GPU, decoding and scaling happen there.
-fn open(path: &Path, gpu: Option<&Gpu>) -> Result<(IMFSourceReader, IMFAttributes)> {
+pub(crate) fn open(path: &Path, gpu: Option<&Gpu>) -> Result<(IMFSourceReader, IMFAttributes)> {
     unsafe {
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 3)?;
@@ -713,7 +713,11 @@ unsafe fn add_video(writer: &IMFSinkWriter, plan: &SharePlan, input: &IMFMediaTy
     }
 }
 
-unsafe fn add_audio(writer: &IMFSinkWriter, bps: u32, input: &IMFMediaType) -> Result<u32> {
+pub(crate) unsafe fn add_audio(
+    writer: &IMFSinkWriter,
+    bps: u32,
+    input: &IMFMediaType,
+) -> Result<u32> {
     unsafe {
         let output = MFCreateMediaType()?;
         output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
