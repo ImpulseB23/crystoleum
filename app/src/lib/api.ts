@@ -1,7 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type Quality = "low" | "medium" | "high" | "ultra" | "custom";
 
 export interface Hotkeys {
   saveReplay: string;
@@ -49,9 +48,11 @@ export interface Settings {
   tenBit: boolean;
   replayEnabled: boolean;
   replaySeconds: number;
-  quality: Quality;
-  /** Used while quality is "custom". Resolution is a height in lines, 0 for the screen's own. */
-  custom: { resolution: number; fps: number; bitrateMbps: number };
+  /** Output height in lines, 0 for the screen's own. */
+  resolution: number;
+  fps: number;
+  /** Most the encoder may spend, in Mbps. 0 follows the recommended bitrate. */
+  bitrateMbps: number;
   stretch: boolean;
   cursor: boolean;
   systemAudio: boolean;
@@ -134,26 +135,23 @@ export interface Video {
   width: number;
   height: number;
   fps: number;
-  /** Most the encoder may spend. Only Custom sets one. */
-  mbps: number | null;
+  /** Most the encoder may spend. */
+  mbps: number;
+  /** The bitrate suggested for this resolution and frame rate. */
+  recommended: number;
 }
 
-/** What each quality choice comes to on this screen. */
-export interface QualityInfo {
+/** What the video settings come to on this screen. */
+export interface Output {
   screenWidth: number;
   screenHeight: number;
-  low: Video;
-  medium: Video;
-  high: Video;
-  ultra: Video;
-  custom: Video;
-  current: Video;
+  video: Video;
 }
 
 export interface AppState {
   settings: Settings;
   status: Status;
-  quality: QualityInfo;
+  output: Output;
   hotkeyErrors: HotkeyError[];
   /** Bytes free on the drive clips are saved to. */
   diskFree: number | null;
@@ -346,6 +344,13 @@ export function fileSize(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 }
+
+/** Bitrates the knob stops at, in Mbps: single steps at the low end, wider ones further up. */
+export const bitrates: readonly number[] = [
+  ...Array.from({ length: 19 }, (_, i) => i + 2),
+  ...Array.from({ length: 16 }, (_, i) => 25 + i * 5),
+  ...Array.from({ length: 30 }, (_, i) => 110 + i * 10),
+];
 
 /** Largest file a video bitrate cap allows over `seconds`, with 160 kbps of audio. */
 export function megabytes(mbps: number, seconds: number): string {

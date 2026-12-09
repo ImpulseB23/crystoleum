@@ -23,7 +23,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use capture::{Capture, Saved, Status, Tick};
-use settings::{Quality, Settings, Video};
+use settings::{Settings, Video};
 use toast::{Toast, Tone};
 
 pub(crate) struct App {
@@ -70,25 +70,19 @@ struct HotkeyError {
 struct Snapshot {
     settings: Settings,
     status: Status,
-    quality: QualityInfo,
+    output: Output,
     hotkey_errors: Vec<HotkeyError>,
     /// Bytes free on the drive clips are saved to.
     disk_free: Option<u64>,
 }
 
-/// What each quality choice comes to for the current source, so the UI can show it.
+/// What the video settings come to for the current source, so the UI can show it.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct QualityInfo {
+struct Output {
     screen_width: u32,
     screen_height: u32,
-    low: Video,
-    medium: Video,
-    high: Video,
-    ultra: Video,
-    custom: Video,
-    /// The one currently selected.
-    current: Video,
+    video: Video,
 }
 
 /// Monitors and windows that can be picked as the source.
@@ -125,17 +119,11 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     let state = app.state::<App>();
     let settings = lock(&state.settings).clone();
     let screen = lock(&state.capture).source_size(&settings.source);
-    let video = |quality: Quality| quality.video(screen, &settings.custom);
     Snapshot {
-        quality: QualityInfo {
+        output: Output {
             screen_width: screen.0,
             screen_height: screen.1,
-            low: video(Quality::Low),
-            medium: video(Quality::Medium),
-            high: video(Quality::High),
-            ultra: video(Quality::Ultra),
-            custom: video(Quality::Custom),
-            current: video(settings.quality),
+            video: settings.video(screen),
         },
         status: lock(&state.capture).status(),
         hotkey_errors: lock(&state.hotkey_errors).clone(),

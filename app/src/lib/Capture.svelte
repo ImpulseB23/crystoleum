@@ -1,18 +1,18 @@
 <script lang="ts">
   import RemoveIcon from "@lucide/svelte/icons/x";
+  import Knob from "./Knob.svelte";
   import {
     listAudioPrograms,
     listCodecs,
     listTenBitCodecs,
     listMicrophones,
     listSources,
-    fileSize,
+    bitrates,
     megabytes,
     span,
     type Codec,
     type Microphone,
-    type Quality,
-    type QualityInfo,
+    type Output,
     type Settings,
     type Source,
     type Sources,
@@ -20,33 +20,26 @@
 
   interface Props {
     settings: Settings;
-    quality: QualityInfo;
+    output: Output;
     /** Bytes a second capture is producing right now, once that can be told. */
     rate: number | null;
     recording: boolean;
     onchange: (settings: Settings) => void;
   }
-  let { settings, quality, rate, recording, onchange }: Props = $props();
+  let { settings, output, rate, recording, onchange }: Props = $props();
 
-  const choices: { value: Quality; label: string }[] = [
-    { value: "low", label: "Low" },
-    { value: "medium", label: "Medium" },
-    { value: "high", label: "High" },
-    { value: "ultra", label: "Ultra" },
-    { value: "custom", label: "Custom" },
-  ];
-  // Only sizes smaller than the screen; recording never scales up.
-  const resolutions = $derived([2160, 1440, 1080, 720, 480].filter((lines) => lines < quality.screenHeight));
-
-  // The slider moves freely and only applies when released, since applying restarts capture.
-  let bitrate = $derived(settings.custom.bitrateMbps);
+  // Only sizes smaller than the screen; recording never scales up. 0 is the screen's own size.
+  const resolutions = $derived([...[480, 720, 1080, 1440, 2160].filter((lines) => lines < output.screenHeight), 0]);
+  /** Bitrate under the pointer while its knob turns, so the sizes follow before it's applied. */
+  let turning = $state<number | null>(null);
+  const mbps = $derived(turning ?? output.video.mbps);
 
   let sources = $state<Sources>({ monitors: [], windows: [] });
   // Until the list has loaded, the current screen stands in so the picker isn't empty.
   const monitorChoices = $derived(
     sources.monitors.length
       ? sources.monitors
-      : [{ index: 0, name: "Screen", width: quality.screenWidth, height: quality.screenHeight, primary: true }],
+      : [{ index: 0, name: "Screen", width: output.screenWidth, height: output.screenHeight, primary: true }],
   );
   const refresh = () => listSources().then((list) => (sources = list));
   $effect(() => void refresh());
@@ -132,9 +125,6 @@
     onchange({ ...settings, [key]: value });
   }
 
-  function setCustom(key: keyof Settings["custom"], value: number) {
-    onchange({ ...settings, custom: { ...settings.custom, [key]: value } });
-  }
 </script>
 
 <div class="panel">
@@ -184,21 +174,65 @@
 
   <section>
     <h2>Quality</h2>
-    <div class="presets" role="radiogroup" aria-label="Quality">
-      {#each choices as choice}
-        {@const video = quality[choice.value]}
-        <button
-          role="radio"
-          aria-checked={settings.quality === choice.value}
+    <div class="knobs">
+      <Knob
+        label="Resolution"
+        stops={resolutions}
+        value={settings.resolution}
+        format={(lines) => `${lines || output.screenHeight}p`}
+        detail={(lines) => (lines === 0 ? "Native" : "")}
+        disabled={recording}
+        onchange={(lines) => set("resolution", lines)}
+      />
+      <Knob
+        label="Frame rate"
+        stops={[30, 60, 120]}
+        value={settings.fps}
+        format={String}
+        detail={() => "fps"}
+        disabled={recording}
+        onchange={(fps) => set("fps", fps)}
+      />
+      <div class="bitrate">
+        <Knob
+          label="Bitrate"
+          stops={bitrates}
+          value={output.video.mbps}
+          mark={output.video.recommended}
+          format={String}
+          detail={() => "Mbps"}
           disabled={recording}
-          onclick={() => set("quality", choice.value)}
+          oninput={(value) => (turning = value)}
+          onchange={(value) => set("bitrateMbps", value)}
+        />
+        <button
+          class="auto"
+          aria-pressed={settings.bitrateMbps === 0}
+          disabled={recording}
+          onclick={() => set("bitrateMbps", 0)}
         >
-          <span class="name">{choice.label}</span>
-          <span class="spec numeric">{video.height}p</span>
-          <span class="spec numeric">{video.fps} fps</span>
+          Auto
         </button>
-      {/each}
+      </div>
     </div>
+    <dl class="sizes">
+      <div>
+        <dt>1 minute</dt>
+        <dd class="numeric">{megabytes(mbps, 60)} max</dd>
+      </div>
+      {#if settings.replayEnabled}
+        <div>
+          <dt>Replay ({span(settings.replaySeconds)})</dt>
+          <dd class="numeric">{megabytes(mbps, settings.replaySeconds)} max</dd>
+        </div>
+      {/if}
+      {#if rate !== null}
+        <div>
+          <dt>Now</dt>
+          <dd class="numeric">{Math.round((rate * 8) / 1e6)} Mbps</dd>
+        </div>
+      {/if}
+    </dl>
     <label class="row">
       <span class="stack">
         Codec
@@ -221,89 +255,6 @@
           onchange={(e) => set("tenBit", e.currentTarget.checked)}
         />
       </label>
-    {/if}
-    {#if settings.quality === "custom"}
-      <label class="row">
-        <span>Resolution</span>
-        <select
-          value={settings.custom.resolution}
-          disabled={recording}
-          onchange={(e) => setCustom("resolution", Number(e.currentTarget.value))}
-        >
-          <option value={0}>Native ({quality.screenHeight}p)</option>
-          {#each resolutions as lines}
-            <option value={lines}>{lines}p</option>
-          {/each}
-        </select>
-      </label>
-      <div class="row">
-        <span>Frame rate</span>
-        <div class="choice" role="radiogroup" aria-label="Frame rate">
-          {#each [30, 60, 120] as fps}
-            <button
-              class="numeric"
-              role="radio"
-              aria-checked={settings.custom.fps === fps}
-              disabled={recording}
-              onclick={() => setCustom("fps", fps)}
-            >
-              {fps}
-            </button>
-          {/each}
-        </div>
-      </div>
-      <label class="row">
-        <span>Bitrate</span>
-        <span class="slider">
-          <input
-            type="range"
-            min="1"
-            max="150"
-            step="1"
-            value={bitrate}
-            disabled={recording}
-            oninput={(e) => (bitrate = Number(e.currentTarget.value))}
-            onchange={() => setCustom("bitrateMbps", bitrate)}
-          />
-          <output class="numeric">{bitrate} Mbps</output>
-        </span>
-      </label>
-    {/if}
-    {#if quality.current.mbps !== null}
-      {@const mbps = quality.current.mbps}
-      <dl class="sizes">
-        <div>
-          <dt>Bitrate</dt>
-          <dd class="numeric">{mbps} Mbps max</dd>
-        </div>
-        <div>
-          <dt>1 minute</dt>
-          <dd class="numeric">{megabytes(mbps, 60)} max</dd>
-        </div>
-        {#if settings.replayEnabled}
-          <div>
-            <dt>Replay ({span(settings.replaySeconds)})</dt>
-            <dd class="numeric">{megabytes(mbps, settings.replaySeconds)} max</dd>
-          </div>
-        {/if}
-      </dl>
-    {:else if rate !== null}
-      <dl class="sizes">
-        <div>
-          <dt>Bitrate now</dt>
-          <dd class="numeric">{Math.round((rate * 8) / 1e6)} Mbps</dd>
-        </div>
-        <div>
-          <dt>1 minute</dt>
-          <dd class="numeric">{fileSize(rate * 60)}</dd>
-        </div>
-        {#if settings.replayEnabled}
-          <div>
-            <dt>Replay ({span(settings.replaySeconds)})</dt>
-            <dd class="numeric">{fileSize(rate * settings.replaySeconds)}</dd>
-          </div>
-        {/if}
-      </dl>
     {/if}
   </section>
 
@@ -527,38 +478,34 @@
     width: 2.8rem;
     text-align: right;
   }
-  .presets {
+  .knobs {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(3, 1fr);
+    align-items: start;
     gap: 0.5rem;
     padding: 0.6rem 0 0.9rem;
   }
-  .presets button {
+  .bitrate {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 0.05rem;
+    align-items: center;
+    gap: 0.35rem;
     min-width: 0;
-    padding: 0.65rem 0.6rem;
+  }
+  .auto {
+    padding: 0.1rem 0.6rem;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 999px;
     background: transparent;
-    text-align: left;
-    white-space: nowrap;
-  }
-  .presets button:hover:not(:disabled) {
-    border-color: var(--dim);
-  }
-  .presets button[aria-checked="true"] {
-    border-color: var(--amber);
-    background: var(--surface);
-  }
-  .presets .name {
-    font-weight: 600;
-  }
-  .presets .spec {
     font-size: var(--step--1);
     color: var(--dim);
+  }
+  .auto:hover:not(:disabled) {
+    border-color: var(--dim);
+  }
+  .auto[aria-pressed="true"] {
+    border-color: var(--amber);
+    color: var(--bone);
   }
 
   .sizes {
@@ -580,18 +527,4 @@
     font-weight: 600;
   }
 
-  .slider {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    flex: none;
-  }
-  .slider input {
-    width: 11rem;
-    accent-color: var(--amber);
-  }
-  .slider output {
-    min-width: 5rem;
-    text-align: right;
-  }
 </style>

@@ -25,6 +25,7 @@
     replayLengths,
     saveReplay,
     setSettings,
+    bitrates,
     span,
     takeScreenshot,
     toggleDesktopAudio,
@@ -32,7 +33,6 @@
     toggleRecording,
     type AppState,
     type Clip,
-    type Quality,
     type Settings,
   } from "$lib/api";
 
@@ -44,8 +44,6 @@
   const elapsed = $derived(
     recorded ? recorded.seconds + (recorded.paused ? 0 : Math.max(0, now - recorded.at) / 1000) : 0,
   );
-
-  const presets: Quality[] = ["low", "medium", "high", "ultra"];
 
   function accept(state: AppState) {
     const { recordedSeconds, paused } = state.status;
@@ -64,6 +62,12 @@
   }
 
   const change = (settings: Settings) => run(async () => accept(await setSettings(settings)));
+
+  /** The knob stop closest to the bitrate in use, which may sit between two of them. */
+  const nearestBitrate = $derived.by(() => {
+    const mbps = app?.output.video.mbps ?? 0;
+    return bitrates.reduce((best, stop) => (Math.abs(stop - mbps) < Math.abs(best - mbps) ? stop : best));
+  });
 
   /** The value `by` places along `list` from `current`, stopping at the ends. */
   function step<T>(list: readonly T[], current: T, by: number): T {
@@ -202,30 +206,26 @@
     <div class="row">
       <QualityIcon size={20} />
       <span class="text">
-        <b>Quality</b>
-        <small class="numeric">{app.quality.current.height}p, {app.quality.current.fps} fps</small>
+        <b>Bitrate</b>
+        <small class="numeric">{app.output.video.height}p, {app.output.video.fps} fps</small>
       </span>
-      {#if settings.quality === "custom"}
-        <span class="value">Custom</span>
-      {:else}
-        <span class="stepper">
-          <button
-            aria-label="Lower"
-            disabled={status.recording || settings.quality === presets[0]}
-            onclick={() => change({ ...settings, quality: step(presets, settings.quality, -1) })}
-          >
-            <LessIcon size={18} />
-          </button>
-          <output>{settings.quality[0].toUpperCase() + settings.quality.slice(1)}</output>
-          <button
-            aria-label="Higher"
-            disabled={status.recording || settings.quality === presets.at(-1)}
-            onclick={() => change({ ...settings, quality: step(presets, settings.quality, 1) })}
-          >
-            <MoreIcon size={18} />
-          </button>
-        </span>
-      {/if}
+      <span class="stepper">
+        <button
+          aria-label="Lower"
+          disabled={status.recording || app.output.video.mbps <= bitrates[0]}
+          onclick={() => change({ ...settings, bitrateMbps: step(bitrates, nearestBitrate, -1) })}
+        >
+          <LessIcon size={18} />
+        </button>
+        <output class="numeric">{app.output.video.mbps} Mbps</output>
+        <button
+          aria-label="Higher"
+          disabled={status.recording || app.output.video.mbps >= bitrates[bitrates.length - 1]}
+          onclick={() => change({ ...settings, bitrateMbps: step(bitrates, nearestBitrate, 1) })}
+        >
+          <MoreIcon size={18} />
+        </button>
+      </span>
     </div>
     {#if scopes.length > 1}
       <div class="row">

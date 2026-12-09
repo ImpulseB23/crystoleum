@@ -13,9 +13,12 @@ pub struct Settings {
     pub ten_bit: bool,
     pub replay_enabled: bool,
     pub replay_seconds: u32,
-    pub quality: Quality,
-    /// Used when `quality` is `Custom`.
-    pub custom: Custom,
+    /// Output height in lines, or 0 for the screen's own resolution.
+    pub resolution: u32,
+    pub fps: u32,
+    /// The most the encoder may spend, in megabits per second. Scenes that need less take less.
+    /// 0 follows what's recommended for the resolution and frame rate.
+    pub bitrate_mbps: u32,
     /// Fill the frame when a game runs at a different aspect ratio (stretched res).
     pub stretch: bool,
     pub cursor: bool,
@@ -197,53 +200,32 @@ impl Default for Source {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Quality {
-    Low,
-    Medium,
-    High,
-    Ultra,
-    Custom,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Custom {
-    /// Output height in lines, or 0 for the screen's own resolution.
-    pub resolution: u32,
-    pub fps: u32,
-    /// Most the encoder may spend on the busiest scenes, in megabits per second.
-    pub bitrate_mbps: u32,
-}
-
-/// What a quality choice comes to on a given screen.
+/// What the video settings come to on a given screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Video {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    /// Most the encoder may spend, in Mbps. Only Custom sets one: the presets spend whatever
-    /// the picture needs.
-    pub mbps: Option<u32>,
-    /// H.264 quantizer the picture is held to. Not shown to the user.
-    #[serde(skip)]
-    pub qp: u32,
+    pub mbps: u32,
+    /// The bitrate suggested for this resolution and frame rate.
+    pub recommended: u32,
 }
 
-/// The H.264 quantizer a choice records at: how closely the recording follows the screen.
-/// The encoder spends whatever bitrate that takes, so a still desktop costs almost nothing and
-/// fast play costs a lot.
-const QUANTIZER: u32 = 18;
+/// The H.264 quantizer the encoder may not go below. At 10 a recording is close to the screen,
+/// so in busy scenes it is the bitrate that decides the quality.
+const QUANTIZER: u32 = 10;
 
-/// Ultra's quantizer. Measured on 1440p60 gameplay against the lossless original, 18 scores
-/// VMAF 94.8 and 14 scores 97.7, for about 1.8 times the data.
-const ULTRA_QUANTIZER: u32 = 14;
+pub const MIN_MBPS: u32 = 2;
+pub const MAX_MBPS: u32 = 400;
 
-/// Where a preset's bitrate stops whatever is on screen, so that a screen full of noise can't
-/// fill the disk.
-const CEILING_MBPS: u32 = 400;
+/// A bitrate at which gameplay looks clean: 0.36 bits per pixel per frame. On 1440p60 that is
+/// 80 Mbps, between two settings measured against a lossless original at VMAF 94.8 (65 Mbps)
+/// and 97.7 (114 Mbps).
+pub fn recommended_mbps(width: u32, height: u32, fps: u32) -> u32 {
+    let mbps = width as u64 * height as u64 * fps as u64 * 36 / 100 / 1_000_000;
+    ((mbps as u32 + 2) / 5 * 5).clamp(5, MAX_MBPS)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -266,8 +248,9 @@ impl Default for Settings {
             ten_bit: false,
             replay_enabled: true,
             replay_seconds: 120,
-            quality: Quality::High,
-            custom: Custom::default(),
+            resolution: 0,
+            fps: 60,
+            bitrate_mbps: 0,
             stretch: true,
             cursor: true,
             system_audio: true,
@@ -298,16 +281,6 @@ impl Default for Settings {
     }
 }
 
-impl Default for Custom {
-    fn default() -> Self {
-        Self {
-            resolution: 0,
-            fps: 60,
-            bitrate_mbps: 35,
-        }
-    }
-}
-
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
@@ -323,73 +296,39 @@ impl Default for Hotkeys {
     }
 }
 
-/// Common output heights. Presets step down this ladder from the screen's own height.
-const LADDER: [u32; 5] = [2160, 1440, 1080, 720, 480];
-
-impl Quality {
-    /// Resolution and frame rate of this choice on a `screen`-sized monitor.
-    ///
-    /// Presets are relative to the screen so that each one looks about equally sharp on any
-    /// monitor: Ultra records at the screen's resolution, High and Medium one step below it and
-    /// Low two steps below. High never goes under 1080p.
-    pub fn video(self, screen: (u32, u32), custom: &Custom) -> Video {
-        // (steps down the ladder, fps)
-        let (steps, fps) = match self {
-            Self::Low => (2, 30),
-            Self::Medium => (1, 30),
-            Self::High => (1, 60),
-            Self::Ultra => (0, 60),
-            Self::Custom => {
-                let lines = (custom.resolution != 0).then_some(custom.resolution);
-                let (width, height) = crystoleum_engine::output_size(screen, lines);
-                return Video {
-                    width,
-                    height,
-                    fps: custom.fps,
-                    mbps: Some(custom.bitrate_mbps),
-                    qp: QUANTIZER,
-                };
-            }
-        };
-        let mut below = LADDER.iter().filter(|lines| **lines < screen.1);
-        // A screen too small to step down that far stays at the lowest step it has.
-        let lines = below
-            .clone()
-            .nth(steps.max(1) - 1)
-            .or(below.next_back())
-            .filter(|_| steps > 0);
-        let mut lines = lines.copied();
-        // High is never less than full HD: on a 1080p or smaller screen it records at the
-        // screen's resolution, like Ultra, which then differs only by its quantizer.
-        let high_is_native = LADDER
-            .iter()
-            .find(|lines| **lines < screen.1)
-            .is_none_or(|lines| *lines < 1080);
-        if self == Self::High && high_is_native {
-            lines = None;
-        }
-        let (width, height) = crystoleum_engine::output_size(screen, lines);
-        Video {
-            width,
-            height,
-            fps,
-            mbps: None,
-            qp: if self == Self::Ultra {
-                ULTRA_QUANTIZER
-            } else {
-                QUANTIZER
-            },
+impl Video {
+    pub fn rate(&self) -> RateControl {
+        RateControl::Quality {
+            qp: QUANTIZER,
+            max_bitrate: self.mbps * 1_000_000,
         }
     }
 }
 
-impl Video {
-    pub fn rate(&self) -> RateControl {
-        RateControl::Quality {
-            qp: self.qp,
-            max_bitrate: self.mbps.unwrap_or(CEILING_MBPS) * 1_000_000,
+/// Settings files written before the presets were replaced chose a preset by name, or the
+/// values in a `custom` block. The custom values carry over; a preset keeps its frame rate.
+fn migrate(mut file: serde_json::Value) -> serde_json::Value {
+    let Some(map) = file.as_object_mut() else {
+        return file;
+    };
+    let Some(quality) = map.remove("quality") else {
+        return file;
+    };
+    let custom = map.remove("custom");
+    match (quality.as_str(), custom) {
+        (Some("custom"), Some(serde_json::Value::Object(custom))) => {
+            for key in ["resolution", "fps", "bitrateMbps"] {
+                if let Some(value) = custom.get(key) {
+                    map.insert(key.into(), value.clone());
+                }
+            }
         }
+        (Some("low" | "medium"), _) => {
+            map.insert("fps".into(), 30.into());
+        }
+        _ => {}
     }
+    file
 }
 
 impl Settings {
@@ -398,6 +337,7 @@ impl Settings {
         let mut settings: Self = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|file| serde_json::from_value(migrate(file)).ok())
             .unwrap_or_default();
         if settings.output_dir.as_os_str().is_empty() {
             settings.output_dir = default_output;
@@ -433,15 +373,17 @@ impl Settings {
             self.source = Source::default();
         }
         self.replay_seconds = self.replay_seconds.clamp(15, 1200);
-        self.custom.fps = match self.custom.fps {
+        self.fps = match self.fps {
             0..=45 => 30,
             46..=90 => 60,
             _ => 120,
         };
-        if self.custom.resolution != 0 {
-            self.custom.resolution = self.custom.resolution.clamp(360, 4320) & !1;
+        if self.resolution != 0 {
+            self.resolution = self.resolution.clamp(360, 4320) & !1;
         }
-        self.custom.bitrate_mbps = self.custom.bitrate_mbps.clamp(1, 150);
+        if self.bitrate_mbps != 0 {
+            self.bitrate_mbps = self.bitrate_mbps.clamp(MIN_MBPS, MAX_MBPS);
+        }
         self.desktop_volume = self.desktop_volume.min(200);
         self.mic_volume = self.mic_volume.min(200);
         for app in &mut self.audio_apps {
@@ -472,7 +414,20 @@ impl Settings {
     }
 
     pub fn video(&self, screen: (u32, u32)) -> Video {
-        self.quality.video(screen, &self.custom)
+        let lines = (self.resolution != 0).then_some(self.resolution);
+        let (width, height) = crystoleum_engine::output_size(screen, lines);
+        let recommended = recommended_mbps(width, height, self.fps);
+        Video {
+            width,
+            height,
+            fps: self.fps,
+            mbps: if self.bitrate_mbps == 0 {
+                recommended
+            } else {
+                self.bitrate_mbps
+            },
+            recommended,
+        }
     }
 
     /// True when `other` needs the capture session restarted to take effect.
@@ -481,7 +436,7 @@ impl Settings {
             (
                 (
                     s.replay_enabled,
-                    s.quality,
+                    (s.resolution, s.fps, s.bitrate_mbps),
                     s.source.clone(),
                     s.codec,
                     s.ten_bit,
@@ -495,8 +450,6 @@ impl Settings {
                     s.desktop_volume,
                     s.mic_volume,
                 ),
-                // Custom values only matter while Custom is selected.
-                (s.quality == Quality::Custom).then_some(s.custom),
                 (
                     s.stretch,
                     s.cursor,
@@ -519,12 +472,11 @@ mod tests {
 
     #[test]
     fn missing_fields_fall_back_to_defaults() {
-        let s: Settings =
-            serde_json::from_str(r#"{"replaySeconds": 30, "quality": "ultra"}"#).unwrap();
+        let s: Settings = serde_json::from_str(r#"{"replaySeconds": 30, "fps": 30}"#).unwrap();
         assert_eq!(s.replay_seconds, 30);
-        assert_eq!(s.quality, Quality::Ultra);
+        assert_eq!(s.fps, 30);
         assert_eq!(s.hotkeys, Hotkeys::default());
-        assert_eq!(s.custom, Custom::default());
+        assert_eq!((s.resolution, s.bitrate_mbps), (0, 0));
         assert!(s.replay_enabled);
     }
 
@@ -532,88 +484,65 @@ mod tests {
     fn sanitize_clamps() {
         let s = Settings {
             replay_seconds: 5,
-            custom: Custom {
-                resolution: 100,
-                fps: 75,
-                bitrate_mbps: 9000,
-            },
+            resolution: 100,
+            fps: 75,
+            bitrate_mbps: 9000,
             ..Default::default()
         }
         .sanitized();
         assert_eq!(s.replay_seconds, 15);
+        assert_eq!((s.resolution, s.fps, s.bitrate_mbps), (360, 60, MAX_MBPS));
+        // 0 stays 0: it means "follow the recommendation", not a bitrate.
+        assert_eq!(Settings::default().sanitized().bitrate_mbps, 0);
+    }
+
+    #[test]
+    fn recommended_bitrate_follows_resolution_and_frame_rate() {
+        assert_eq!(recommended_mbps(2560, 1440, 60), 80);
+        assert_eq!(recommended_mbps(1920, 1080, 60), 45);
+        assert_eq!(recommended_mbps(1280, 720, 30), 10);
+        assert_eq!(recommended_mbps(854, 480, 30), 5);
+        assert_eq!(recommended_mbps(3840, 2160, 120), 360);
+        assert_eq!(recommended_mbps(7680, 4320, 120), MAX_MBPS);
+    }
+
+    #[test]
+    fn video_uses_the_recommendation_until_a_bitrate_is_set() {
+        let mut s = Settings::default();
+        let v = s.video(QHD);
+        assert_eq!((v.width, v.height, v.fps, v.mbps), (2560, 1440, 60, 80));
+        s.resolution = 1080;
+        assert_eq!(s.video(QHD).mbps, 45);
+        s.bitrate_mbps = 12;
+        let v = s.video(QHD);
         assert_eq!(
-            s.custom,
-            Custom {
-                resolution: 360,
-                fps: 60,
-                bitrate_mbps: 150
-            }
-        );
-    }
-
-    fn spec(quality: Quality, screen: (u32, u32)) -> (u32, u32) {
-        let v = quality.video(screen, &Custom::default());
-        assert_eq!(v.mbps, None);
-        (v.height, v.fps)
-    }
-
-    #[test]
-    fn presets_on_a_1440p_screen() {
-        assert_eq!(spec(Quality::Low, QHD), (720, 30));
-        assert_eq!(spec(Quality::Medium, QHD), (1080, 30));
-        assert_eq!(spec(Quality::High, QHD), (1080, 60));
-        assert_eq!(spec(Quality::Ultra, QHD), (1440, 60));
-    }
-
-    #[test]
-    fn presets_step_down_from_a_1080p_screen() {
-        let screen = (1920, 1080);
-        assert_eq!(spec(Quality::Low, screen), (480, 30));
-        assert_eq!(spec(Quality::Medium, screen), (720, 30));
-        assert_eq!(spec(Quality::High, screen), (1080, 60));
-        assert_eq!(spec(Quality::Ultra, screen), (1080, 60));
-    }
-
-    #[test]
-    fn presets_on_4k_and_tiny_screens() {
-        assert_eq!(spec(Quality::Low, (3840, 2160)).0, 1080);
-        assert_eq!(spec(Quality::High, (3840, 2160)).0, 1440);
-        assert_eq!(spec(Quality::Ultra, (3840, 2160)).0, 2160);
-        // Nothing on the ladder below 480 lines: every preset records at the screen's size.
-        assert_eq!(spec(Quality::Low, (640, 480)).0, 480);
-        // Only one step below 720 lines, so Low stops there.
-        assert_eq!(spec(Quality::Low, (1280, 720)).0, 480);
-        assert_eq!(spec(Quality::Medium, (1280, 720)).0, 480);
-    }
-
-    #[test]
-    fn ultra_follows_the_screen_more_closely() {
-        let custom = Custom::default();
-        assert_eq!(Quality::Ultra.video(QHD, &custom).qp, 14);
-        for q in [Quality::Low, Quality::Medium, Quality::High] {
-            assert_eq!(q.video(QHD, &custom).qp, 18);
-        }
-    }
-
-    #[test]
-    fn custom_is_used_as_given() {
-        let custom = Custom {
-            resolution: 720,
-            fps: 120,
-            bitrate_mbps: 12,
-        };
-        let v = Quality::Custom.video(QHD, &custom);
-        assert_eq!(
-            (v.width, v.height, v.fps, v.mbps),
-            (1280, 720, 120, Some(12))
+            (v.width, v.height, v.mbps, v.recommended),
+            (1920, 1080, 12, 45)
         );
         assert_eq!(
             v.rate(),
             RateControl::Quality {
-                qp: 18,
+                qp: 10,
                 max_bitrate: 12_000_000
             }
         );
+    }
+
+    #[test]
+    fn older_settings_files_carry_over() {
+        let load = |json: &str| -> Settings {
+            serde_json::from_value(migrate(serde_json::from_str(json).unwrap())).unwrap()
+        };
+        let s = load(
+            r#"{"quality": "custom", "custom": {"resolution": 720, "fps": 120, "bitrateMbps": 40}}"#,
+        );
+        assert_eq!((s.resolution, s.fps, s.bitrate_mbps), (720, 120, 40));
+        let s = load(
+            r#"{"quality": "medium", "custom": {"resolution": 720, "fps": 120, "bitrateMbps": 40}}"#,
+        );
+        assert_eq!((s.resolution, s.fps, s.bitrate_mbps), (0, 30, 0));
+        let s = load(r#"{"quality": "ultra"}"#);
+        assert_eq!((s.resolution, s.fps, s.bitrate_mbps), (0, 60, 0));
     }
 
     #[test]
@@ -622,12 +551,10 @@ mod tests {
         let mut b = a.clone();
         b.hotkeys.save_replay = "Ctrl+F1".into();
         b.output_dir = "D:/clips".into();
-        // Custom values don't matter while a preset is selected.
-        b.custom.bitrate_mbps = 80;
         // The replay length is applied to the running session.
         b.replay_seconds = 600;
         assert!(!a.capture_differs(&b));
-        b.quality = Quality::Custom;
+        b.bitrate_mbps = 80;
         assert!(a.capture_differs(&b));
     }
 }

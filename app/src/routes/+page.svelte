@@ -75,9 +75,6 @@
   );
   let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const qualityName = $derived(
-    app ? app.settings.quality[0].toUpperCase() + app.settings.quality.slice(1) : "",
-  );
   const sound = $derived.by(() => {
     if (!app) return "";
     const { systemAudio, microphone } = app.settings;
@@ -370,20 +367,6 @@
               onchange={(e) => change({ ...settings, microphone: e.currentTarget.checked })}
             />
           </label>
-          <label class="setting">
-            <span>Quality</span>
-            <select
-              value={settings.quality}
-              onchange={(e) => change({ ...settings, quality: e.currentTarget.value as Settings["quality"] })}
-            >
-              {#each ["low", "medium", "high", "ultra"] as const as choice}
-                {@const video = app.quality[choice]}
-                <option value={choice}>
-                  {choice[0].toUpperCase() + choice.slice(1)}, {video.height}p {video.fps} fps
-                </option>
-              {/each}
-            </select>
-          </label>
           <div class="setting">
             <span class="where">
               Output folder
@@ -504,7 +487,7 @@
             <div class="stack">
               <span>{status.source}</span>
               <small class="numeric" title={status.video.encoder.replace(/ MFT$/, "")}>
-                {status.video.width} × {status.video.height}, {status.video.fps} fps, {qualityName}
+                {status.video.width} × {status.video.height}, {status.video.fps} fps
               </small>
             </div>
           </div>
@@ -547,7 +530,7 @@
             <DriveIcon size={16} />
             <div class="stack">
               <span class="numeric">{fileSize(app.diskFree)} free</span>
-              {#if rate !== null}<small class="numeric">{qualityName}, {fileSize(rate * 60)}/min now</small>{/if}
+              {#if rate !== null}<small class="numeric">{fileSize(rate * 60)}/min now</small>{/if}
             </div>
           </div>
         {/if}
@@ -583,7 +566,7 @@
         {#if view === "clips"}
           <Clips {clips} folder={settings.outputDir} {shortcuts} />
         {:else if view === "capture"}
-          <Capture {settings} quality={app.quality} {rate} recording={status.recording} onchange={change} />
+          <Capture {settings} output={app.output} {rate} recording={status.recording} onchange={change} />
         {:else if view === "games" && settings.gameFeatures}
           <Games {settings} running={status.game} {played} onchange={change} />
         {:else}
