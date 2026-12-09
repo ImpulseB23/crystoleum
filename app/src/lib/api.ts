@@ -172,6 +172,14 @@ export interface Clip {
   modified: number;
   /** Its sound was muted when it was made and can be recovered until this time (seconds since 1970). */
   keptUntil: number | null;
+  /** What each of its sound tracks holds, if it was recorded with separate tracks. */
+  tracks: string[];
+}
+
+/** One sound track of a clip as a file of its own. */
+export interface TrackFile {
+  name: string;
+  path: string;
 }
 
 /** How long is left until `until`, as "23 h" or "40 min". */
@@ -297,6 +305,9 @@ export const trimClip = (path: string, start: number, end: number) =>
   invoke<string>("trim_clip", { path, start, end });
 /** Address the window can play a clip from. */
 export const clipUrl = (clip: Clip) => convertFileSrc(clip.path);
+export const clipTracks = (path: string) => invoke<TrackFile[]>("clip_tracks", { path });
+/** Saves a copy with the sound tracks mixed into one, each at its level (1 as recorded). */
+export const mixClip = (path: string, gains: number[]) => invoke<string>("mix_clip", { path, gains });
 export const onShareProgress = (handler: (fraction: number) => void) =>
   listen<number>("share-progress", (event) => handler(event.payload));
 export const clipSeconds = (path: string) => invoke<number>("clip_seconds", { path });

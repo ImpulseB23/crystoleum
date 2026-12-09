@@ -38,6 +38,8 @@ pub struct Clip {
     /// Its sound was muted when it was made and can still be recovered until this time, in
     /// seconds since the Unix epoch.
     kept_until: Option<u64>,
+    /// What each of its sound tracks holds, if it was recorded with separate tracks.
+    tracks: Vec<String>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -85,6 +87,7 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 favourite: false,
                 marks: Vec::new(),
                 kept_until: None,
+                tracks: Vec::new(),
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -94,13 +97,14 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
 
 #[tauri::command(async)]
 pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
-    let (dir, favourites, bookmarks, kept) = {
+    let (dir, favourites, bookmarks, kept, tracks) = {
         let settings = lock(&state.settings);
         (
             settings.output_dir.clone(),
             settings.favourites.clone(),
             settings.bookmarks.clone(),
             settings.kept_audio.clone(),
+            settings.tracks.clone(),
         )
     };
     let mut clips: Vec<Clip> = clips_in(&dir, None, false).collect();
@@ -116,6 +120,7 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
         clip.favourite = favourites.contains(&clip.path);
         clip.marks = bookmarks.get(&clip.path).cloned().unwrap_or_default();
         clip.kept_until = kept.get(&clip.path).map(|kept| kept.expires);
+        clip.tracks = tracks.get(&clip.path).cloned().unwrap_or_default();
     }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
     clips
@@ -397,6 +402,102 @@ fn carry_kept(state: &App, parts: &[Part], target: &Path) {
     });
 }
 
+/// One sound track of a clip, as a file the player can load by itself.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackFile {
+    name: String,
+    path: PathBuf,
+}
+
+/// Splits a clip's sound tracks into one file each, so the player can play them side by side
+/// at separate levels. The files live in the cache and are replaced when another clip is opened.
+#[tauri::command(async)]
+pub fn clip_tracks(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+) -> Result<Vec<TrackFile>, String> {
+    use std::hash::{Hash, Hasher};
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let count = crystoleum_engine::audio_tracks(&path).map_err(|e| e.message())?;
+    let named = lock(&state.settings)
+        .tracks
+        .get(&path)
+        .cloned()
+        .unwrap_or_default();
+    let name = |nth: usize| match named.get(nth).filter(|_| named.len() == count) {
+        Some(name) => name.clone(),
+        None if count == 1 => "Audio".to_string(),
+        None => format!("Track {}", nth + 1),
+    };
+
+    // A folder per version of the clip: editing or replacing the file gives it a new one.
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (&path, meta.len(), meta.modified().ok()).hash(&mut hasher);
+    let root = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("tracks");
+    let dir = root.join(format!("{:016x}", hasher.finish()));
+    if let Ok(others) = std::fs::read_dir(&root) {
+        for other in others.flatten().filter(|other| other.path() != dir) {
+            let _ = std::fs::remove_dir_all(other.path());
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _ = app.asset_protocol_scope().allow_directory(&dir, false);
+
+    (0..count)
+        .map(|nth| {
+            let file = dir.join(format!("{nth}.m4a"));
+            if !file.exists() {
+                // Written under another name first, so a half-written file is never loaded.
+                let part = dir.join(format!("{nth}.part"));
+                crystoleum_engine::copy_audio_track(&path, nth, &part).map_err(|e| e.message())?;
+                std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
+            }
+            Ok(TrackFile {
+                name: name(nth),
+                path: file,
+            })
+        })
+        .collect()
+}
+
+/// Saves a copy of a clip with its sound tracks mixed into one, each at the level given
+/// (1 as recorded, 0 left out). Returns its path.
+#[tauri::command(async)]
+pub fn mix_clip(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+    gains: Vec<f32>,
+) -> Result<PathBuf, String> {
+    if !is_clip(&state, &path) {
+        return Err("Not a clip".into());
+    }
+    let gains: Vec<f32> = gains.iter().map(|gain| gain.clamp(0.0, 2.0)).collect();
+    let sound = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join(format!("mix-{}.m4a", std::process::id()));
+    let target = beside(&path, "mix");
+    let mixed = crystoleum_engine::mix_audio(&path, &gains, &sound)
+        .and_then(|()| crystoleum_engine::replace_audio(&path, &sound, &target))
+        .map_err(|e| e.message());
+    let _ = std::fs::remove_file(&sound);
+    if mixed.is_err() {
+        let _ = std::fs::remove_file(&target);
+    }
+    mixed.map(|()| target)
+}
+
 /// A new file name next to `path`: its name with `what` in brackets, numbered if taken.
 fn beside(path: &Path, what: &str) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -528,6 +629,7 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     edit_notes(&state, |settings| {
         settings.favourites.remove(&path);
         settings.bookmarks.remove(&path);
+        settings.tracks.remove(&path);
         if let Some(kept) = settings.kept_audio.remove(&path) {
             let _ = std::fs::remove_file(kept.file);
         }
@@ -710,6 +812,9 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
         }
         if let Some(kept) = settings.kept_audio.remove(&path) {
             settings.kept_audio.insert(target.clone(), kept);
+        }
+        if let Some(tracks) = settings.tracks.remove(&path) {
+            settings.tracks.insert(target.clone(), tracks);
         }
     });
     Ok(target)

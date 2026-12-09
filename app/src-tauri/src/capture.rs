@@ -47,6 +47,8 @@ pub struct Capture {
     recording_since: Option<Instant>,
     /// Moments bookmarked in the recording in progress, in seconds from its start.
     marks: Vec<f64>,
+    /// What each sound track of the running session holds, when they're kept separate.
+    track_names: Vec<String>,
     /// When the game being captured closed. Its replay stays for a while so that the last
     /// moments can still be saved.
     closed: Option<Instant>,
@@ -123,6 +125,8 @@ pub struct Saved {
     /// The sound as it would have been without the desktop mute, if that was on during the
     /// clip and muted sound is being kept.
     pub kept: Option<PathBuf>,
+    /// What each of its sound tracks holds, if it has more than one.
+    pub tracks: Vec<String>,
 }
 
 /// What a periodic check did by itself, for the caller to show.
@@ -602,6 +606,7 @@ impl Capture {
             seconds: length.as_secs_f64(),
             marks: Vec::new(),
             kept: kept.filter(|_| has_kept),
+            tracks: self.track_names.clone(),
         })
     }
 
@@ -663,11 +668,13 @@ impl Capture {
                 self.stop();
             }
             let marks = std::mem::take(&mut self.marks);
+            let tracks = self.track_names.clone();
             return Ok(stopped.map(|(length, has_kept)| Saved {
                 path,
                 seconds: length.as_secs_f64(),
                 marks,
                 kept: kept.filter(|_| has_kept),
+                tracks,
             }));
         }
 
@@ -835,6 +842,11 @@ impl Capture {
                 chosen.map(|id| input(AudioSource::Microphone(Some(id)), settings.mic_volume)),
             );
         }
+        let track_names = if settings.separate_tracks && audio.len() > 1 {
+            track_names(&audio, &found.name)
+        } else {
+            Vec::new()
+        };
         // A setting carried over from another computer may name a codec this one can't encode.
         let codec = Some(settings.codec.engine())
             .filter(|codec| crystoleum_engine::codecs().contains(codec))
@@ -866,6 +878,7 @@ impl Capture {
         let limit = replay_disk_limit(&self.buffer_dir).map_err(failed)?;
         let session = Session::start(opts, replay, &self.buffer_dir, limit).map_err(failed)?;
         self.session = Some(session);
+        self.track_names = track_names;
         self.source = Some(found.name);
         self.target = Some(found.target);
         self.game = found.game;
@@ -913,4 +926,30 @@ fn output_path(
         n += 1;
     }
     Ok(path)
+}
+
+/// What to call each sound track: the desktop, a program by its name, or a microphone, numbered
+/// when there are several.
+fn track_names(inputs: &[AudioInput], window: &str) -> Vec<String> {
+    let mics = inputs
+        .iter()
+        .filter(|input| matches!(input.source, AudioSource::Microphone(_)))
+        .count();
+    let mut mic = 0;
+    inputs
+        .iter()
+        .map(|input| match &input.source {
+            AudioSource::System | AudioSource::AllExcept(_) => "Desktop".to_string(),
+            AudioSource::App(_) => window.to_string(),
+            AudioSource::Program(exe) => exe.strip_suffix(".exe").unwrap_or(exe).to_string(),
+            AudioSource::Microphone(_) => {
+                mic += 1;
+                if mics > 1 {
+                    format!("Microphone {mic}")
+                } else {
+                    "Microphone".to_string()
+                }
+            }
+        })
+        .collect()
 }

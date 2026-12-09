@@ -16,6 +16,7 @@
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
+  import MixerIcon from "@lucide/svelte/icons/sliders-horizontal";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import {
     clipUrl,
@@ -30,6 +31,7 @@
     type Clip,
   } from "./api";
   import { smooth } from "./smooth";
+  import Mixer from "./Mixer.svelte";
   import { kindOf, library, openShare, player } from "./clipStore.svelte";
 
   interface Props {
@@ -79,6 +81,12 @@
   let paused = $state(true);
   let volume = $state(1);
   let muted = $state(false);
+  let mixerOpen = $state(false);
+  /** The sound tracks are playing through the mixer, so the video's own sound stays off. */
+  let mixing = $state(false);
+  $effect(() => {
+    if (video) video.volume = volume;
+  });
   // The part to keep. It's the whole clip until a handle is moved.
   let start = $state(0);
   let end = $state(0);
@@ -320,8 +328,7 @@
     bind:duration
     bind:currentTime={time}
     bind:paused
-    bind:volume
-    bind:muted
+    muted={muted || mixing}
     onloadedmetadata={loaded}
     ontimeupdate={tick}
     onclick={toggle}
@@ -358,6 +365,16 @@
     <div class="playhead" style:left={percent(time)}></div>
   </div>
 
+  <Mixer
+    {clip}
+    {video}
+    {volume}
+    {muted}
+    open={mixerOpen}
+    bind:active={mixing}
+    onnote={(text, failed) => (note = { text, failed })}
+  />
+
   <div class="bar">
     <button class="icon play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>
       {#if paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
@@ -373,6 +390,15 @@
       {#if muted || volume === 0}<MutedIcon size={17} />{:else}<VolumeIcon size={17} />{/if}
     </button>
     <input class="volume" type="range" min="0" max="1" step="0.05" aria-label="Volume" bind:value={volume} />
+    <button
+      class="icon"
+      aria-label="Audio tracks"
+      title="Audio tracks"
+      aria-pressed={mixerOpen}
+      onclick={() => (mixerOpen = !mixerOpen)}
+    >
+      <MixerIcon size={17} />
+    </button>
 
     <span class="note" class:failed={note?.failed} role="status">
       {#if saving !== null}
@@ -616,8 +642,10 @@
     gap: 0.6rem;
   }
   .time {
+    flex: none;
     font-size: var(--step--1);
     color: var(--dim);
+    white-space: nowrap;
   }
   .volume {
     width: 5rem;

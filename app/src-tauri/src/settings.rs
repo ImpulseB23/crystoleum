@@ -49,6 +49,8 @@ pub struct Settings {
     pub favourites: BTreeSet<PathBuf>,
     /// Moments marked while recording, in seconds from the start of each recording.
     pub bookmarks: BTreeMap<PathBuf, Vec<f64>>,
+    /// What each sound track of a clip holds, for clips recorded with separate tracks.
+    pub tracks: BTreeMap<PathBuf, Vec<String>>,
     /// Show the small confirmation that appears on screen after an action.
     pub notifications: bool,
     /// Where on the screen it shows.
@@ -268,6 +270,7 @@ impl Default for Settings {
             game_rules: BTreeMap::new(),
             favourites: BTreeSet::new(),
             bookmarks: BTreeMap::new(),
+            tracks: BTreeMap::new(),
             notifications: true,
             notification_position: Corner::TopRight,
             game_features: true,
@@ -352,6 +355,7 @@ impl Settings {
             output_dir: default_output,
             favourites: self.favourites.clone(),
             bookmarks: self.bookmarks.clone(),
+            tracks: self.tracks.clone(),
             kept_audio: self.kept_audio.clone(),
             welcomed: self.welcomed,
             toured: self.toured,
