@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/ImpulseB23/crystoleum/compare/v0.6.0...v0.7.0) (2026-12-09)
+
+
+### Features
+
+* audio track lanes in the player with trimming and waveforms ([a876951](https://github.com/ImpulseB23/crystoleum/commit/a87695128ac850e1cdb0bcf10d57a312d5a853aa))
+
 ## [0.6.0](https://github.com/ImpulseB23/crystoleum/compare/v0.5.0...v0.6.0) (2026-12-09)
 
 
