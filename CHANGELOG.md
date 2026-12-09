@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/ImpulseB23/crystoleum/compare/v0.5.0...v0.6.0) (2026-12-09)
+
+
+### Features
+
+* audio mixer in the player, per-track levels and a mixed copy ([091fb60](https://github.com/ImpulseB23/crystoleum/commit/091fb601e7c7a98c6582ca57aa43b91d1e42d274))
+* **engine:** mix a clip's sound tracks down to one ([b062754](https://github.com/ImpulseB23/crystoleum/commit/b0627540c3b207ea545a2f4491a0d8e5d332a4db))
+
 ## [0.5.0](https://github.com/ImpulseB23/crystoleum/compare/v0.4.0...v0.5.0) (2026-12-09)
 
 
