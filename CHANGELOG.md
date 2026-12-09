@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/ImpulseB23/crystoleum/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* full colour detail recording in hevc ([f1d4b0d](https://github.com/ImpulseB23/crystoleum/commit/f1d4b0dc36d66bfc2afea8685c9b8e24b0264c15))
+* in-game overlay hook, first step ([ac83c9c](https://github.com/ImpulseB23/crystoleum/commit/ac83c9c574e0025d2e35cefd065df6112a42508e))
+* index at the front of shared copies ([d5dc11f](https://github.com/ImpulseB23/crystoleum/commit/d5dc11f18297698ccd90eb2bd634e78d4726e90d))
+* presets stop at 60 fps ([4aac5bb](https://github.com/ImpulseB23/crystoleum/commit/4aac5bba890039e2ec3d7ef71d4bb1b2137b1c80))
+* ultra records closer to the screen ([be50490](https://github.com/ImpulseB23/crystoleum/commit/be504901fda507cff2670caa1cfb89e9c76a8961))
+
+
+### Bug Fixes
+
+* capture freezing after a display change ([206f628](https://github.com/ImpulseB23/crystoleum/commit/206f628e8a5cce1d2d4a5661b7e9f47751aed501))
+
 ## [0.3.0](https://github.com/ImpulseB23/crystoleum/compare/v0.2.1...v0.3.0) (2026-12-08)
 
 
