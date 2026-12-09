@@ -156,6 +156,17 @@ const screens: Record<string, () => Promise<void>> = {
     await page.locator("article .frame").first().click();
     await page.locator(".player").waitFor();
   },
+  "player, audio tracks": async () => {
+    await clipsView("Large");
+    await page.locator("article .frame").first().click();
+    await page.locator(".player").waitFor();
+    // A screenshot has no sound, so the button is only there for a video.
+    const tracks = page.locator('.player button[aria-label="Audio tracks"]');
+    if (await tracks.count()) {
+      await tracks.click();
+      await page.locator(".lanes .wave, .lanes p").first().waitFor();
+    }
+  },
 };
 
 /** Puts the page back to plain Clips so one screen doesn't leak into the next. */

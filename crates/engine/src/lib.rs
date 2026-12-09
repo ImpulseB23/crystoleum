@@ -35,7 +35,7 @@ pub use encoder::{
     Codec, RateControl, codecs, encoder_inputs, encoder_settings, full_chroma_codecs,
     ten_bit_codecs,
 };
-pub use mixdown::{audio_tracks, mix_audio};
+pub use mixdown::{TrackMix, audio_tracks, mix_audio, waveform};
 pub use pipeline::output_size;
 pub use poster::{Candidate, poster};
 pub use preview::Preview;

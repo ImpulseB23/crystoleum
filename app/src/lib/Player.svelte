@@ -370,6 +370,8 @@
     {video}
     {volume}
     {muted}
+    {duration}
+    {time}
     open={mixerOpen}
     bind:active={mixing}
     onnote={(text, failed) => (note = { text, failed })}
@@ -410,18 +412,31 @@
       {/if}
     </span>
 
-    <button class="action" disabled={!trimmed || saving !== null} title="Keep the selection" onclick={() => save(false)}>
-      <TrimIcon size={16} />Trim
+    <button
+      class="action"
+      disabled={!trimmed || saving !== null}
+      aria-label="Trim"
+      title="Keep the selection"
+      onclick={() => save(false)}
+    >
+      <TrimIcon size={16} /><span class="label">Trim</span>
     </button>
-    <button class="action" disabled={!trimmed || saving !== null} title="Remove the selection" onclick={() => save(true)}>
-      <CutIcon size={16} />Cut
+    <button
+      class="action"
+      disabled={!trimmed || saving !== null}
+      aria-label="Cut"
+      title="Remove the selection"
+      onclick={() => save(true)}
+    >
+      <CutIcon size={16} /><span class="label">Cut</span>
     </button>
     <button
       class="action primary"
       disabled={saving !== null || !duration}
+      aria-label="Share"
       onclick={() => openShare(clip, trimmed ? [start, end] : null)}
     >
-      <ShareIcon size={16} />Share
+      <ShareIcon size={16} /><span class="label">Share</span>
     </button>
   </div>
   {/if}
@@ -640,6 +655,22 @@
     display: flex;
     align-items: center;
     gap: 0.6rem;
+    container-type: inline-size;
+  }
+  /* A narrow player keeps every control on one line: the volume slider goes, then the labels. */
+  @container (max-width: 640px) {
+    .volume {
+      display: none;
+    }
+  }
+  @container (max-width: 520px) {
+    .action .label {
+      display: none;
+    }
+  }
+  /* In full screen only the picture and the transport show. */
+  .player.full :global(.lanes) {
+    display: none;
   }
   .time {
     flex: none;

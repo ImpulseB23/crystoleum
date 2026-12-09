@@ -180,6 +180,15 @@ export interface Clip {
 export interface TrackFile {
   name: string;
   path: string;
+  /** Its loudest moments from start to end, 0 to 1. */
+  peaks: number[];
+}
+
+/** How one sound track goes into a mixed copy: its level (1 as recorded) and the part heard, in seconds. */
+export interface TrackEdit {
+  gain: number;
+  start: number;
+  end: number;
 }
 
 /** How long is left until `until`, as "23 h" or "40 min". */
@@ -306,8 +315,8 @@ export const trimClip = (path: string, start: number, end: number) =>
 /** Address the window can play a clip from. */
 export const clipUrl = (clip: Clip) => convertFileSrc(clip.path);
 export const clipTracks = (path: string) => invoke<TrackFile[]>("clip_tracks", { path });
-/** Saves a copy with the sound tracks mixed into one, each at its level (1 as recorded). */
-export const mixClip = (path: string, gains: number[]) => invoke<string>("mix_clip", { path, gains });
+/** Saves a copy with the sound tracks mixed into one, each at its level and cut to its part. */
+export const mixClip = (path: string, tracks: TrackEdit[]) => invoke<string>("mix_clip", { path, tracks });
 export const onShareProgress = (handler: (fraction: number) => void) =>
   listen<number>("share-progress", (event) => handler(event.payload));
 export const clipSeconds = (path: string) => invoke<number>("clip_seconds", { path });

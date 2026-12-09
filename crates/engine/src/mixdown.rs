@@ -2,14 +2,16 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
+use std::time::Duration;
 
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::MediaFoundation::{
     IMFMediaType, IMFSample, IMFSourceReader, MF_MT_AUDIO_BITS_PER_SAMPLE,
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READERF_ENDOFSTREAM, MF_TRANSCODE_CONTAINERTYPE,
-    MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType, MFCreateSinkWriterFromURL,
-    MFMediaType_Audio, MFTranscodeContainerType_MPEG4,
+    MF_PD_DURATION, MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READER_MEDIASOURCE,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_TRANSCODE_CONTAINERTYPE, MFAudioFormat_PCM,
+    MFCreateAttributes, MFCreateMediaType, MFCreateSinkWriterFromURL, MFMediaType_Audio,
+    MFTranscodeContainerType_MPEG4,
 };
 use windows::core::{Error, HSTRING, Result};
 
@@ -19,6 +21,17 @@ use crate::share::{AUDIO_BPS, add_audio, audio_streams, open};
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
 /// Frames mixed and handed to the encoder at a time.
 const BLOCK: usize = 4096;
+/// How long a track takes to come in or go out at the ends of its part, so a cut doesn't click.
+const RAMP: Duration = Duration::from_millis(5);
+
+/// How one track goes into the mix.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackMix {
+    /// 1.0 leaves the track as recorded, 0.0 leaves it out.
+    pub gain: f32,
+    /// The part of the track that's heard, from the start of the file. `None` is all of it.
+    pub range: Option<(Duration, Duration)>,
+}
 
 /// How many sound tracks `src` has.
 pub fn audio_tracks(src: &Path) -> Result<usize> {
@@ -32,6 +45,8 @@ struct Input {
     reader: IMFSourceReader,
     index: u32,
     gain: f32,
+    /// The frames between which the track is heard.
+    heard: (i64, i64),
     queue: VecDeque<i16>,
     done: bool,
 }
@@ -106,15 +121,15 @@ unsafe fn decode(src: &Path, nth: usize) -> Result<(IMFSourceReader, u32, IMFMed
 }
 
 /// Mixes the sound tracks of `src` into one and writes it to `dst` as a sound-only file.
-/// `gains` has a level for each track in order, 1.0 leaving it as recorded and 0.0 leaving it
-/// out; tracks past its end are left out too. The sum is clipped, not scaled down, so one
-/// track on its own comes out exactly as loud as it went in.
-pub fn mix_audio(src: &Path, gains: &[f32], dst: &Path) -> Result<()> {
+/// `tracks` says how each track goes in, in order; tracks past its end are left out. The sum is
+/// clipped, not scaled down, so one track on its own comes out exactly as loud as it went in.
+pub fn mix_audio(src: &Path, tracks: &[TrackMix], dst: &Path) -> Result<()> {
     let _runtime = Runtime::start()?;
     unsafe {
         let mut inputs = Vec::new();
         let mut shape: Option<(IMFMediaType, u32, u32)> = None;
-        for (nth, &gain) in gains.iter().enumerate() {
+        for (nth, track) in tracks.iter().enumerate() {
+            let gain = track.gain;
             if gain <= 0.0 {
                 continue;
             }
@@ -128,10 +143,14 @@ pub fn mix_audio(src: &Path, gains: &[f32], dst: &Path) -> Result<()> {
                 }
                 Some(_) => {}
             }
+            let frames = |time: Duration| (time.as_secs_f64() * rate as f64).round() as i64;
             inputs.push(Input {
                 reader,
                 index,
                 gain,
+                heard: track
+                    .range
+                    .map_or((0, i64::MAX), |(from, to)| (frames(from), frames(to))),
                 queue: VecDeque::new(),
                 done: false,
             });
@@ -151,6 +170,7 @@ pub fn mix_audio(src: &Path, gains: &[f32], dst: &Path) -> Result<()> {
         writer.BeginWriting()?;
 
         let ticks = |frames: i64| (frames as i128 * 10_000_000 / rate as i128) as i64;
+        let ramp = (RAMP.as_secs_f64() * rate as f64) as f32;
         let mut cursor = 0i64;
         loop {
             for input in &mut inputs {
@@ -168,8 +188,14 @@ pub fn mix_audio(src: &Path, gains: &[f32], dst: &Path) -> Result<()> {
             let mut sum = vec![0f32; frames * channels];
             for input in &mut inputs {
                 let take = sum.len().min(input.queue.len());
-                for (total, sample) in sum.iter_mut().zip(input.queue.drain(..take)) {
-                    *total += sample as f32 * input.gain;
+                let (from, to) = input.heard;
+                for (i, (total, sample)) in
+                    sum.iter_mut().zip(input.queue.drain(..take)).enumerate()
+                {
+                    let frame = cursor + (i / channels) as i64;
+                    // Up from nothing at the start of the part and down to nothing at its end.
+                    let edge = ((frame - from) as f32 / ramp).min((to - frame) as f32 / ramp);
+                    *total += sample as f32 * input.gain * edge.clamp(0.0, 1.0);
                 }
             }
             let bytes: Vec<u8> = sum
@@ -185,5 +211,59 @@ pub fn mix_audio(src: &Path, gains: &[f32], dst: &Path) -> Result<()> {
             cursor += frames as i64;
         }
         writer.Finalize()
+    }
+}
+
+/// The loudest moment of each of `buckets` equal stretches of track `nth`, from 0 to 1, for
+/// drawing its waveform.
+pub fn waveform(src: &Path, nth: usize, buckets: usize) -> Result<Vec<f32>> {
+    let _runtime = Runtime::start()?;
+    unsafe {
+        let (reader, index, format) = decode(src, nth)?;
+        let rate = format.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)? as f64;
+        let channels = format.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as usize;
+        let whole = reader
+            .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
+        let seconds = u64::try_from(&whole)? as f64 / 10_000_000.0;
+        let mut peaks = vec![0f32; buckets];
+        if buckets == 0 || seconds <= 0.0 {
+            return Ok(peaks);
+        }
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            reader.ReadSample(
+                index,
+                0,
+                None,
+                Some(&mut flags),
+                Some(&mut time),
+                Some(&mut sample),
+            )?;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                break;
+            }
+            let Some(sample): Option<IMFSample> = sample else {
+                continue;
+            };
+            let buffer = sample.ConvertToContiguousBuffer()?;
+            let mut data = std::ptr::null_mut();
+            let mut len = 0;
+            buffer.Lock(&mut data, None, Some(&mut len))?;
+            let bytes = std::slice::from_raw_parts(data, len as usize);
+            let start = time as f64 / 10_000_000.0;
+            for (frame, values) in bytes.as_chunks::<2>().0.chunks(channels).enumerate() {
+                let at = (start + frame as f64 / rate) / seconds * buckets as f64;
+                let peak = values
+                    .iter()
+                    .map(|pair| i16::from_le_bytes(*pair).unsigned_abs())
+                    .max()
+                    .unwrap_or(0) as f32
+                    / 32768.0;
+                let bucket = &mut peaks[(at as usize).min(buckets - 1)];
+                *bucket = bucket.max(peak);
+            }
+            buffer.Unlock()?;
+        }
+        Ok(peaks)
     }
 }

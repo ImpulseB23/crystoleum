@@ -408,6 +408,18 @@ fn carry_kept(state: &App, parts: &[Part], target: &Path) {
 pub struct TrackFile {
     name: String,
     path: PathBuf,
+    /// Its loudest moments from start to end, 0 to 1, for drawing the waveform.
+    peaks: Vec<f32>,
+}
+
+/// How one sound track goes into a mixed copy.
+#[derive(Deserialize)]
+pub struct TrackEdit {
+    /// 1 is as recorded, 0 leaves the track out.
+    gain: f32,
+    /// The part that's heard, in seconds.
+    start: f64,
+    end: f64,
 }
 
 /// Splits a clip's sound tracks into one file each, so the player can play them side by side
@@ -461,34 +473,43 @@ pub fn clip_tracks(
                 crystoleum_engine::copy_audio_track(&path, nth, &part).map_err(|e| e.message())?;
                 std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
             }
+            let peaks = crystoleum_engine::waveform(&path, nth, 600).map_err(|e| e.message())?;
             Ok(TrackFile {
                 name: name(nth),
                 path: file,
+                peaks,
             })
         })
         .collect()
 }
 
-/// Saves a copy of a clip with its sound tracks mixed into one, each at the level given
-/// (1 as recorded, 0 left out). Returns its path.
+/// Saves a copy of a clip with its sound tracks mixed into one, each at its level and cut to
+/// its part. Returns its path.
 #[tauri::command(async)]
 pub fn mix_clip(
     app: AppHandle,
     state: State<'_, App>,
     path: PathBuf,
-    gains: Vec<f32>,
+    tracks: Vec<TrackEdit>,
 ) -> Result<PathBuf, String> {
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    let gains: Vec<f32> = gains.iter().map(|gain| gain.clamp(0.0, 2.0)).collect();
+    let seconds = |value: f64| Duration::from_secs_f64(value.clamp(0.0, 86_400.0));
+    let tracks: Vec<_> = tracks
+        .iter()
+        .map(|track| crystoleum_engine::TrackMix {
+            gain: track.gain.clamp(0.0, 2.0),
+            range: Some((seconds(track.start), seconds(track.end.max(track.start)))),
+        })
+        .collect();
     let sound = app
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join(format!("mix-{}.m4a", std::process::id()));
     let target = beside(&path, "mix");
-    let mixed = crystoleum_engine::mix_audio(&path, &gains, &sound)
+    let mixed = crystoleum_engine::mix_audio(&path, &tracks, &sound)
         .and_then(|()| crystoleum_engine::replace_audio(&path, &sound, &target))
         .map_err(|e| e.message());
     let _ = std::fs::remove_file(&sound);
