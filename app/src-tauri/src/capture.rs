@@ -392,6 +392,9 @@ impl Capture {
             // A source that went away (the displays were rearranged) is no fault: with no error
             // set, capture starts again on the next tick.
             let lost = ended.as_ref().is_some_and(crystoleum_engine::source_lost);
+            if let Some(e) = &ended {
+                log::warn!("capture ended: {}", e.message());
+            }
             self.error = ended.filter(|_| !lost).map(|e| e.message());
             return Tick {
                 changed: true,
@@ -803,7 +806,10 @@ impl Capture {
                 (self.waiting, self.error) = (None, None);
             }
             Err(StartError::Waiting(missing)) => self.waiting = Some(missing),
-            Err(StartError::Failed(message)) => self.error = Some(message),
+            Err(StartError::Failed(message)) => {
+                log::error!("replay didn't start: {message}");
+                self.error = Some(message);
+            }
         }
     }
 
@@ -877,10 +883,19 @@ impl Capture {
             desktop_muted: self.desktop_muted.clone(),
             levels: self.levels.clone(),
         };
+        let sources = opts.audio.len();
         let failed = |e: windows::core::Error| StartError::Failed(e.message());
         std::fs::create_dir_all(&self.buffer_dir).map_err(|e| failed(e.into()))?;
         let limit = replay_disk_limit(&self.buffer_dir).map_err(failed)?;
         let session = Session::start(opts, replay, &self.buffer_dir, limit).map_err(failed)?;
+        log::info!(
+            "capturing {} at {}x{} {} fps, {codec:?}, {:?}, {sources} audio sources",
+            found.name,
+            video.width,
+            video.height,
+            video.fps,
+            video.rate(),
+        );
         self.session = Some(session);
         self.track_names = track_names;
         self.source = Some(found.name);

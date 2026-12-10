@@ -229,6 +229,7 @@ export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
 export const openFolder = () => invoke<void>("open_folder");
+export const openLogs = () => invoke<void>("open_logs");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 /** Programs that have played sound, for choosing which ones to record. */

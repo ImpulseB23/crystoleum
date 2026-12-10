@@ -238,6 +238,16 @@ impl Level {
     }
 }
 
+/// Logs a clip edit that went wrong and gives the message to show.
+fn failed(what: &str, clip: &Path, e: windows::core::Error) -> String {
+    log::warn!(
+        "{what} failed on {}: {}",
+        clip.file_name().unwrap_or_default().to_string_lossy(),
+        e.message()
+    );
+    e.message()
+}
+
 /// `codec` is what the copy is encoded with; `None` keeps the clip's own. `one_track` mixes the
 /// sound tracks into one, for copies that leave the app.
 fn share_options(
@@ -326,7 +336,7 @@ pub fn export_clip(
         &share_options(level, range, Some(codec.engine()), true),
         progress(&app),
     )
-    .map_err(|e| e.message())?;
+    .map_err(|e| failed("export", &path, e))?;
     Ok(Shared {
         path: target,
         bytes,
@@ -360,7 +370,8 @@ pub fn trim_clip(
     }
     let target = beside(&path, "trimmed");
     let options = share_options(Level::Original, Some((start, end)), None, false);
-    crystoleum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
+    crystoleum_engine::share(&path, &target, &options, progress(&app))
+        .map_err(|e| failed("trim", &path, e))?;
     let kept = Part {
         src: path,
         range: options.range,
@@ -529,7 +540,7 @@ pub fn mix_clip(
     let target = beside(&path, "mix");
     let mixed = crystoleum_engine::mix_audio(&path, &tracks, None, &sound)
         .and_then(|()| crystoleum_engine::replace_audio(&path, &sound, &target))
-        .map_err(|e| e.message());
+        .map_err(|e| failed("mix", &path, e));
     let _ = std::fs::remove_file(&sound);
     if mixed.is_err() {
         let _ = std::fs::remove_file(&target);
@@ -577,7 +588,7 @@ pub fn cut_clip(
     let target = beside(&path, "cut");
     crystoleum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
         let _ = std::fs::remove_file(&target);
-        e.message()
+        failed("join", &parts[0].src, e)
     })?;
     carry_names(&state, &parts[0].src, &target);
     carry_kept(&state, &parts, &target);
@@ -604,7 +615,7 @@ pub fn join_clips(
     let target = beside(&paths[0], "joined");
     crystoleum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
         let _ = std::fs::remove_file(&target);
-        e.message()
+        failed("join", &parts[0].src, e)
     })?;
     carry_names(&state, &parts[0].src, &target);
     carry_kept(&state, &parts, &target);
@@ -752,8 +763,8 @@ pub fn compress_clip(
     }
     // Not an .mp4 until it's whole, so a half-written file never shows up as a clip.
     let part = path.with_extension("mp4.part");
-    let written =
-        crystoleum_engine::share(&path, &part, &options, progress(&app)).map_err(|e| e.message());
+    let written = crystoleum_engine::share(&path, &part, &options, progress(&app))
+        .map_err(|e| failed("compress", &path, e));
     let bytes = match written {
         Ok((_, bytes)) if bytes < before => bytes,
         Ok(_) => {

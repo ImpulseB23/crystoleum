@@ -41,6 +41,7 @@ windows = { version = "0.101", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+log = "0.4"
 
 [dev-dependencies]
 windows = { version = "0.101", features = [

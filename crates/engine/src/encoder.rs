@@ -223,8 +223,18 @@ impl Encoder {
                 continue;
             }
             match Self::open(&activate, gpu, cfg) {
-                Ok(enc) => return Ok(enc),
+                Ok(enc) => {
+                    log::info!(
+                        "encoding with {}",
+                        friendly_name(&activate).unwrap_or_default()
+                    );
+                    return Ok(enc);
+                }
                 Err(e) => {
+                    log::warn!(
+                        "{} didn't open: {e}",
+                        friendly_name(&activate).unwrap_or_default()
+                    );
                     let _ = unsafe { activate.ShutdownObject() };
                     last_err = Some(e);
                 }

@@ -57,3 +57,5 @@ windows = { version = "0.101", features = [
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
 tauri-plugin-process = "2"
+tauri-plugin-log = "2"
+log = "0.4"

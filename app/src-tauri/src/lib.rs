@@ -23,6 +23,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
 
 use capture::{Capture, Saved, Status, Tick};
 use settings::{Settings, Video};
@@ -48,7 +49,7 @@ pub(crate) struct App {
     toast: Option<Toast>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum Action {
     SaveReplay,
@@ -264,6 +265,9 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
         clips::enforce_limit(&settings);
     }
     notify(app);
+    if let Err(e) = &result {
+        log::warn!("{action:?} failed: {e}");
+    }
     match result {
         Ok((title, detail, tone, saved)) => {
             toast(app, &title, &detail, tone);
@@ -348,6 +352,7 @@ fn register_hotkeys(app: &AppHandle) {
             Err(e) if e.to_lowercase().contains("already registered") => "In use by another app",
             Err(_) => "Not a usable shortcut",
         };
+        log::warn!("hotkey {keys} for {action:?}: {message}");
         errors.push(HotkeyError {
             action,
             keys,
@@ -441,6 +446,16 @@ fn open_main(app: AppHandle, state: State<'_, App>, clip: Option<PathBuf>) {
     if wanted {
         let _ = app.emit("open-clip", ());
     }
+}
+
+/// Opens the folder with the log file, for sending it along with a problem.
+#[tauri::command]
+fn open_logs(app: AppHandle) -> Result<(), String> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -777,6 +792,7 @@ fn report(app: &AppHandle, tick: Tick) {
         let _ = app.emit("saved", saved);
     }
     if let Some(message) = tick.failed {
+        log::warn!("{message}");
         toast(app, &message, "", Tone::Failure);
         let _ = app.emit("failed", &message);
     }
@@ -816,6 +832,12 @@ fn watch_source(app: AppHandle) {
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    log::info!(
+        "crystoleum {} on {}, encoders {:?}",
+        app.package_info().version,
+        windows_version(),
+        crystoleum_engine::codecs()
+    );
     let handle = app.handle().clone();
     let settings_path = app.path().app_config_dir()?.join("settings.json");
     let settings = Settings::load(&settings_path, app.path().video_dir()?.join("Crystoleum"));
@@ -902,8 +924,49 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Name, release and build of Windows, as Settings > System > About shows them.
+fn windows_version() -> String {
+    let Ok(key) =
+        windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+    else {
+        return "unknown Windows".into();
+    };
+    let value = |name| key.get_string(name).unwrap_or_default();
+    format!(
+        "{} {} build {}",
+        value("ProductName"),
+        value("DisplayVersion"),
+        value("CurrentBuild")
+    )
+}
+
+/// Writes panics to the log before the default handler runs, so a crash on someone else's PC
+/// leaves its reason behind.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("{info}");
+        default(info);
+    }));
+}
+
 pub fn run() {
+    log_panics();
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(
+                    tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("crystoleum".into()),
+                    },
+                ))
+                .level(log::LevelFilter::Info)
+                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                .max_file_size(2_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
+                .build(),
+        )
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // A second launch either carries an action for the running app or just opens it.
             match cli_action(&args) {
@@ -958,6 +1021,7 @@ pub fn run() {
             clips::open_clip,
             clips::reveal_clip,
             clips::open_folder,
+            open_logs,
             clips::delete_clip,
             clips::clip_tracks,
             clips::mix_clip,

@@ -399,12 +399,16 @@ impl Input {
                 // Unplugged or the default device changed: carry on with silence and keep
                 // trying to reopen whatever the default is now.
                 if let Err(e) = read {
+                    log::warn!("{} lost: {}", self.source.name(), e.message());
                     self.device = Err(e);
                     self.last_open = Instant::now();
                 }
             }
             Err(_) if self.last_open.elapsed() >= REOPEN => {
                 self.device = Device::open(&self.source);
+                if self.device.is_ok() {
+                    log::info!("{} back", self.source.name());
+                }
                 self.last_open = Instant::now();
             }
             Err(_) => {}

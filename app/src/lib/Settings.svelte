@@ -5,7 +5,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
   import { checkForUpdate, installUpdate, updates } from "./updates.svelte";
-  import type { Action, HotkeyError, Settings } from "./api";
+  import { openLogs, type Action, type HotkeyError, type Settings } from "./api";
 
   interface Props {
     settings: Settings;
@@ -178,6 +178,10 @@
     <div class="row">
       <span>Tour</span>
       <button class="plain" onclick={() => onchange({ ...settings, toured: false })}>Show</button>
+    </div>
+    <div class="row">
+      <span>Logs</span>
+      <button class="plain" onclick={() => openLogs()}>Show</button>
     </div>
     <div class="row">
       <span>License</span>
