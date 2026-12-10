@@ -238,9 +238,16 @@ impl Level {
     }
 }
 
-/// `codec` is what the copy is encoded with; `None` keeps the clip's own.
-fn share_options(level: Level, range: Option<(f64, f64)>, codec: Option<Codec>) -> ShareOptions {
+/// `codec` is what the copy is encoded with; `None` keeps the clip's own. `one_track` mixes the
+/// sound tracks into one, for copies that leave the app.
+fn share_options(
+    level: Level,
+    range: Option<(f64, f64)>,
+    codec: Option<Codec>,
+    one_track: bool,
+) -> ShareOptions {
     ShareOptions {
+        one_track,
         compression: match level {
             Level::Original => Compression::Original,
             Level::High => Compression::High,
@@ -266,7 +273,7 @@ pub fn share_plan(
     range: Option<(f64, f64)>,
     codec: crate::settings::Codec,
 ) -> Result<ShareInfo, String> {
-    let options = share_options(level, range, Some(codec.engine()));
+    let options = share_options(level, range, Some(codec.engine()), true);
     let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
@@ -316,7 +323,7 @@ pub fn export_clip(
     let (_, bytes) = crystoleum_engine::share(
         &path,
         &target,
-        &share_options(level, range, Some(codec.engine())),
+        &share_options(level, range, Some(codec.engine()), true),
         progress(&app),
     )
     .map_err(|e| e.message())?;
@@ -352,14 +359,25 @@ pub fn trim_clip(
         return Err("Not a clip".into());
     }
     let target = beside(&path, "trimmed");
-    let options = share_options(Level::Original, Some((start, end)), None);
+    let options = share_options(Level::Original, Some((start, end)), None, false);
     crystoleum_engine::share(&path, &target, &options, progress(&app)).map_err(|e| e.message())?;
     let kept = Part {
         src: path,
         range: options.range,
     };
+    carry_names(&state, &kept.src, &target);
     carry_kept(&state, &[kept], &target);
     Ok(target)
+}
+
+/// Gives a clip made from others the names of the first one's sound tracks, which it has too.
+fn carry_names(state: &App, source: &Path, target: &Path) {
+    let Some(names) = lock(&state.settings).tracks.get(source).cloned() else {
+        return;
+    };
+    edit_notes(state, |settings| {
+        settings.tracks.insert(target.to_path_buf(), names);
+    });
 }
 
 /// Gives a clip made from parts of others the muted sound kept for those parts, cut and joined
@@ -509,7 +527,7 @@ pub fn mix_clip(
         .map_err(|e| e.to_string())?
         .join(format!("mix-{}.m4a", std::process::id()));
     let target = beside(&path, "mix");
-    let mixed = crystoleum_engine::mix_audio(&path, &tracks, &sound)
+    let mixed = crystoleum_engine::mix_audio(&path, &tracks, None, &sound)
         .and_then(|()| crystoleum_engine::replace_audio(&path, &sound, &target))
         .map_err(|e| e.message());
     let _ = std::fs::remove_file(&sound);
@@ -561,6 +579,7 @@ pub fn cut_clip(
         let _ = std::fs::remove_file(&target);
         e.message()
     })?;
+    carry_names(&state, &parts[0].src, &target);
     carry_kept(&state, &parts, &target);
     Ok(target)
 }
@@ -587,6 +606,7 @@ pub fn join_clips(
         let _ = std::fs::remove_file(&target);
         e.message()
     })?;
+    carry_names(&state, &parts[0].src, &target);
     carry_kept(&state, &parts, &target);
     Ok(target)
 }
@@ -724,7 +744,7 @@ pub fn compress_clip(
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    let options = share_options(level, None, Some(codec.engine()));
+    let options = share_options(level, None, Some(codec.engine()), false);
     let before = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
     let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     if plan.copy || plan.bytes >= before {

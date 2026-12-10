@@ -26,6 +26,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::core::{Error, GUID, HSTRING, Result};
 
 use crate::faststart;
+use crate::mixdown::{TrackMix, mix_audio};
 
 use crate::Runtime;
 use crate::d3d::Gpu;
@@ -67,6 +68,8 @@ pub struct ShareOptions {
     pub range: Option<(Duration, Duration)>,
     /// The codec to encode the copy with, or `None` for the one the clip was recorded in.
     pub codec: Option<Codec>,
+    /// Mix every sound track into one, for players that only play the first.
+    pub one_track: bool,
 }
 
 /// What the shared copy will be.
@@ -96,7 +99,7 @@ struct Source {
     fps: u32,
     seconds: f64,
     bytes: u64,
-    has_audio: bool,
+    tracks: usize,
     ten_bit: bool,
 }
 
@@ -118,7 +121,39 @@ pub fn share(
     let _runtime = Runtime::start()?;
     let source = probe(&open(src, None)?.0, src)?;
     let plan = plan(&source, opts)?;
-    if plan.copy {
+    if opts.one_track && source.tracks > 1 {
+        let scratch = Scratch(vec![
+            dst.with_extension("picture.tmp"),
+            dst.with_extension("sound.tmp"),
+        ]);
+        let (picture, sound) = (&scratch.0[0], &scratch.0[1]);
+        let video = if plan.copy {
+            src
+        } else {
+            let alone = Stretch {
+                src,
+                start: plan.start,
+                seconds: plan.seconds,
+                tracks: 0,
+            };
+            transcode(&[alone], picture, &plan, &mut progress)?;
+            picture.as_path()
+        };
+        let all = vec![
+            TrackMix {
+                gain: 1.0,
+                range: None
+            };
+            source.tracks
+        ];
+        let window = (
+            Duration::from_secs_f64(plan.start),
+            Duration::from_secs_f64(plan.start + plan.seconds),
+        );
+        mix_audio(src, &all, Some(window), sound)?;
+        crate::remux::replace_audio(video, sound, dst)?;
+        index_first(dst)?;
+    } else if plan.copy {
         let copied = faststart::copy(src, dst).and_then(|moved| match moved {
             true => Ok(()),
             false => std::fs::copy(src, dst).map(drop),
@@ -129,7 +164,7 @@ pub fn share(
             src,
             start: plan.start,
             seconds: plan.seconds,
-            has_audio: source.has_audio,
+            tracks: source.tracks,
         };
         transcode(&[whole], dst, &plan, &mut progress)?;
         index_first(dst)?;
@@ -167,9 +202,15 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
 
     let codec = opts.codec.or(source.codec).unwrap_or(Codec::H264);
     let same_codec = source.codec == Some(codec);
-    let audio_bps = if source.has_audio { AUDIO_BPS } else { 0 };
-    let original_bps =
-        (source.bytes as f64 * 8.0 / source.seconds - audio_bps as f64).max(100_000.0);
+    let audio_bps = if source.tracks > 0 { AUDIO_BPS } else { 0 };
+    let kept = if opts.one_track {
+        source.tracks.min(1)
+    } else {
+        source.tracks
+    };
+    let original_bps = (source.bytes as f64 * 8.0 / source.seconds
+        - audio_bps as f64 * source.tracks as f64)
+        .max(100_000.0);
     // A more efficient codec is given less to spend for the same picture, and a less efficient
     // one more. Never beyond what the original spent, scaled the same way: that would only make
     // the file bigger without showing anything the original doesn't have.
@@ -193,7 +234,7 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
         bytes: if copy {
             source.bytes
         } else {
-            ((video_bps + audio_bps as f64) * seconds / 8.0) as u64
+            ((video_bps + audio_bps as f64 * kept as f64) * seconds / 8.0) as u64
         },
         copy,
         ten_bit: source.ten_bit && codec.has_ten_bit(),
@@ -217,18 +258,28 @@ pub(crate) fn open(path: &Path, gpu: Option<&Gpu>) -> Result<(IMFSourceReader, I
     }
 }
 
-/// Index of the first stream of each kind: (video, audio).
-fn streams(reader: &IMFSourceReader) -> Result<(u32, Option<u32>)> {
-    let video = (0..)
+/// Index of the video stream.
+fn video_stream(reader: &IMFSourceReader) -> Result<u32> {
+    (0..)
         .map_while(|index| unsafe { reader.GetNativeMediaType(index, 0).ok().map(|t| (index, t)) })
         .find(|(_, native)| unsafe { native.GetGUID(&MF_MT_MAJOR_TYPE) } == Ok(MFMediaType_Video))
         .map(|(index, _)| index)
-        .ok_or_else(|| Error::new(E_FAIL, "the file has no video"))?;
-    Ok((video, audio_streams(reader).first().copied()))
+        .ok_or_else(|| Error::new(E_FAIL, "the file has no video"))
+}
+
+/// Files written on the way to the one asked for, removed however that goes.
+struct Scratch(Vec<std::path::PathBuf>);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
-    let (video, audio) = streams(reader)?;
+    let video = video_stream(reader)?;
     unsafe {
         let native = reader.GetNativeMediaType(video, 0)?;
         let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
@@ -249,7 +300,7 @@ fn probe(reader: &IMFSourceReader, path: &Path) -> Result<Source> {
             bytes: std::fs::metadata(path)
                 .map_err(|e| Error::new(E_FAIL, e.to_string()))?
                 .len(),
-            has_audio: audio.is_some(),
+            tracks: audio_streams(reader).len(),
             ten_bit: ten_bit(&native),
         })
     }
@@ -292,20 +343,21 @@ fn av1_high_bitdepth(description: &[u8]) -> bool {
         .is_some_and(|flags| flags & 0x40 != 0)
 }
 
-/// A stretch of a file to transcode: where it starts and how long it is, in seconds.
+/// A stretch of a file to transcode: where it starts and how long it is, in seconds, and how
+/// many of its sound tracks to take.
 struct Stretch<'a> {
     src: &'a Path,
     start: f64,
     seconds: f64,
-    has_audio: bool,
+    tracks: usize,
 }
 
-/// The file being written: its video stream, and its sound stream with the format sound is
-/// decoded to for it.
+/// The file being written: its video stream, and its sound streams with the format sound is
+/// decoded to for each.
 struct Output {
     writer: IMFSinkWriter,
     video: u32,
-    audio: Option<(u32, IMFMediaType)>,
+    audio: Vec<(u32, IMFMediaType)>,
 }
 
 /// Writes the stretches one after another into `dst`, all in the format `plan` gives.
@@ -329,8 +381,9 @@ fn transcode(
     unsafe {
         for stretch in stretches {
             let (reader, _) = open(stretch.src, Some(&gpu))?;
-            let (video, audio) = streams(&reader)?;
-            let audio = audio.filter(|_| stretch.has_audio);
+            let video = video_stream(&reader)?;
+            let mut tracks = audio_streams(&reader);
+            tracks.truncate(stretch.tracks);
             reader.SetStreamSelection(ALL_STREAMS, false)?;
             reader.SetStreamSelection(video, true)?;
 
@@ -349,16 +402,14 @@ fn transcode(
             if output.is_none() {
                 let video_in = reader.GetCurrentMediaType(video)?;
                 video_in.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
-                let audio_in = match audio {
-                    Some(index) => {
-                        let pcm = MFCreateMediaType()?;
-                        pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-                        pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
-                        reader.SetCurrentMediaType(index, None, &pcm)?;
-                        Some(reader.GetCurrentMediaType(index)?)
-                    }
-                    None => None,
-                };
+                let mut audio_in = Vec::new();
+                for &index in &tracks {
+                    let pcm = MFCreateMediaType()?;
+                    pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                    pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+                    reader.SetCurrentMediaType(index, None, &pcm)?;
+                    audio_in.push(reader.GetCurrentMediaType(index)?);
+                }
 
                 let mut attrs = None;
                 MFCreateAttributes(&mut attrs, 4)?;
@@ -369,10 +420,10 @@ fn transcode(
                 let writer =
                     MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None, &attrs)?;
                 let video_out = add_video(&writer, plan, &video_in)?;
-                let audio_out = match audio_in {
-                    Some(input) => Some((add_audio(&writer, plan.audio_bps, &input)?, input)),
-                    None => None,
-                };
+                let mut audio_out = Vec::new();
+                for input in audio_in {
+                    audio_out.push((add_audio(&writer, plan.audio_bps, &input)?, input));
+                }
                 writer.BeginWriting()?;
                 output = Some(Output {
                     writer,
@@ -385,9 +436,9 @@ fn transcode(
                 video: video_out,
                 audio: audio_out,
             } = output.as_ref().expect("the output was just created");
-            // A stretch without sound, or after a first one without, simply has none.
-            let audio = audio.filter(|_| audio_out.is_some());
-            if let (Some(index), Some((_, format))) = (audio, audio_out) {
+            // Tracks the first stretch didn't have are left out of the ones after it.
+            tracks.truncate(audio_out.len());
+            for (&index, (_, format)) in tracks.iter().zip(audio_out) {
                 reader.SetStreamSelection(index, true)?;
                 reader.SetCurrentMediaType(index, None, format)?;
             }
@@ -412,8 +463,9 @@ fn transcode(
                     // One stream ending isn't the end of the file while the other is selected.
                     reader.SetStreamSelection(stream, false)?;
                     let video_done = !reader.GetStreamSelection(video)?.as_bool();
-                    let audio_done = audio
-                        .is_none_or(|a| !reader.GetStreamSelection(a).is_ok_and(|s| s.as_bool()));
+                    let audio_done = tracks
+                        .iter()
+                        .all(|&a| !reader.GetStreamSelection(a).is_ok_and(|s| s.as_bool()));
                     if video_done && audio_done {
                         break;
                     }
@@ -447,7 +499,8 @@ fn transcode(
                     sample.SetSampleDuration(frame)?;
                     writer.WriteSample(*video_out, &sample)?;
                     progress((time as f64 / (total * 1e7)).min(1.0));
-                } else if let Some((out, _)) = audio_out {
+                } else if let Some(nth) = tracks.iter().position(|&a| a == stream) {
+                    let (out, _) = &audio_out[nth];
                     // Written as a sample of its own, with nothing but the sound and where it
                     // goes: the reader's sample also carries the place it had in its file, which
                     // the encoder would follow across a join.
@@ -495,20 +548,21 @@ pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result
             compression: Compression::Original,
             range: part.range,
             codec: None,
+            one_track: false,
         };
         let planned = plan(&source, &options)?;
-        sources.push((planned.start, planned.seconds, source.has_audio));
+        sources.push((planned.start, planned.seconds, source.tracks));
         format.get_or_insert(planned);
     }
     let format = format.ok_or_else(|| Error::new(E_FAIL, "nothing to join"))?;
     let stretches: Vec<Stretch> = parts
         .iter()
         .zip(&sources)
-        .map(|(part, &(start, seconds, has_audio))| Stretch {
+        .map(|(part, &(start, seconds, tracks))| Stretch {
             src: &part.src,
             start,
             seconds,
-            has_audio,
+            tracks,
         })
         .collect();
     transcode(&stretches, dst, &format, &mut progress)?;
@@ -754,7 +808,7 @@ mod tests {
             fps: 60,
             seconds: 60.0,
             bytes: 225 * MB,
-            has_audio: true,
+            tracks: 1,
             ten_bit: false,
         }
     }
@@ -765,6 +819,7 @@ mod tests {
             compression,
             range,
             codec: Some(Codec::H264),
+            one_track: true,
         };
         plan(&source(), &opts).unwrap()
     }
@@ -821,13 +876,14 @@ mod tests {
             fps: 30,
             seconds: 10.0,
             bytes: MB,
-            has_audio: false,
+            tracks: 0,
             ten_bit: false,
         };
         let opts = ShareOptions {
             compression: Compression::High,
             range: None,
             codec: None,
+            one_track: true,
         };
         let p = plan(&small, &opts).unwrap();
         assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
@@ -845,6 +901,7 @@ mod tests {
             compression: Compression::Original,
             range: None,
             codec,
+            one_track: true,
         };
 
         let shared = plan(&av1, &options(Some(Codec::H264))).unwrap();
@@ -857,6 +914,7 @@ mod tests {
             compression: Compression::Balanced,
             range: None,
             codec: Some(codec),
+            one_track: true,
         };
         let as_h264 = plan(&source(), &level(Codec::H264)).unwrap();
         let as_av1 = plan(&source(), &level(Codec::Av1)).unwrap();

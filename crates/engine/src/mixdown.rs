@@ -13,7 +13,8 @@ use windows::Win32::Media::MediaFoundation::{
     MFCreateAttributes, MFCreateMediaType, MFCreateSinkWriterFromURL, MFMediaType_Audio,
     MFTranscodeContainerType_MPEG4,
 };
-use windows::core::{Error, HSTRING, Result};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::core::{Error, GUID, HSTRING, Result};
 
 use crate::Runtime;
 use crate::share::{AUDIO_BPS, add_audio, audio_streams, open};
@@ -121,9 +122,15 @@ unsafe fn decode(src: &Path, nth: usize) -> Result<(IMFSourceReader, u32, IMFMed
 }
 
 /// Mixes the sound tracks of `src` into one and writes it to `dst` as a sound-only file.
-/// `tracks` says how each track goes in, in order; tracks past its end are left out. The sum is
-/// clipped, not scaled down, so one track on its own comes out exactly as loud as it went in.
-pub fn mix_audio(src: &Path, tracks: &[TrackMix], dst: &Path) -> Result<()> {
+/// `tracks` says how each track goes in, in order; tracks past its end are left out. With a
+/// `window`, only that part of the file is mixed, and the result starts where it starts. The sum
+/// is clipped, not scaled down, so one track on its own comes out exactly as loud as it went in.
+pub fn mix_audio(
+    src: &Path,
+    tracks: &[TrackMix],
+    window: Option<(Duration, Duration)>,
+    dst: &Path,
+) -> Result<()> {
     let _runtime = Runtime::start()?;
     unsafe {
         let mut inputs = Vec::new();
@@ -159,6 +166,15 @@ pub fn mix_audio(src: &Path, tracks: &[TrackMix], dst: &Path) -> Result<()> {
             return Err(Error::new(E_FAIL, "every track is turned off"));
         };
         let (rate, channels) = (rate as i64, channels as usize);
+        let frames = |time: Duration| (time.as_secs_f64() * rate as f64).round() as i64;
+        let (first, last) = window.map_or((0, i64::MAX), |(from, to)| (frames(from), frames(to)));
+        if first > 0 {
+            let at = PROPVARIANT::from((first as i128 * 10_000_000 / rate as i128) as i64);
+            for input in &inputs {
+                // Lands at or before the frame asked for; anything earlier is skipped by `fill`.
+                input.reader.SetCurrentPosition(&GUID::zeroed(), &at)?;
+            }
+        }
 
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 2)?;
@@ -171,7 +187,7 @@ pub fn mix_audio(src: &Path, tracks: &[TrackMix], dst: &Path) -> Result<()> {
 
         let ticks = |frames: i64| (frames as i128 * 10_000_000 / rate as i128) as i64;
         let ramp = (RAMP.as_secs_f64() * rate as f64) as f32;
-        let mut cursor = 0i64;
+        let mut cursor = first;
         loop {
             for input in &mut inputs {
                 input.fill(cursor, cursor + BLOCK as i64, rate, channels)?;
@@ -181,7 +197,8 @@ pub fn mix_audio(src: &Path, tracks: &[TrackMix], dst: &Path) -> Result<()> {
                 .map(|input| input.queue.len() / channels)
                 .max()
                 .unwrap_or(0)
-                .min(BLOCK);
+                .min(BLOCK)
+                .min((last - cursor).max(0) as usize);
             if frames == 0 {
                 break;
             }
@@ -204,7 +221,7 @@ pub fn mix_audio(src: &Path, tracks: &[TrackMix], dst: &Path) -> Result<()> {
                 .collect();
             let sample = crate::mux::memory_sample(
                 &bytes,
-                ticks(cursor),
+                ticks(cursor - first),
                 ticks(cursor + frames as i64) - ticks(cursor),
             )?;
             writer.WriteSample(out, &sample)?;

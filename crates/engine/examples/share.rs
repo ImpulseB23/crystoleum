@@ -25,6 +25,7 @@ fn main() {
         }
     };
     let opts = ShareOptions {
+        one_track: !args.iter().any(|a| a == "--tracks"),
         compression,
         codec: match args
             .windows(2)
