@@ -292,9 +292,9 @@ fn snip(app: &AppHandle, state: &App, settings: &Settings) -> Result<Option<Stri
         return Ok(None);
     };
     let png = part.png().map_err(|e| e.message())?;
-    clipboard::copy_image(&part, &png).map_err(|e| e.message())?;
     let path = lock(&state.capture).screenshot_path(settings)?;
     std::fs::write(&path, &png).map_err(|e| e.to_string())?;
+    clipboard::copy_image(&part, &png, &path).map_err(|e| e.message())?;
     let _ = app.emit("screenshot", &path);
     Ok(Some(format!("{} \u{00d7} {}", part.width, part.height)))
 }

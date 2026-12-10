@@ -1,7 +1,7 @@
 //! Puts files or a picture on the clipboard, so they can be pasted into a chat.
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crystoleum_engine::Image;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
@@ -16,6 +16,22 @@ use windows::core::{Result, w};
 
 /// The files, the way Explorer's Copy puts them.
 pub fn copy_files(paths: &[PathBuf]) -> Result<()> {
+    place(&[(CF_HDROP.0 as u32, drop_list(paths))])
+}
+
+/// A picture saved at `file`. It goes on as that file, like `copy_files`, so it pastes the same
+/// as a clip copied in the app; and as the picture itself for programs that only take pictures,
+/// as a PNG, which browsers and chat apps take first, and as a device-independent bitmap.
+pub fn copy_image(image: &Image, png: &[u8], file: &Path) -> Result<()> {
+    let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    place(&[
+        (CF_HDROP.0 as u32, drop_list(&[file.to_path_buf()])),
+        (png_format, png.to_vec()),
+        (CF_DIB.0 as u32, dib(image)),
+    ])
+}
+
+fn drop_list(paths: &[PathBuf]) -> Vec<u8> {
     // A DROPFILES header followed by the path list: wide strings, each null-terminated, with an
     // extra null closing the list.
     let wide: Vec<u16> = paths
@@ -30,14 +46,7 @@ pub fn copy_files(paths: &[PathBuf]) -> Result<()> {
     };
     let mut bytes = as_bytes(&header).to_vec();
     bytes.extend(wide.iter().flat_map(|unit| unit.to_le_bytes()));
-    place(&[(CF_HDROP.0 as u32, bytes)])
-}
-
-/// A picture, both as a PNG, which browsers and chat apps take first, and as a device-independent
-/// bitmap for everything else.
-pub fn copy_image(image: &Image, png: &[u8]) -> Result<()> {
-    let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
-    place(&[(png_format, png.to_vec()), (CF_DIB.0 as u32, dib(image))])
+    bytes
 }
 
 /// A 24-bit bitmap: a header, then rows from the bottom up, each padded to a multiple of four
