@@ -53,7 +53,7 @@
     library.notice = `Joining ${ordered.length} clips`;
     try {
       await joinClips(ordered.map((clip) => clip.path));
-      selected.clear();
+      stopPicking();
       library.notice = "Joined into a new clip";
     } catch (error) {
       library.failure = String(error);
@@ -67,6 +67,7 @@
     try {
       await copyClips([...selected]);
       library.notice = `Copied ${selected.size} to clipboard`;
+      stopPicking();
     } catch (error) {
       library.failure = String(error);
     }
@@ -77,15 +78,17 @@
     picking.on = false;
   }
 
+  /** Deletes the ticked clips. Any that couldn't be deleted stay ticked, to try again. */
   async function deleteSelected() {
     for (const path of [...selected]) {
       try {
         await deleteClip(path);
+        selected.delete(path);
       } catch (error) {
         library.failure = String(error);
       }
     }
-    selected.clear();
+    if (!selected.size) stopPicking();
     library.version++;
   }
   let filter = $state<Filter>("all");

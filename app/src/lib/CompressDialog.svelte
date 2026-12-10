@@ -1,6 +1,6 @@
 <script lang="ts">
   import { compressClip, fileSize, listCodecs, onShareProgress, sharePlan, type Codec, type ShareLevel } from "./api";
-  import { compress, library, selected } from "./clipStore.svelte";
+  import { compress, library, picking, selected } from "./clipStore.svelte";
 
   const LEVEL_KEY = "crystoleum.compressLevel";
   const FORMAT_KEY = "crystoleum.compressFormat";
@@ -101,6 +101,7 @@
       }
       saved = freed;
       selected.clear();
+      picking.on = false;
     } catch (message) {
       error = String(message);
     } finally {
