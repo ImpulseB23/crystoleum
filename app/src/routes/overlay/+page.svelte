@@ -93,22 +93,12 @@
       getState().then(accept);
     }, 1000);
     const stop = onState(accept);
-    // Clicking back into the game closes it, like pressing Escape.
-    const blur = () => closeOverlay();
-    window.addEventListener("blur", blur);
     return () => {
       clearInterval(tick);
-      window.removeEventListener("blur", blur);
       stop.then((unlisten) => unlisten());
     };
   });
 </script>
-
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === "Escape") closeOverlay();
-  }}
-/>
 
 {#if app}
   {@const { settings, status } = app}

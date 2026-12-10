@@ -1,6 +1,7 @@
 mod capture;
 mod clipboard;
 mod clips;
+mod dismiss;
 mod games;
 mod matches;
 mod media;
@@ -41,6 +42,8 @@ pub(crate) struct App {
     /// A clip the main window was asked to show, kept until the window picks it up. The
     /// window may still be opening when the request comes.
     pending_clip: Mutex<Option<PathBuf>>,
+    /// Closes the panel on a click outside it or on Escape, while it's open.
+    overlay_watch: Mutex<Option<dismiss::Watch>>,
     /// Absent if the toast window couldn't be created; actions still work without it.
     toast: Option<Toast>,
 }
@@ -377,8 +380,8 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("overlay") {
         return window.destroy().map_err(|e| e.to_string());
     }
-    // A strip down the left edge: the game stays in view beside it, and a click on the game
-    // takes the focus back, which closes the panel.
+    // A strip down the left edge: the game stays in view beside it. The panel never takes the
+    // focus, so the game keeps it and doesn't mute itself, as some do when they lose it.
     let (screen, scale) = toast::front_screen();
     let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay".into()))
         .title("Crystoleum")
@@ -389,6 +392,7 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
         .always_on_top(true)
         .skip_taskbar(true)
         .content_protected(true)
+        .focusable(false)
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
@@ -408,11 +412,24 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
 
 /// The panel has drawn itself: showing it only now keeps an empty window from flashing up.
 #[tauri::command(async)]
-fn overlay_ready(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("overlay") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+fn overlay_ready(app: AppHandle, state: State<'_, App>) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let _ = window.show();
+    let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        return;
+    };
+    let area = windows::Win32::Foundation::RECT {
+        left: at.x,
+        top: at.y,
+        right: at.x + size.width as i32,
+        bottom: at.y + size.height as i32,
+    };
+    let handle = app.clone();
+    // Closed from a thread of its own: the watch hands over the input it saw and moves on.
+    let close = move || drop(std::thread::spawn(move || close_overlay(handle)));
+    *lock(&state.overlay_watch) = dismiss::Watch::start(area, close);
 }
 
 /// Opens the main window, on `clip` if one is given.
@@ -814,6 +831,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         hotkey_errors: Mutex::new(Vec::new()),
         preview: Mutex::new(None),
         pending_clip: Mutex::new(None),
+        overlay_watch: Mutex::new(None),
         toast: Toast::start(settings.notification_position).ok(),
     });
     register_hotkeys(&handle);
@@ -964,6 +982,11 @@ pub fn run() {
                 event: WindowEvent::Destroyed,
                 ..
             } if label == "main" => window_closed(app),
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } if label == "overlay" => drop(lock(&app.state::<App>().overlay_watch).take()),
             RunEvent::Exit => lock(&app.state::<App>().capture).stop(),
             _ => {}
         });
