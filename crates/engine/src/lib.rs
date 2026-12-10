@@ -40,12 +40,12 @@ pub use pipeline::output_size;
 pub use poster::{Candidate, poster};
 pub use preview::Preview;
 pub use remux::{copy_audio_track, replace_audio};
-pub use screenshot::screenshot;
+pub use screenshot::{Image, grab, screenshot};
 pub use session::Session;
 pub use share::{Compression, Part, ShareOptions, SharePlan, join, join_audio, plan_share, share};
 pub use source::{
-    CaptureTarget, MonitorInfo, WindowInfo, monitors, own_window_in_front, programs, window_exists,
-    windows,
+    CaptureTarget, MonitorInfo, WindowInfo, monitor_at, monitors, own_window_in_front, programs,
+    window_exists, windows,
 };
 
 #[derive(Clone)]

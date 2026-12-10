@@ -737,9 +737,13 @@ impl Capture {
         let found = self
             .resolve(&settings.source)
             .map_err(|missing| missing.message())?;
+        Ok((found.target, self.screenshot_path(settings)?))
+    }
+
+    /// Where a new screenshot goes: with the game being captured, if there is one.
+    pub fn screenshot_path(&mut self, settings: &Settings) -> Result<PathBuf, String> {
         let game = self.filed_under(settings, Duration::ZERO);
-        let path = output_path(&settings.output_dir, game.as_deref(), "Screenshot", "png")?;
-        Ok((found.target, path))
+        output_path(&settings.output_dir, game.as_deref(), "Screenshot", "png")
     }
 
     /// Marks this moment of the recording in progress, to find it again later.

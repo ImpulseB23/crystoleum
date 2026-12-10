@@ -30,6 +30,7 @@
     { action: "toggleMic", key: "toggleMic", label: "Mute microphone" },
     { action: "toggleDesktopAudio", key: "toggleDesktopAudio", label: "Mute desktop audio" },
     { action: "screenshot", key: "screenshot", label: "Take screenshot" },
+    { action: "snip", key: "snip", label: "Snip" },
     { action: "bookmark", key: "bookmark", label: "Bookmark while recording" },
     { action: "togglePause", key: "pause", label: "Pause recording" },
   ];

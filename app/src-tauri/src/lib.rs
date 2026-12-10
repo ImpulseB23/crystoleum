@@ -5,6 +5,7 @@ mod games;
 mod matches;
 mod media;
 mod settings;
+mod snip;
 mod toast;
 
 use std::path::PathBuf;
@@ -55,6 +56,7 @@ enum Action {
     Bookmark,
     TogglePause,
     ToggleOverlay,
+    Snip,
 }
 
 #[derive(Clone, Serialize)]
@@ -225,6 +227,12 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
                 Ok(done("Screenshot saved"))
             })
         }
+        Action::Snip => match snip(app, &state, &settings) {
+            // Dismissed, or one is already open.
+            Ok(None) => return Ok(()),
+            Ok(Some(size)) => Ok(("Screenshot copied".to_string(), size, Tone::Done, None)),
+            Err(e) => Err(e),
+        },
         Action::Bookmark => lock(&state.capture)
             .bookmark()
             .map(|()| done("Bookmark added")),
@@ -270,6 +278,27 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     }
 }
 
+/// Lets a part of the monitor under the pointer be picked, then copies it and saves it with the
+/// screenshots. Returns its size for the confirmation, or `None` if the snip was dismissed.
+fn snip(app: &AppHandle, state: &App, settings: &Settings) -> Result<Option<String>, String> {
+    let mut pointer = windows::Win32::Foundation::POINT::default();
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pointer) }
+        .map_err(|e| e.message())?;
+    let (monitor, bounds) =
+        crystoleum_engine::monitor_at(pointer.x, pointer.y).ok_or("No monitor found")?;
+    let screen =
+        crystoleum_engine::grab(CaptureTarget::Monitor(monitor), false).map_err(|e| e.message())?;
+    let Some(part) = snip::select(screen, bounds).map_err(|e| e.message())? else {
+        return Ok(None);
+    };
+    let png = part.png().map_err(|e| e.message())?;
+    clipboard::copy_image(&part, &png).map_err(|e| e.message())?;
+    let path = lock(&state.capture).screenshot_path(settings)?;
+    std::fs::write(&path, &png).map_err(|e| e.to_string())?;
+    let _ = app.emit("screenshot", &path);
+    Ok(Some(format!("{} \u{00d7} {}", part.width, part.height)))
+}
+
 /// 125.4 -> "2:05"
 fn clock(seconds: f64) -> String {
     let s = seconds.round() as u64;
@@ -292,6 +321,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.pause, Action::TogglePause),
         (hotkeys.toggle_desktop_audio, Action::ToggleDesktopAudio),
         (hotkeys.overlay, Action::ToggleOverlay),
+        (hotkeys.snip, Action::Snip),
     ] {
         if keys.trim().is_empty() {
             continue;
@@ -336,6 +366,7 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--toggle-pause" => Some(Action::TogglePause),
         "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
         "--overlay" => Some(Action::ToggleOverlay),
+        "--snip" => Some(Action::Snip),
         _ => None,
     })
 }
@@ -812,6 +843,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &MenuItem::with_id(app, "save", "Save replay", true, None::<&str>)?,
             &MenuItem::with_id(app, "record", "Toggle recording", true, None::<&str>)?,
             &MenuItem::with_id(app, "screenshot", "Take screenshot", true, None::<&str>)?,
+            &MenuItem::with_id(app, "snip", "Snip", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
@@ -828,6 +860,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 "save" => Action::SaveReplay,
                 "record" => Action::ToggleRecording,
                 "screenshot" => Action::Screenshot,
+                "snip" => Action::Snip,
                 _ => return,
             };
             let app = app.clone();

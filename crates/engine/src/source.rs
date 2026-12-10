@@ -8,11 +8,12 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo,
     GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_REGISTRY_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
-    HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
+    HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
+    MonitorFromWindow,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -86,6 +87,19 @@ pub fn monitors() -> Vec<MonitorInfo> {
         .collect()
 }
 
+/// The monitor a point on the desktop is on: its index and its bounds as (left, top, width,
+/// height) in desktop pixels.
+pub fn monitor_at(x: i32, y: i32) -> Option<(u32, (i32, i32, u32, u32))> {
+    let handle = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    let list = monitor_list();
+    let index = list.iter().position(|m| m.handle == handle)?;
+    let m = &list[index];
+    Some((
+        index as u32,
+        (m.origin.0, m.origin.1, m.bounds.0, m.bounds.1),
+    ))
+}
+
 pub(crate) fn monitor_handle(index: u32) -> Option<HMONITOR> {
     monitor(index).map(|m| m.handle)
 }
@@ -112,6 +126,8 @@ struct Monitor {
     origin: (i32, i32),
     primary: bool,
     size: (u32, u32),
+    /// Width and height of the area it covers on the desktop.
+    bounds: (u32, u32),
 }
 
 fn monitor_list() -> Vec<Monitor> {
@@ -136,6 +152,7 @@ fn monitor_list() -> Vec<Monitor> {
                 origin: (rect.left, rect.top),
                 primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
                 size: desktop_size(&info.szDevice).unwrap_or(current),
+                bounds: current,
             });
         }
         true.into()

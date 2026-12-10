@@ -240,6 +240,8 @@ pub struct Hotkeys {
     pub pause: String,
     pub toggle_desktop_audio: String,
     pub overlay: String,
+    /// Picking part of the screen and copying it, like Snipping Tool.
+    pub snip: String,
 }
 
 impl Default for Settings {
@@ -295,6 +297,8 @@ impl Default for Hotkeys {
             pause: "Ctrl+Alt+F5".into(),
             toggle_desktop_audio: String::new(),
             overlay: "Ctrl+Alt+Z".into(),
+            // Windows keeps Win+Shift+S for its own Snipping Tool.
+            snip: "Ctrl+Alt+S".into(),
         }
     }
 }

@@ -11,6 +11,7 @@ export interface Hotkeys {
   pause: string;
   toggleDesktopAudio: string;
   overlay: string;
+  snip: string;
 }
 
 /** What gets captured: a monitor, one program's window, or the monitor a game is on while one is open. */
@@ -32,7 +33,8 @@ export type Action =
   | "screenshot"
   | "bookmark"
   | "togglePause"
-  | "toggleOverlay";
+  | "toggleOverlay"
+  | "snip";
 
 export interface HotkeyError {
   action: Action;

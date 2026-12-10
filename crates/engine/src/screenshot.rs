@@ -1,9 +1,9 @@
-//! A single frame of a monitor or window, saved as a PNG.
+//! A single frame of a monitor or window, as a PNG or held in memory.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{E_FAIL, GENERIC_WRITE};
+use windows::Win32::Foundation::{E_FAIL, HGLOBAL};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Texture2D,
@@ -13,8 +13,11 @@ use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
     GUID_WICPixelFormat32bppBGR, IWICImagingFactory, WICBitmapEncoderNoCache,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::core::{Error, HSTRING, Result};
+use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+};
+use windows::core::{Error, Result};
 
 use crate::Runtime;
 use crate::capture::{Frame, ScreenCapture};
@@ -25,30 +28,89 @@ use crate::source::CaptureTarget;
 /// as soon as capture starts.
 const TIMEOUT: Duration = Duration::from_secs(2);
 
+/// A picture in memory: rows of BGRA pixels, `width * 4` bytes each.
+#[derive(Clone)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Image {
+    /// The part `width` by `height` from (`x`, `y`), kept inside the picture.
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Image {
+        let x = x.min(self.width.saturating_sub(1));
+        let y = y.min(self.height.saturating_sub(1));
+        let width = width.clamp(1, self.width - x);
+        let height = height.clamp(1, self.height - y);
+        let row = self.width as usize * 4;
+        let pixels = (y..y + height)
+            .flat_map(|line| {
+                let start = line as usize * row + x as usize * 4;
+                &self.pixels[start..start + width as usize * 4]
+            })
+            .copied()
+            .collect();
+        Image {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// The picture as a PNG file's bytes.
+    pub fn png(&self) -> Result<Vec<u8>> {
+        let _runtime = Runtime::start()?;
+        encode_png((self.width, self.height), self.width * 4, &self.pixels)
+    }
+}
+
+/// What `target` shows right now, at its full resolution whatever a recording of it is scaled to.
+pub fn grab(target: CaptureTarget, cursor: bool) -> Result<Image> {
+    let _runtime = Runtime::start()?;
+    let gpu = Gpu::new()?;
+    let frame = first_frame(&gpu, target, cursor)?;
+    with_pixels(&gpu, &frame, |(width, height), stride, pixels| {
+        let row = width as usize * 4;
+        let pixels = pixels
+            .chunks(stride as usize)
+            .take(height as usize)
+            .flat_map(|line| &line[..row])
+            .copied()
+            .collect();
+        Ok(Image {
+            width,
+            height,
+            pixels,
+        })
+    })
+}
+
 /// Saves what `target` shows right now to `path` at its full resolution, whatever a recording
 /// of it is scaled to. Returns the picture's size.
 pub fn screenshot(target: CaptureTarget, cursor: bool, path: &Path) -> Result<(u32, u32)> {
     let _runtime = Runtime::start()?;
     let gpu = Gpu::new()?;
-    let mut capture = ScreenCapture::new(&gpu.winrt, target, cursor, 60)?;
+    let frame = first_frame(&gpu, target, cursor)?;
+    let png = with_pixels(&gpu, &frame, |size, stride, pixels| {
+        encode_png(size, stride, pixels).map(|png| (size, png))
+    })?;
+    std::fs::write(path, png.1)?;
+    Ok(png.0)
+}
 
+fn first_frame(gpu: &Gpu, target: CaptureTarget, cursor: bool) -> Result<Frame> {
+    let mut capture = ScreenCapture::new(&gpu.winrt, target, cursor, 60)?;
     let deadline = Instant::now() + TIMEOUT;
-    let frame = loop {
+    loop {
         if let Some(frame) = capture.next()? {
-            break frame;
+            return Ok(frame);
         }
         if Instant::now() >= deadline {
             return Err(Error::new(E_FAIL, "nothing to capture"));
         }
         std::thread::sleep(Duration::from_millis(5));
-    };
-    let written = with_pixels(&gpu, &frame, |size, stride, pixels| {
-        write_png(path, size, stride, pixels).map(|()| size)
-    });
-    if written.is_err() {
-        let _ = std::fs::remove_file(path);
     }
-    written
 }
 
 /// Gives `read` the frame's size, row length in bytes and BGRA pixels.
@@ -104,7 +166,7 @@ fn with_pixels<T>(
 
 /// `pixels` are BGRA rows of `stride` bytes. Alpha is dropped: a captured window can carry
 /// transparency around its edges that would show through in a viewer.
-fn write_png(path: &Path, (width, height): (u32, u32), stride: u32, pixels: &[u8]) -> Result<()> {
+fn encode_png((width, height): (u32, u32), stride: u32, pixels: &[u8]) -> Result<Vec<u8>> {
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -116,8 +178,7 @@ fn write_png(path: &Path, (width, height): (u32, u32), stride: u32, pixels: &[u8
             pixels,
         )?;
 
-        let stream = wic.CreateStream()?;
-        stream.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
+        let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
         let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
 
@@ -130,6 +191,59 @@ fn write_png(path: &Path, (width, height): (u32, u32), stride: u32, pixels: &[u8
         frame.SetPixelFormat(&mut format)?;
         frame.WriteSource(&source, std::ptr::null())?;
         frame.Commit()?;
-        encoder.Commit()
+        encoder.Commit()?;
+
+        let mut stat = STATSTG::default();
+        stream.Stat(&mut stat, STATFLAG_NONAME)?;
+        let mut bytes = vec![0u8; stat.cbSize as usize];
+        stream.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut read = 0;
+        stream
+            .Read(
+                bytes.as_mut_ptr().cast(),
+                bytes.len() as u32,
+                Some(&mut read),
+            )
+            .ok()?;
+        bytes.truncate(read as usize);
+        Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numbered(width: u32, height: u32) -> Image {
+        let pixels = (0..width * height)
+            .flat_map(|i| [i as u8, (i >> 8) as u8, 0, 255])
+            .collect();
+        Image {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    #[test]
+    fn crop_takes_the_right_pixels() {
+        let part = numbered(10, 6).crop(3, 2, 4, 3);
+        assert_eq!((part.width, part.height), (4, 3));
+        assert_eq!(part.pixels.len(), 4 * 3 * 4);
+        // First pixel is (3, 2) of the original: number 23. Last is (6, 4): number 46.
+        assert_eq!(part.pixels[0], 23);
+        assert_eq!(part.pixels[part.pixels.len() - 4], 46);
+    }
+
+    #[test]
+    fn crop_stays_inside_the_picture() {
+        let part = numbered(10, 6).crop(8, 5, 50, 50);
+        assert_eq!((part.width, part.height), (2, 1));
+    }
+
+    #[test]
+    fn png_has_the_signature() {
+        let png = numbered(8, 8).png().unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     }
 }
