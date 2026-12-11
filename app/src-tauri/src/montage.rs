@@ -88,11 +88,22 @@ fn saturation(ffmpeg: &Path, clip: &Path, start: f64, seconds: f64) -> Result<f3
 /// The picture's part of the filter graph, for footage recorded at `fps`, taking `boost` of
 /// the look's colours.
 fn picture(fps: u32, boost: f32) -> String {
-    // Each frame is made of all the recorded ones that fall into it, which smooths motion the
-    // way a longer exposure does. That needs them evenly apart, and recordings vary a little.
+    // Each frame is made of the recorded ones around it, the nearest counting most and the
+    // outermost shared with the frames before and after. That smooths motion the way a longer
+    // exposure does, and evens out what a game draws unevenly: on a recording of a game at
+    // 120 fps it left 12 sudden jumps in ten seconds where blending the two frames that fall
+    // into each one left 31. It needs the frames evenly apart, and recordings vary a little.
     let blend = (fps as f32 / FPS as f32).round() as u32;
     let rate = if blend >= 2 {
-        format!("fps={},tmix=frames={blend},fps={FPS}", FPS * blend)
+        let rising = (1..=blend).map(|weight| weight.to_string());
+        let falling = (1..blend).rev().map(|weight| weight.to_string());
+        let weights: Vec<String> = rising.chain(falling).collect();
+        format!(
+            "fps={},tmix=frames={}:weights='{}',fps={FPS}",
+            FPS * blend,
+            weights.len(),
+            weights.join(" ")
+        )
     } else {
         format!("fps={fps}")
     };
@@ -278,9 +289,14 @@ mod tests {
 
     #[test]
     fn high_frame_rates_are_blended_into_60() {
-        assert!(picture(120, 1.0).starts_with("[0:v:0]fps=120,tmix=frames=2,fps=60,vibrance"));
-        assert!(picture(240, 1.0).starts_with("[0:v:0]fps=240,tmix=frames=4,fps=60,vibrance"));
-        assert!(picture(119, 1.0).contains("tmix=frames=2"));
+        assert!(
+            picture(120, 1.0)
+                .starts_with("[0:v:0]fps=120,tmix=frames=3:weights='1 2 1',fps=60,vib")
+        );
+        assert!(
+            picture(240, 1.0).contains("fps=240,tmix=frames=7:weights='1 2 3 4 3 2 1',fps=60,")
+        );
+        assert!(picture(119, 1.0).contains("tmix=frames=3"));
         assert!(!picture(120, 1.0).contains("unsharp"));
     }
 
