@@ -1,5 +1,5 @@
-//! The montage look: a copy of a clip with more vivid colours, at 60 fps, and a slow encode
-//! that keeps the picture at a fraction of the size.
+//! The montage look: a copy of a clip with more vivid colours, high frame rates blended into
+//! a smoother 60 fps, and a slow encode that keeps the picture at a fraction of the size.
 //!
 //! FFmpeg does the work. It ships next to the app as its own program.
 
@@ -41,18 +41,17 @@ fn ffmpeg() -> Result<PathBuf, String> {
 
 /// The picture's part of the filter graph, for footage recorded at `fps`.
 fn picture(fps: u32) -> String {
-    // Two frames blended into one show everything twice instead of blurring it, so the frames
-    // in between are left out. Recordings vary a little between frames; evened out first, the
-    // ones kept are evenly apart.
-    let step = (fps as f32 / FPS as f32).round() as u32;
-    let rate = if step >= 2 {
-        format!("fps={},framestep={step}", FPS * step)
+    // Each frame is made of all the recorded ones that fall into it, which smooths motion the
+    // way a longer exposure does. That needs them evenly apart, and recordings vary a little.
+    let blend = (fps as f32 / FPS as f32).round() as u32;
+    let rate = if blend >= 2 {
+        format!("fps={},tmix=frames={blend},fps={FPS}", FPS * blend)
     } else {
         format!("fps={fps}")
     };
+    // Nothing is sharpened: on blended frames it brings out every edge twice, as grain.
     format!(
-        "[0:v:0]{rate},vibrance=intensity=0.3,eq=contrast=1.05:saturation=1.04,\
-         unsharp=5:5:0.25:5:5:0,format=yuv420p[v]"
+        "[0:v:0]{rate},vibrance=intensity=0.3,eq=contrast=1.05:saturation=1.04,format=yuv420p[v]"
     )
 }
 
@@ -181,10 +180,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn high_frame_rates_come_down_to_60() {
-        assert!(picture(120).starts_with("[0:v:0]fps=120,framestep=2,vibrance"));
-        assert!(picture(240).starts_with("[0:v:0]fps=240,framestep=4,vibrance"));
-        assert!(picture(119).contains("framestep=2"));
+    fn high_frame_rates_are_blended_into_60() {
+        assert!(picture(120).starts_with("[0:v:0]fps=120,tmix=frames=2,fps=60,vibrance"));
+        assert!(picture(240).starts_with("[0:v:0]fps=240,tmix=frames=4,fps=60,vibrance"));
+        assert!(picture(119).contains("tmix=frames=2"));
+        assert!(!picture(120).contains("unsharp"));
     }
 
     #[test]

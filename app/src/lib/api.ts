@@ -349,7 +349,8 @@ export const exportClip = (
   levels?: number[],
 ) => invoke<Shared>("export_clip", { path, options: { level, range, codec, download, levels: levels ?? null } });
 /**
- * Writes a copy with the montage look: vivid colours, 60 fps and a slow encode.
+ * Writes a copy with the montage look: vivid colours, high frame rates blended into a
+ * smoother 60 fps, and a slow encode.
  */
 export const montageClip = (
   path: string,
