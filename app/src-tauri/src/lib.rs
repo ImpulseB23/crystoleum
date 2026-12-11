@@ -358,6 +358,7 @@ fn register_hotkeys(app: &AppHandle) {
                 shortcuts
                     .on_shortcut(shortcut, move |app, _, event| {
                         if event.state == ShortcutState::Pressed {
+                            log::info!("{action:?} by hotkey");
                             let app = app.clone();
                             tauri::async_runtime::spawn_blocking(move || perform(&app, action));
                         }
@@ -843,6 +844,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     keyhook::start({
         let app = handle.clone();
         move |action| {
+            log::info!("{action:?} by keyboard hook");
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || perform(&app, action));
         }

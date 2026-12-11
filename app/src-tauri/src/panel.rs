@@ -224,6 +224,13 @@ pub fn overlay_ready(app: AppHandle) -> Result<bool, String> {
     }
     .map_err(|e| e.message())?;
     drop(state);
+    log::info!(
+        "overlay shown at {},{} {}x{}",
+        area.left,
+        area.top,
+        area.right - area.left,
+        area.bottom - area.top
+    );
     move_stats(&app);
     Ok(true)
 }
