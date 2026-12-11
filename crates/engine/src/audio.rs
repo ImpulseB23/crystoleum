@@ -461,6 +461,9 @@ impl Input {
                         Some(bytes) => {
                             let from = pcm.len();
                             pcm.extend_from_slice(&bytes[skip as usize * BLOCK..]);
+                            if matches!(self.source, AudioSource::Microphone(_)) {
+                                center(&mut pcm[from..]);
+                            }
                             scale(&mut pcm[from..], volume);
                             levels.raise(&self.source, &pcm[from..]);
                         }
@@ -626,6 +629,18 @@ pub(crate) fn silence() -> Result<(Arc<[u8]>, AudioFormat)> {
     }
     last.map(|packet| (packet, format))
         .ok_or_else(|| Error::new(E_FAIL, "the AAC encoder returned nothing"))
+}
+
+/// Puts a voice in the middle. An audio interface hands over a microphone on one side of a
+/// stereo pair, and it would be heard in one ear only.
+fn center(pcm: &mut [u8]) {
+    for frame in pcm.as_chunks_mut::<BLOCK>().0 {
+        let left = i16::from_le_bytes([frame[0], frame[1]]) as i32;
+        let right = i16::from_le_bytes([frame[2], frame[3]]) as i32;
+        let both = (((left + right) / 2) as i16).to_le_bytes();
+        frame[..2].copy_from_slice(&both);
+        frame[2..].copy_from_slice(&both);
+    }
 }
 
 /// Changes how loud 16-bit samples are, clipping what no longer fits.
@@ -996,6 +1011,13 @@ mod tests {
         let mut out = vec![0xff; a.len()];
         mix([a.as_slice(), b.as_slice()].into_iter(), &mut out);
         assert_eq!(out, pcm(&[150, -150, i16::MAX, i16::MIN]));
+    }
+
+    #[test]
+    fn a_microphone_on_one_side_is_heard_on_both() {
+        let mut samples = pcm(&[1000, 0, -600, -200]);
+        center(&mut samples);
+        assert_eq!(samples, pcm(&[500, 500, -400, -400]));
     }
 
     #[test]
