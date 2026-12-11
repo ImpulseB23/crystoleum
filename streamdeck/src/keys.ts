@@ -25,6 +25,7 @@ const recording = (state?: State) => (state?.recording ? 1 : 0);
 const paused = (state?: State) => (state?.paused ? 1 : 0);
 const micMuted = (state?: State) => (state?.micMuted ? 1 : 0);
 const desktopMuted = (state?: State) => (state?.desktopMuted ? 1 : 0);
+const statsHidden = (state?: State) => (state?.statsShown ? 0 : 1);
 
 const specs: Record<string, Spec> = {
   save: {
@@ -51,6 +52,7 @@ const specs: Record<string, Spec> = {
   mic: { press: toggle("toggleMic", micMuted), look: micMuted },
   desktop: { press: toggle("toggleDesktopAudio", desktopMuted), look: desktopMuted },
   overlay: { press: () => perform("toggleOverlay") },
+  stats: { press: toggle("toggleStats", statsHidden), look: statsHidden },
 };
 
 class Key extends SingletonAction {

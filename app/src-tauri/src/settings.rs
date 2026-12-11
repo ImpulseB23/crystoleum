@@ -55,6 +55,7 @@ pub struct Settings {
     pub notifications: bool,
     /// Where on the screen it shows.
     pub notification_position: Corner,
+    pub stats: Stats,
     /// Everything to do with games: finding them, filing clips under them, their rules and
     /// recording only the game. Off for someone who just records their screen.
     pub game_features: bool,
@@ -69,6 +70,74 @@ pub struct Settings {
     pub toured: bool,
     /// The "still running in the tray" notice has been shown once.
     pub tray_notice_shown: bool,
+}
+
+/// The numbers shown over the game.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Stats {
+    pub enabled: bool,
+    pub corner: Corner,
+    /// Text size in percent.
+    pub size: u32,
+    /// In percent.
+    pub opacity: u32,
+    pub items: Vec<Stat>,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            corner: Corner::TopLeft,
+            size: 100,
+            opacity: 90,
+            items: vec![
+                Stat::Fps,
+                Stat::Low,
+                Stat::Gpu,
+                Stat::GpuTemperature,
+                Stat::Cpu,
+            ],
+        }
+    }
+}
+
+/// One of the numbers, in the order they're listed on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stat {
+    Fps,
+    Low,
+    FrameTime,
+    Gpu,
+    GpuTemperature,
+    GpuMemory,
+    GpuPower,
+    Cpu,
+    Memory,
+    Bitrate,
+    Replay,
+    Recording,
+}
+
+impl Stat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fps => "FPS",
+            Self::Low => "1% low",
+            Self::FrameTime => "Frame time",
+            Self::Gpu => "GPU",
+            Self::GpuTemperature => "GPU temp",
+            Self::GpuMemory => "VRAM",
+            Self::GpuPower => "GPU power",
+            Self::Cpu => "CPU",
+            Self::Memory => "RAM",
+            Self::Bitrate => "Bitrate",
+            Self::Replay => "Replay",
+            Self::Recording => "Recording",
+        }
+    }
 }
 
 /// A corner of the screen.
@@ -240,6 +309,7 @@ pub struct Hotkeys {
     pub pause: String,
     pub toggle_desktop_audio: String,
     pub overlay: String,
+    pub stats: String,
     /// Picking part of the screen and copying it, like Snipping Tool.
     pub snip: String,
 }
@@ -275,6 +345,7 @@ impl Default for Settings {
             tracks: BTreeMap::new(),
             notifications: true,
             notification_position: Corner::TopRight,
+            stats: Stats::default(),
             game_features: true,
             added_games: Vec::new(),
             storage_limit_gb: 0,
@@ -297,6 +368,7 @@ impl Default for Hotkeys {
             pause: "Ctrl+Alt+F5".into(),
             toggle_desktop_audio: String::new(),
             overlay: "Ctrl+Alt+Z".into(),
+            stats: "Ctrl+Alt+F11".into(),
             // Windows keeps Win+Shift+S for its own Snipping Tool.
             snip: "Ctrl+Alt+S".into(),
         }
@@ -392,6 +464,10 @@ impl Settings {
         if self.bitrate_mbps != 0 {
             self.bitrate_mbps = self.bitrate_mbps.clamp(MIN_MBPS, MAX_MBPS);
         }
+        self.stats.size = self.stats.size.clamp(75, 200);
+        self.stats.opacity = self.stats.opacity.clamp(20, 100);
+        self.stats.items.sort();
+        self.stats.items.dedup();
         self.desktop_volume = self.desktop_volume.min(200);
         self.mic_volume = self.mic_volume.min(200);
         for app in &mut self.audio_apps {

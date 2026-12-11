@@ -51,6 +51,7 @@ struct State {
     paused: bool,
     mic_muted: bool,
     desktop_muted: bool,
+    stats_shown: bool,
 }
 
 pub fn serve(app: AppHandle) {
@@ -130,9 +131,13 @@ fn run(app: AppHandle, command: Command) -> Result<(), String> {
 
 fn state(app: &AppHandle) -> State {
     let app = app.state::<App>();
-    let (replay_enabled, replay_seconds) = {
+    let (replay_enabled, replay_seconds, stats_shown) = {
         let settings = lock(&app.settings);
-        (settings.replay_enabled, settings.replay_seconds)
+        (
+            settings.replay_enabled,
+            settings.replay_seconds,
+            settings.stats.enabled,
+        )
     };
     let status = lock(&app.capture).status();
     State {
@@ -144,6 +149,7 @@ fn state(app: &AppHandle) -> State {
         paused: status.paused,
         mic_muted: status.mic_muted,
         desktop_muted: status.desktop_muted,
+        stats_shown,
     }
 }
 

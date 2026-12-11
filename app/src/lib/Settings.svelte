@@ -4,6 +4,7 @@
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
+  import StatsSettings from "./StatsSettings.svelte";
   import { checkForUpdate, installUpdate, updates } from "./updates.svelte";
   import { getStreamDeckPlugin, openLogs, type Action, type HotkeyError, type Settings } from "./api";
 
@@ -25,6 +26,7 @@
 
   const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
     { action: "toggleOverlay", key: "overlay", label: "Overlay" },
+    { action: "toggleStats", key: "stats", label: "Statistics" },
     { action: "saveReplay", key: "saveReplay", label: "Save replay" },
     { action: "toggleRecording", key: "toggleRecording", label: "Toggle recording" },
     { action: "toggleMic", key: "toggleMic", label: "Mute microphone" },
@@ -127,6 +129,8 @@
       </select>
     </label>
   </section>
+
+  <StatsSettings stats={settings.stats} onchange={(stats) => onchange({ ...settings, stats })} />
 
   <section>
     <h2>Shortcuts</h2>

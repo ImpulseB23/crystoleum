@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -19,6 +19,7 @@ pub struct Session {
     state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
     mic_muted: Arc<AtomicBool>,
+    encoded: Arc<AtomicU64>,
     info: SessionInfo,
     worker: Option<JoinHandle<Result<RecordStats>>>,
     // Keeps Media Foundation up for recordings finalized after the capture thread has exited.
@@ -78,6 +79,7 @@ impl Session {
             last_muted: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
+        let encoded = Arc::new(AtomicU64::new(0));
         let mic_muted = opts.mic_muted.clone();
         let desktop_muted = opts.desktop_muted.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -87,6 +89,7 @@ impl Session {
             .spawn({
                 let state = state.clone();
                 let stop = stop.clone();
+                let encoded = encoded.clone();
                 move || {
                     let pipeline = match Pipeline::new(&opts) {
                         Ok(p) => {
@@ -99,6 +102,7 @@ impl Session {
                         }
                     };
                     pipeline.run(&stop, |formats, packet| {
+                        encoded.fetch_add(packet.data.len() as u64, Ordering::Relaxed);
                         let mut state = lock(&state);
                         if state.ring.formats.is_none() {
                             state.ring.formats = Some(formats.clone());
@@ -124,6 +128,7 @@ impl Session {
             state,
             stop,
             mic_muted,
+            encoded,
             info: SessionInfo {
                 encoder: String::new(),
                 width: 0,
@@ -283,6 +288,11 @@ impl Session {
 
     pub fn info(&self) -> &SessionInfo {
         &self.info
+    }
+
+    /// Bytes of video and audio produced since the session started.
+    pub fn encoded_bytes(&self) -> u64 {
+        self.encoded.load(Ordering::Relaxed)
     }
 
     /// Length and size in bytes of what's currently held for instant replay, which is what

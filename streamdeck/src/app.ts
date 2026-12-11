@@ -16,6 +16,7 @@ export interface State {
   paused: boolean;
   micMuted: boolean;
   desktopMuted: boolean;
+  statsShown: boolean;
 }
 
 export type Command =

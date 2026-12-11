@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import StatsIcon from "@lucide/svelte/icons/activity";
   import OpenIcon from "@lucide/svelte/icons/app-window";
   import ScreenshotIcon from "@lucide/svelte/icons/camera";
   import LessIcon from "@lucide/svelte/icons/chevron-left";
@@ -240,6 +241,20 @@
         </span>
       </div>
     {/if}
+
+    <label class="row">
+      <StatsIcon size={20} />
+      <span class="text">
+        <b>Statistics</b>
+        <small>{keys.stats}</small>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.stats.enabled}
+        onchange={(e) => change({ ...settings, stats: { ...settings.stats, enabled: e.currentTarget.checked } })}
+      />
+    </label>
 
     {#if settings.microphone || settings.systemAudio}
       <hr />

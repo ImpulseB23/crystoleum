@@ -345,6 +345,11 @@ impl Capture {
         }
     }
 
+    /// Bytes encoded since capture last started, while it runs.
+    pub fn encoded_bytes(&self) -> Option<u64> {
+        self.session.as_ref().map(Session::encoded_bytes)
+    }
+
     /// What's being captured right now, if anything.
     pub fn target(&self) -> Option<CaptureTarget> {
         self.target

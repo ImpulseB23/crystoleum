@@ -1,13 +1,17 @@
+mod access;
+mod canvas;
 mod capture;
 mod clipboard;
 mod clips;
 mod dismiss;
+mod frames;
 mod games;
 mod matches;
 mod media;
 mod remote;
 mod settings;
 mod snip;
+mod stats;
 mod toast;
 
 use std::path::PathBuf;
@@ -46,6 +50,8 @@ pub(crate) struct App {
     pending_clip: Mutex<Option<PathBuf>>,
     /// Closes the panel on a click outside it or on Escape, while it's open.
     overlay_watch: Mutex<Option<dismiss::Watch>>,
+    /// Absent if its window couldn't be created.
+    stats: Option<stats::Stats>,
     /// Tells remote controls that the state changed.
     changes: tokio::sync::watch::Sender<()>,
     /// Absent if the toast window couldn't be created; actions still work without it.
@@ -63,6 +69,7 @@ enum Action {
     Bookmark,
     TogglePause,
     ToggleOverlay,
+    ToggleStats,
     Snip,
 }
 
@@ -186,6 +193,11 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let done = |title: &str| (title.to_string(), String::new(), Tone::Done, None);
     let result: Result<(String, String, Tone, Option<Saved>), String> = match action {
         Action::ToggleOverlay => return toggle_overlay(app),
+        Action::ToggleStats => {
+            let mut settings = settings;
+            settings.stats.enabled = !settings.stats.enabled;
+            return set_settings(app.clone(), state, settings).map(|_| ());
+        }
         Action::SaveReplay => lock(&state.capture).save_replay(&settings).map(|saved| {
             let length = clock(saved.seconds);
             let detail = if note.is_empty() {
@@ -332,6 +344,7 @@ fn register_hotkeys(app: &AppHandle) {
         (hotkeys.pause, Action::TogglePause),
         (hotkeys.toggle_desktop_audio, Action::ToggleDesktopAudio),
         (hotkeys.overlay, Action::ToggleOverlay),
+        (hotkeys.stats, Action::ToggleStats),
         (hotkeys.snip, Action::Snip),
     ] {
         if keys.trim().is_empty() {
@@ -378,6 +391,7 @@ fn cli_action(args: &[String]) -> Option<Action> {
         "--toggle-pause" => Some(Action::TogglePause),
         "--toggle-desktop-audio" => Some(Action::ToggleDesktopAudio),
         "--overlay" => Some(Action::ToggleOverlay),
+        "--stats" => Some(Action::ToggleStats),
         "--snip" => Some(Action::Snip),
         _ => None,
     })
@@ -391,7 +405,7 @@ fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
     }
     // A strip down the left edge: the game stays in view beside it. The panel never takes the
     // focus, so the game keeps it and doesn't mute itself, as some do when they lose it.
-    let (screen, scale) = toast::front_screen();
+    let (screen, scale) = canvas::front_screen();
     let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay".into()))
         .title("Crystoleum")
         .transparent(true)
@@ -460,6 +474,17 @@ fn open_logs(app: AppHandle) -> Result<(), String> {
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Whether the frame rate can be read, which takes a permission from Windows.
+#[tauri::command(async)]
+fn frame_access() -> access::Access {
+    access::access()
+}
+
+#[tauri::command(async)]
+fn request_frame_access() -> Result<access::Access, String> {
+    access::request()
 }
 
 #[tauri::command]
@@ -552,6 +577,11 @@ fn set_settings(
             let tick = lock(&state.capture).tick(&new);
             report(&app, tick);
         }
+    }
+    if old.stats != new.stats
+        && let Some(stats) = state.stats
+    {
+        stats.refresh();
     }
     if old.hotkeys != new.hotkeys {
         register_hotkeys(&app);
@@ -865,12 +895,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         preview: Mutex::new(None),
         pending_clip: Mutex::new(None),
         overlay_watch: Mutex::new(None),
+        stats: stats::Stats::start(handle.clone()).ok(),
         changes: tokio::sync::watch::Sender::new(()),
         toast: Toast::start(settings.notification_position).ok(),
     });
     register_hotkeys(&handle);
     allow_playback(&handle, &settings.output_dir);
     remote::serve(handle.clone());
+    if let Some(stats) = handle.state::<App>().stats {
+        stats.refresh();
+    }
 
     let args: Vec<String> = std::env::args().collect();
     let startup_action = cli_action(&args);
@@ -966,6 +1000,12 @@ fn log_panics() {
 }
 
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, account] = &args[..]
+        && flag == access::FLAG
+    {
+        std::process::exit(access::grant(account) as i32);
+    }
     log_panics();
     tauri::Builder::default()
         .plugin(
@@ -1038,6 +1078,8 @@ pub fn run() {
             clips::open_folder,
             open_logs,
             get_stream_deck_plugin,
+            frame_access,
+            request_frame_access,
             clips::delete_clip,
             clips::clip_tracks,
             clips::mix_clip,

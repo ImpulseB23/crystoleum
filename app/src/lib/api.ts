@@ -11,6 +11,7 @@ export interface Hotkeys {
   pause: string;
   toggleDesktopAudio: string;
   overlay: string;
+  stats: string;
   snip: string;
 }
 
@@ -34,6 +35,7 @@ export type Action =
   | "bookmark"
   | "togglePause"
   | "toggleOverlay"
+  | "toggleStats"
   | "snip";
 
 export interface HotkeyError {
@@ -83,6 +85,15 @@ export interface Settings {
   /** Show the confirmation that appears on screen after an action. */
   notifications: boolean;
   notificationPosition: "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
+  /** The numbers shown over the game. */
+  stats: {
+    enabled: boolean;
+    corner: Settings["notificationPosition"];
+    /** Text size and opacity in percent. */
+    size: number;
+    opacity: number;
+    items: Stat[];
+  };
   /** Everything to do with games. Off for someone who only records their screen. */
   gameFeatures: boolean;
   hotkeys: Hotkeys;
@@ -90,6 +101,23 @@ export interface Settings {
   toured: boolean;
   trayNoticeShown: boolean;
 }
+
+export type Stat =
+  | "fps"
+  | "low"
+  | "frameTime"
+  | "gpu"
+  | "gpuTemperature"
+  | "gpuMemory"
+  | "gpuPower"
+  | "cpu"
+  | "memory"
+  | "bitrate"
+  | "replay"
+  | "recording";
+
+/** Whether Windows lets the app read frame rates: yes, from the next sign-in, or not yet. */
+export type FrameAccess = "ready" | "signOut" | "missing";
 
 export type MatchRule = "off" | "all" | "ranked" | "normal" | "aram";
 
@@ -229,6 +257,9 @@ export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
 export const openFolder = () => invoke<void>("open_folder");
 export const openLogs = () => invoke<void>("open_logs");
+export const frameAccess = () => invoke<FrameAccess>("frame_access");
+/** Shows the administrator prompt, and returns what's allowed afterwards. */
+export const requestFrameAccess = () => invoke<FrameAccess>("request_frame_access");
 export const getStreamDeckPlugin = () => invoke<void>("get_stream_deck_plugin");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");

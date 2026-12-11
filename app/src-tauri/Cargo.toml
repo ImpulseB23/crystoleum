@@ -53,10 +53,17 @@ windows = { version = "0.101", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_NetworkManagement_NetManagement",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Diagnostics_Etw",
+    "Win32_System_Registry",
+    "Win32_System_Time",
 ] }
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
 tauri-plugin-process = "2"
 tauri-plugin-log = "2"
 log = "0.4"
+nvml-wrapper = "0.13"
 tokio = { version = "1", features = ["io-util", "macros", "net", "sync"] }

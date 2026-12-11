@@ -224,6 +224,26 @@
           "Image": "imgs/keys/overlay"
         }
       ]
+    },
+    {
+      "Name": "Statistics",
+      "UUID": "app.crystoleum.streamdeck.stats",
+      "Icon": "imgs/actions/stats",
+      "Tooltip": "Shows or hides the statistics overlay",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/stats",
+          "Name": "Shown"
+        },
+        {
+          "Image": "imgs/keys/stats-off",
+          "Name": "Hidden"
+        }
+      ]
     }
   ]
 }
