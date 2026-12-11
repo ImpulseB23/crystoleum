@@ -27,6 +27,7 @@ use windows::core::{Error, GUID, HSTRING, Result};
 
 use crate::faststart;
 use crate::mixdown::{TrackMix, mix_audio};
+use crate::voice::Processing;
 
 use crate::Runtime;
 use crate::d3d::Gpu;
@@ -80,8 +81,8 @@ pub enum Tracks {
     /// Only the first: it already is the mix of the others.
     First,
     /// One, mixed from the tracks in order, each at its level, 1 as recorded and 0 left out,
-    /// and evened out as a voice or not.
-    Levels(Vec<(f32, bool)>),
+    /// with what's done to it as a microphone.
+    Levels(Vec<(f32, Processing)>),
 }
 
 /// What the shared copy will be.
@@ -156,7 +157,7 @@ pub fn share(
             heard: Vec::new(),
             voice,
         };
-        let whole = |gain| part(gain, false);
+        let whole = |gain| part(gain, Processing::default());
         let all: Vec<TrackMix> = match &opts.tracks {
             Tracks::Levels(levels) => levels
                 .iter()

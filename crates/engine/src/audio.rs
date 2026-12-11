@@ -39,7 +39,7 @@ use crate::encoder;
 use crate::mux;
 use crate::pipeline::{self, Epoch, Packet, Track};
 use crate::source;
-use crate::voice::Voice;
+use crate::voice::{Chain, Processing};
 
 const RATE: i64 = 48_000;
 const CHANNELS: u16 = 2;
@@ -89,8 +89,8 @@ pub enum AudioSource {
 pub struct AudioInput {
     pub source: AudioSource,
     pub volume: f32,
-    /// For a microphone: even it out as it's recorded, the way a compressor does for a voice.
-    pub voice: bool,
+    /// For a microphone: what's done to it as it's recorded.
+    pub voice: Processing,
 }
 
 impl From<AudioSource> for AudioInput {
@@ -98,7 +98,7 @@ impl From<AudioSource> for AudioInput {
         Self {
             source,
             volume: 1.0,
-            voice: false,
+            voice: Processing::default(),
         }
     }
 }
@@ -417,7 +417,7 @@ pub(crate) struct Input {
     /// PCM not yet mixed. Every input's buffer starts at the same frame and ends at its
     /// `timeline.pos`.
     pub(crate) pcm: Vec<u8>,
-    voice: Option<Voice>,
+    voice: Option<Chain>,
 }
 
 impl Input {
@@ -428,7 +428,7 @@ impl Input {
             voice,
         } = input;
         Self {
-            voice: (voice && matches!(source, AudioSource::Microphone(_))).then(Voice::new),
+            voice: Chain::new(voice).filter(|_| matches!(source, AudioSource::Microphone(_))),
             device: Device::open(&source),
             pid: source.program_pid(),
             last_check: Instant::now(),
@@ -546,7 +546,7 @@ impl Mixer {
             let input = AudioInput {
                 source: AudioSource::Program(program),
                 volume,
-                voice: false,
+                voice: Processing::default(),
             };
             // Every input's buffer starts at the first frame not mixed yet.
             self.inputs.push(Input::new(input, self.mixed));

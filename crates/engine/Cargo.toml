@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+nnnoiseless = { version = "0.5", default-features = false }
 # The #[implement] macro expands to paths under this crate name.
 windows-core = "0.101"
 windows = { version = "0.101", features = [

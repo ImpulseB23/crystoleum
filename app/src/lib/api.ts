@@ -73,6 +73,8 @@ export interface Settings {
   micVolume: number;
   /** Even out the microphone as it's recorded. */
   micCompressor: boolean;
+  /** Take the room out of the microphone as it's recorded. */
+  micSuppression: boolean;
   microphone: boolean;
   /** Recording devices to use, by id. Empty means the default one. */
   microphones: string[];
@@ -214,15 +216,15 @@ export interface Clip {
   mixed: boolean;
   /** Which of `tracks` are microphones. */
   mics: number[];
-  /** The microphones were evened out in the mix. */
-  compressed: boolean;
+  /** Something was done to the microphones in the mix: noise suppression, the compressor, or both. */
+  processed: boolean;
 }
 
 /** One sound track of a clip as a file of its own. */
 export interface TrackFile {
   name: string;
   path: string;
-  /** For a microphone: the same track evened out as a voice. */
+  /** For a microphone: the same track processed. */
   voiced: string | null;
   /** Its loudest moments from start to end, 0 to 1. */
   peaks: number[];
@@ -235,7 +237,7 @@ export interface TrackEdit {
   end: number;
   /** Stretches inside that part that are silenced, in seconds. */
   gaps: [number, number][];
-  /** Even it out as a voice. */
+  /** Process it as a microphone. */
   voice: boolean;
 }
 

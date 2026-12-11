@@ -1,9 +1,14 @@
-//! Evens out a microphone as it's recorded, the way a channel strip does for a voice: rumble
-//! below the voice is cut, quiet speech is brought up to a steady level and loud speech down
-//! to it, the peaks left over are compressed, and nothing is let through that would clip.
+//! Makes a microphone ready to use as it's recorded, the way a channel strip does for a
+//! voice. The room behind the voice is taken out: fans, keys, hiss. Then the voice is evened
+//! out: rumble below it is cut, quiet speech is brought up to a steady level and loud speech
+//! down to it, the peaks left over are compressed, and nothing is let through that would clip.
 //!
 //! It works on the 48 kHz 16-bit stereo the capture devices deliver, with the voice already in
 //! the middle, so one channel is processed and written to both.
+
+use std::collections::VecDeque;
+
+use nnnoiseless::DenoiseState;
 
 use crate::audio::BLOCK;
 
@@ -76,7 +81,93 @@ impl HighPass {
     }
 }
 
-pub(crate) struct Voice {
+/// What's done to a microphone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Processing {
+    /// Take out the room behind the voice.
+    pub suppress: bool,
+    /// Even the voice out.
+    pub compress: bool,
+}
+
+impl Processing {
+    pub fn any(self) -> bool {
+        self.suppress || self.compress
+    }
+}
+
+/// The steps a microphone goes through, in order.
+pub(crate) struct Chain {
+    denoise: Option<Denoise>,
+    voice: Option<Voice>,
+}
+
+impl Chain {
+    /// Nothing if there's nothing to do.
+    pub(crate) fn new(processing: Processing) -> Option<Self> {
+        processing.any().then(|| Self {
+            denoise: processing.suppress.then(Denoise::new),
+            voice: processing.compress.then(Voice::new),
+        })
+    }
+
+    /// Processes captured sound in place.
+    pub(crate) fn process(&mut self, pcm: &mut [u8]) {
+        for frame in pcm.as_chunks_mut::<BLOCK>().0 {
+            let x = i16::from_le_bytes([frame[0], frame[1]]);
+            let sample = self.sample(x).to_le_bytes();
+            frame[..2].copy_from_slice(&sample);
+            frame[2..].copy_from_slice(&sample);
+        }
+    }
+
+    /// Takes the next sample of the microphone and gives one back processed.
+    pub(crate) fn sample(&mut self, x: i16) -> i16 {
+        let x = match &mut self.denoise {
+            Some(denoise) => denoise.sample(x),
+            None => x,
+        };
+        match &mut self.voice {
+            Some(voice) => voice.sample(x),
+            None => x,
+        }
+    }
+}
+
+/// Noise suppression by RNNoise, a small network trained to tell speech from what isn't.
+struct Denoise {
+    state: Box<DenoiseState<'static>>,
+    /// Samples waiting for a whole frame of them to have come in.
+    waiting: Vec<f32>,
+    /// Samples that are done. It works a frame at a time, so what comes out is a frame, 10 ms,
+    /// behind what goes in.
+    done: VecDeque<f32>,
+}
+
+impl Denoise {
+    fn new() -> Self {
+        Self {
+            state: DenoiseState::new(),
+            waiting: Vec::with_capacity(DenoiseState::FRAME_SIZE),
+            done: VecDeque::from(vec![0.0; DenoiseState::FRAME_SIZE]),
+        }
+    }
+
+    fn sample(&mut self, x: i16) -> i16 {
+        // It takes and gives 16-bit values as floating point.
+        self.waiting.push(x as f32);
+        if self.waiting.len() == DenoiseState::FRAME_SIZE {
+            let mut out = [0.0; DenoiseState::FRAME_SIZE];
+            self.state.process_frame(&mut out, &self.waiting);
+            self.done.extend(out);
+            self.waiting.clear();
+        }
+        let done = self.done.pop_front().expect("a frame is always ahead");
+        done.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
+    }
+}
+
+struct Voice {
     rumble: HighPass,
     /// Mean square of the last few dozen milliseconds: short enough to fall away between
     /// words before the level has followed it down.
@@ -91,7 +182,7 @@ pub(crate) struct Voice {
 }
 
 impl Voice {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             rumble: HighPass::new(RUMBLE),
             power: 0.0,
@@ -102,18 +193,8 @@ impl Voice {
         }
     }
 
-    /// Processes captured sound in place.
-    pub(crate) fn process(&mut self, pcm: &mut [u8]) {
-        for frame in pcm.as_chunks_mut::<BLOCK>().0 {
-            let x = i16::from_le_bytes([frame[0], frame[1]]);
-            let sample = self.sample(x).to_le_bytes();
-            frame[..2].copy_from_slice(&sample);
-            frame[2..].copy_from_slice(&sample);
-        }
-    }
-
     /// Takes the next sample of the voice and gives it back processed.
-    pub(crate) fn sample(&mut self, x: i16) -> i16 {
+    fn sample(&mut self, x: i16) -> i16 {
         let x = self.rumble.run(x as f32 / 32768.0);
 
         // The leveller: follow the voice up at once and down slowly, and not at all into the
@@ -159,6 +240,14 @@ impl Voice {
 mod tests {
     use super::*;
 
+    fn compressor() -> Chain {
+        Chain::new(Processing {
+            suppress: false,
+            compress: true,
+        })
+        .unwrap()
+    }
+
     /// Seconds of a tone at `level` of full scale, as the capture devices deliver it.
     fn tone(hz: f32, level: f32, seconds: f32) -> Vec<u8> {
         (0..(seconds * RATE) as usize)
@@ -203,7 +292,7 @@ mod tests {
     fn quiet_speech_is_brought_up() {
         // -40 dB in: 18 dB is the most it's turned up.
         let mut pcm = tone(300.0, 0.01, 6.0);
-        Voice::new().process(&mut pcm);
+        compressor().process(&mut pcm);
         let (loudness, _) = measure(&pcm);
         assert!((decibels(loudness / 0.00707) - 18.0).abs() < 1.0);
     }
@@ -211,7 +300,7 @@ mod tests {
     #[test]
     fn loud_speech_is_brought_down_and_never_clips() {
         let mut pcm = tone(300.0, 0.9, 6.0);
-        Voice::new().process(&mut pcm);
+        compressor().process(&mut pcm);
         let (loudness, peak) = measure(&pcm);
         assert!(peak <= CEILING + 0.01);
         assert!(decibels(loudness / 0.636) < -6.0);
@@ -220,10 +309,39 @@ mod tests {
     #[test]
     fn two_distances_from_the_microphone_end_up_close_together() {
         let (mut near, mut far) = (tone(300.0, 0.4, 6.0), tone(300.0, 0.04, 6.0));
-        Voice::new().process(&mut near);
-        Voice::new().process(&mut far);
+        compressor().process(&mut near);
+        compressor().process(&mut far);
         // 20 dB apart going in.
         assert!(decibels(measure(&near).0 / measure(&far).0) < 6.0);
+    }
+
+    #[test]
+    fn hiss_is_taken_out_and_nothing_else_changes_length() {
+        // White noise at about -30 dB.
+        let mut seed = 0x2545_f491u32;
+        let mut pcm: Vec<u8> = (0..RATE as usize * 4)
+            .flat_map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let sample = ((seed % 2000) as i16 - 1000).to_le_bytes();
+                [sample[0], sample[1], sample[0], sample[1]]
+            })
+            .collect();
+        let (before, length) = (measure(&pcm).0, pcm.len());
+        let mut chain = Chain::new(Processing {
+            suppress: true,
+            compress: false,
+        })
+        .unwrap();
+        chain.process(&mut pcm);
+        assert_eq!(pcm.len(), length);
+        assert!(decibels(measure(&pcm).0 / before) < -15.0);
+    }
+
+    #[test]
+    fn nothing_to_do_makes_no_chain() {
+        assert!(Chain::new(Processing::default()).is_none());
     }
 
     #[test]
@@ -247,8 +365,7 @@ mod tests {
         // Speech, then five seconds of a room 40 dB below it.
         let mut pcm = tone(300.0, 0.1, 3.0);
         pcm.extend(tone(300.0, 0.001, 5.0));
-        let mut voice = Voice::new();
-        voice.process(&mut pcm);
+        compressor().process(&mut pcm);
         let (room, _) = measure(&pcm);
         // Still about as far below the speech as it came in.
         assert!(decibels(room / 0.000707) < 6.0);

@@ -1,6 +1,6 @@
 //! Splits a clip's sound tracks into one file each and writes a copy with them mixed to one.
 //! Usage: mix <clip.mp4> <out dir> <track> [<track> ...]
-//! A track is its gain, then `v` to even it out as a voice, then `@from-to,from-to` in seconds
+//! A track is its gain, then `v` to process it as a microphone, then `@from-to,from-to` in seconds
 //! for the parts that are heard: `1`, `0.5v`, `1v@0-5,10-15`.
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,7 +21,10 @@ fn main() -> windows::core::Result<()> {
                     .filter_map(|part| part.split_once('-'))
                     .map(|(from, to)| (seconds(from), seconds(to)))
                     .collect(),
-                voice,
+                voice: crystoleum_engine::Processing {
+                    suppress: voice,
+                    compress: voice,
+                },
             }
         })
         .collect();

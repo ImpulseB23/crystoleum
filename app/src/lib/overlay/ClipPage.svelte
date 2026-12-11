@@ -71,7 +71,7 @@
     asked = true;
     clipTracks(clip.path).then(
       // A microphone is heard the way the clip's own mix has it.
-      (tracks) => (files = tracks.map((t) => (clip.compressed && t.voiced ? { ...t, path: t.voiced } : t))),
+      (tracks) => (files = tracks.map((t) => (clip.processed && t.voiced ? { ...t, path: t.voiced } : t))),
       (error) => (note = { text: String(error), failed: true }),
     );
   });

@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use crystoleum_engine::{Codec, Compression, Part, ShareOptions, Tracks};
+use crystoleum_engine::{Codec, Compression, Part, Processing, ShareOptions, Tracks};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -44,8 +44,9 @@ pub struct Clip {
     mixed: bool,
     /// Which of `tracks` are microphones.
     mics: Vec<usize>,
-    /// The microphones were evened out in the mix.
-    compressed: bool,
+    /// Something was done to the microphones in the mix: the room taken out, the voice evened
+    /// out, or both.
+    processed: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -96,7 +97,7 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 tracks: Vec::new(),
                 mixed: false,
                 mics: Vec::new(),
-                compressed: false,
+                processed: false,
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -133,7 +134,7 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
             clip.tracks = tracks.names.clone();
             clip.mixed = tracks.mixed;
             clip.mics = tracks.mics.clone();
-            clip.compressed = tracks.compressed;
+            clip.processed = tracks.processing().any();
         }
     }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
@@ -277,30 +278,44 @@ fn one_track(state: &App, clip: &Path) -> Tracks {
 }
 
 /// How each of a clip's sound tracks goes into a mix of them, in the file's order, from the
-/// `levels` chosen for the ones that have names: its level, and whether it's a microphone
-/// to even out the way the clip's own mix has it.
-pub fn track_levels(state: &App, clip: &Path, levels: &[f32]) -> Vec<(f32, bool)> {
+/// `levels` chosen for the ones that have names: its level, and for a microphone what the
+/// clip's own mix has done to it.
+pub fn track_levels(state: &App, clip: &Path, levels: &[f32]) -> Vec<(f32, Processing)> {
     let known = lock(&state.settings).tracks.get(clip).cloned();
-    let (mixed, mics) = known.map_or((false, Vec::new()), |tracks| {
-        (
-            tracks.mixed,
-            tracks
-                .mics
-                .into_iter()
-                .filter(|_| tracks.compressed)
-                .collect(),
-        )
+    let (mixed, mics, done) = known.map_or((false, Vec::new(), Processing::default()), |tracks| {
+        (tracks.mixed, tracks.mics.clone(), tracks.processing())
     });
+    let of = |index: usize| {
+        if mics.contains(&index) {
+            done
+        } else {
+            Processing::default()
+        }
+    };
     let named = levels
         .iter()
         .enumerate()
-        .map(|(index, level)| (level.clamp(0.0, 2.0), mics.contains(&index)));
+        .map(|(index, level)| (level.clamp(0.0, 2.0), of(index)));
     // The first track of a clip with a mix is all the others at once.
-    mixed
-        .then_some((0.0, false))
-        .into_iter()
-        .chain(named)
-        .collect()
+    let mix = mixed.then_some((0.0, Processing::default()));
+    mix.into_iter().chain(named).collect()
+}
+
+/// What switching a microphone track's processing on in the editor does to it: what the
+/// clip's own mix has, or everything for a clip recorded with none.
+fn editor_processing(state: &App, clip: &Path) -> Processing {
+    let done = lock(&state.settings)
+        .tracks
+        .get(clip)
+        .map_or(Processing::default(), |tracks| tracks.processing());
+    if done.any() {
+        done
+    } else {
+        Processing {
+            suppress: true,
+            compress: true,
+        }
+    }
 }
 
 /// `codec` is what the copy is encoded with; `None` keeps the clip's own.
@@ -570,7 +585,7 @@ fn carry_kept(state: &App, parts: &[Part], first_track: bool, target: &Path) {
 pub struct TrackFile {
     name: String,
     path: PathBuf,
-    /// For a microphone: the same track evened out as a voice.
+    /// For a microphone: the same track processed.
     voiced: Option<PathBuf>,
     /// Its loudest moments from start to end, 0 to 1, for drawing the waveform.
     peaks: Vec<f32>,
@@ -587,7 +602,7 @@ pub struct TrackEdit {
     /// Stretches inside that part that are silenced, in seconds.
     #[serde(default)]
     gaps: Vec<(f64, f64)>,
-    /// Even it out as a voice.
+    /// Process it as a microphone.
     #[serde(default)]
     voice: bool,
 }
@@ -628,6 +643,7 @@ pub fn clip_tracks(
         None => (0, [].as_slice()),
     };
     let mics = known.as_ref().map_or([].as_slice(), |t| t.mics.as_slice());
+    let processing = editor_processing(&state, &path);
     let name = |nth: usize| match names
         .get(nth - first)
         .filter(|_| first + names.len() == count)
@@ -673,7 +689,7 @@ pub fn clip_tracks(
                         .map(|track| crystoleum_engine::TrackMix {
                             gain: (track == nth) as u8 as f32,
                             heard: Vec::new(),
-                            voice: true,
+                            voice: processing,
                         })
                         .collect();
                     crystoleum_engine::mix_audio(&path, &alone, None, &part)
@@ -713,10 +729,11 @@ pub fn mix_clip(
         .tracks
         .get(&path)
         .is_some_and(|tracks| tracks.mixed);
+    let processing = editor_processing(&state, &path);
     let skipped = mixed.then_some(crystoleum_engine::TrackMix {
         gain: 0.0,
         heard: Vec::new(),
-        voice: false,
+        voice: Processing::default(),
     });
     let edits = tracks.iter().map(|track| {
         let heard: Vec<_> = without(track.start, track.end.max(track.start), &track.gaps)
@@ -731,7 +748,11 @@ pub fn mix_clip(
                 track.gain.clamp(0.0, 2.0)
             },
             heard,
-            voice: track.voice,
+            voice: if track.voice {
+                processing
+            } else {
+                Processing::default()
+            },
         }
     });
     let tracks: Vec<_> = skipped.into_iter().chain(edits).collect();

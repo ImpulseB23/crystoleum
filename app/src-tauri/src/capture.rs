@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crystoleum_engine::{
     AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, Finished,
-    MonitorInfo, Session, Sound, WindowInfo,
+    MonitorInfo, Processing, Session, Sound, WindowInfo,
 };
 use serde::Serialize;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -27,8 +27,8 @@ pub struct Capture {
     session: Option<Session>,
     /// The session is keeping an instant replay, not only writing a recording.
     replaying: bool,
-    /// The session evens out its microphones in the mix.
-    mic_compressor: bool,
+    /// What the session does to its microphones in the mix.
+    mic_processing: Processing,
     /// The replay saved last. One saved soon enough after it starts with all of it.
     last_replay: Option<PathBuf>,
     /// Where instant replay keeps its buffer files.
@@ -691,7 +691,8 @@ impl Capture {
             mixed: true,
             names,
             mics: microphones,
-            compressed: self.mic_compressor,
+            compressed: self.mic_processing.compress,
+            suppressed: self.mic_processing.suppress,
         })
     }
 
@@ -895,7 +896,10 @@ impl Capture {
         let video = settings.video(found.size);
 
         let input = |source, percent: u8| AudioInput {
-            voice: settings.mic_compressor && matches!(source, AudioSource::Microphone(_)),
+            voice: Processing {
+                suppress: settings.mic_suppression,
+                compress: settings.mic_compressor,
+            },
             source,
             volume: percent as f32 / 100.0,
         };
@@ -972,7 +976,10 @@ impl Capture {
             video.rate(),
         );
         self.session = Some(session);
-        self.mic_compressor = settings.mic_compressor;
+        self.mic_processing = Processing {
+            suppress: settings.mic_suppression,
+            compress: settings.mic_compressor,
+        };
         self.source = Some(found.name);
         self.target = Some(found.target);
         self.game = found.game;

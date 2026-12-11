@@ -18,7 +18,7 @@ use windows::core::{Error, GUID, HSTRING, Result};
 
 use crate::Runtime;
 use crate::share::{AUDIO_BPS, add_audio, audio_streams, open};
-use crate::voice::Voice;
+use crate::voice::{Chain, Processing};
 
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
 /// Frames mixed and handed to the encoder at a time.
@@ -33,9 +33,9 @@ pub struct TrackMix {
     pub gain: f32,
     /// The parts of the track that are heard, from the start of the file. None means all of it.
     pub heard: Vec<(Duration, Duration)>,
-    /// The track is a voice as it came from the microphone, and is evened out the way the
-    /// recorder does it for the mix.
-    pub voice: bool,
+    /// For a track that's a microphone as it came in: what's done to it, the way the recorder
+    /// does it for the mix.
+    pub voice: Processing,
 }
 
 /// How many sound tracks `src` has.
@@ -54,7 +54,7 @@ struct Input {
     heard: Vec<(i64, i64)>,
     queue: VecDeque<i16>,
     done: bool,
-    voice: Option<Voice>,
+    voice: Option<Chain>,
 }
 
 impl Input {
@@ -170,7 +170,7 @@ pub fn mix_audio(
                 queue: VecDeque::new(),
                 done: false,
                 // It's made for what the recorder writes, which is 48 kHz.
-                voice: (track.voice && rate == 48_000).then(Voice::new),
+                voice: Chain::new(track.voice).filter(|_| rate == 48_000),
             });
         }
         let Some((format, rate, channels)) = shape else {

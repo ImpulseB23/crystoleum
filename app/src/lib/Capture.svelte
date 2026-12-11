@@ -397,6 +397,16 @@
         </span>
       </label>
       <label class="row device">
+        <span>Noise suppression</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={settings.micSuppression}
+          disabled={recording}
+          onchange={(e) => set("micSuppression", e.currentTarget.checked)}
+        />
+      </label>
+      <label class="row device">
         <span>Compressor</span>
         <input
           type="checkbox"

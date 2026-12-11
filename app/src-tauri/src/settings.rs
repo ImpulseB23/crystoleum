@@ -39,6 +39,8 @@ pub struct Settings {
     pub mic_volume: u8,
     /// Even out the microphone as it's recorded.
     pub mic_compressor: bool,
+    /// Take the room out of the microphone as it's recorded.
+    pub mic_suppression: bool,
     pub microphone: bool,
     /// Recording devices to use, by id. Empty means whichever one is the default.
     pub microphones: Vec<String>,
@@ -234,6 +236,18 @@ pub struct Tracks {
     pub mics: Vec<usize>,
     /// The microphones were evened out in the mix. Their own tracks never are.
     pub compressed: bool,
+    /// The room was taken out of the microphones in the mix.
+    pub suppressed: bool,
+}
+
+impl Tracks {
+    /// What was done to the microphones in the mix.
+    pub fn processing(&self) -> crystoleum_engine::Processing {
+        crystoleum_engine::Processing {
+            suppress: self.suppressed,
+            compress: self.compressed,
+        }
+    }
 }
 
 /// Clips made before there was a mix only have a list of names.
@@ -248,6 +262,8 @@ enum SavedTracks {
         mics: Vec<usize>,
         #[serde(default)]
         compressed: bool,
+        #[serde(default)]
+        suppressed: bool,
     },
 }
 
@@ -259,17 +275,20 @@ impl From<SavedTracks> for Tracks {
                 names,
                 mics: Vec::new(),
                 compressed: false,
+                suppressed: false,
             },
             SavedTracks::Tracks {
                 mixed,
                 names,
                 mics,
                 compressed,
+                suppressed,
             } => Self {
                 mixed,
                 names,
                 mics,
                 compressed,
+                suppressed,
             },
         }
     }
@@ -399,6 +418,7 @@ impl Default for Settings {
             desktop_volume: 100,
             mic_volume: 100,
             mic_compressor: true,
+            mic_suppression: true,
             microphone: false,
             microphones: Vec::new(),
             separate_tracks: false,
@@ -599,6 +619,7 @@ impl Settings {
                     s.desktop_volume,
                     s.mic_volume,
                     s.mic_compressor,
+                    s.mic_suppression,
                 ),
                 (
                     s.stretch,

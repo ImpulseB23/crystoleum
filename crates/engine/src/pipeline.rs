@@ -208,7 +208,7 @@ impl Pipeline {
             // mix can still be undone or redone afterwards.
             for mic in opts.audio.iter().filter(|input| is_mic(input)) {
                 groups.push(vec![AudioInput {
-                    voice: false,
+                    voice: Default::default(),
                     ..mic.clone()
                 }]);
                 sounds.push(Sound::Microphone);

@@ -18,6 +18,8 @@ mod share;
 mod source;
 mod voice;
 
+pub use voice::Processing;
+
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};

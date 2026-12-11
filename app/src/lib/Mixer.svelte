@@ -42,9 +42,9 @@
     end: number;
     /** Stretches inside that part that are silenced, in seconds. */
     gaps: [number, number][];
-    /** A microphone has a second version of its track, evened out as a voice. */
+    /** A microphone has a second version of its track, processed. */
     voiced: boolean;
-    compressor: boolean;
+    processing: boolean;
     /** The outline of its waveform as an SVG path. */
     shape: string;
   }
@@ -76,7 +76,7 @@
     return `M ${top.join(" L ")} L ${bottom.join(" L ")} Z`;
   }
 
-  /** The files that play: each track's, and after it a microphone's evened-out version. */
+  /** The files that play: each track's, and after it a microphone's processed version. */
   let files = $state.raw<(TrackFile & { line: number; isVoiced: boolean })[]>([]);
 
   async function load(path: string) {
@@ -94,7 +94,7 @@
         gaps: [],
         voiced: track.voiced !== null,
         // As the clip's own mix has it.
-        compressor: track.voiced !== null && clip.compressed,
+        processing: track.voiced !== null && clip.processed,
         shape: outline(track.peaks),
       }));
       files = tracks.flatMap((track, line) => [
@@ -127,7 +127,7 @@
       (file, seconds) => {
         const line = lines[files[file].line];
         // Of a microphone's two versions, only the one that's switched on is heard.
-        return line && files[file].isVoiced === line.compressor ? gainAt(line, seconds) : 0;
+        return line && files[file].isVoiced === line.processing ? gainAt(line, seconds) : 0;
       },
       () => (muted ? 0 : volume),
     );
@@ -197,7 +197,7 @@
       start: line.start,
       end: endOf(line),
       gaps: line.gaps,
-      voice: line.compressor,
+      voice: line.processing,
     })),
   );
 
@@ -238,10 +238,10 @@
             {#if line.voiced}
               <button
                 class="tool switch"
-                aria-label="Compressor"
-                title="Compressor"
-                aria-pressed={line.compressor}
-                onclick={() => (line.compressor = !line.compressor)}
+                aria-label="Voice processing"
+                title="Voice processing"
+                aria-pressed={line.processing}
+                onclick={() => (line.processing = !line.processing)}
               >
                 <CompressorIcon size={15} />
               </button>
