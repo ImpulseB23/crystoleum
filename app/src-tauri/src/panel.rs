@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SWP_FRAMECHANGED,
     SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW,
@@ -153,6 +154,11 @@ pub fn toggle(app: &AppHandle) -> Result<(), String> {
     if matches!(state.phase, Phase::Opening | Phase::Shown) {
         drop(state);
         leave(app);
+        return Ok(());
+    }
+    // A window shown over a game in exclusive fullscreen throws the game out of it.
+    if unsafe { SHQueryUserNotificationState() } == Ok(QUNS_RUNNING_D3D_FULL_SCREEN) {
+        log::info!("overlay not opened: the game is in exclusive fullscreen");
         return Ok(());
     }
     state.phase = Phase::Opening;
