@@ -24,6 +24,8 @@ const FPS: u32 = 60;
 pub struct Montage {
     range: Option<(f64, f64)>,
     download: bool,
+    /// Lines the copy is brought down to, when the clip has more.
+    height: Option<u32>,
     /// As for a compressed copy.
     levels: Option<Vec<f32>>,
 }
@@ -39,8 +41,9 @@ fn ffmpeg() -> Result<PathBuf, String> {
     }
 }
 
-/// The picture's part of the filter graph, for footage recorded at `fps`.
-fn picture(fps: u32) -> String {
+/// The picture's part of the filter graph, for footage recorded at `fps`. `lines` is the height
+/// to bring it down to.
+fn picture(fps: u32, lines: Option<u32>) -> String {
     // Each frame is made of all the recorded ones that fall into it, which smooths motion the
     // way a longer exposure does. That needs them evenly apart, and recordings vary a little.
     let blend = (fps as f32 / FPS as f32).round() as u32;
@@ -49,9 +52,15 @@ fn picture(fps: u32) -> String {
     } else {
         format!("fps={fps}")
     };
+    // Several pixels averaged into one keep more of the detail than the same file size spent on
+    // all of them.
+    let size = lines.map_or(String::new(), |lines| {
+        format!(",scale=-2:{lines}:flags=lanczos")
+    });
     // Nothing is sharpened: on blended frames it brings out every edge twice, as grain.
     format!(
-        "[0:v:0]{rate},vibrance=intensity=0.3,eq=contrast=1.05:saturation=1.04,format=yuv420p[v]"
+        "[0:v:0]{rate}{size},vibrance=intensity=0.3,eq=contrast=1.05:saturation=1.04,\
+         format=yuv420p[v]"
     )
 }
 
@@ -87,6 +96,7 @@ fn render(
     clip: &Path,
     target: &Path,
     range: Option<(f64, f64)>,
+    height: Option<u32>,
     sound: impl FnOnce(usize) -> Option<String>,
     mut progress: impl FnMut(f64),
 ) -> Result<(), String> {
@@ -94,7 +104,7 @@ fn render(
     let plan = crystoleum_engine::plan_share(clip, &source).map_err(|e| e.message())?;
     let tracks = crystoleum_engine::audio_tracks(clip).map_err(|e| e.message())?;
     let sound = sound(tracks).filter(|_| tracks > 0);
-    let mut graph = picture(plan.fps);
+    let mut graph = picture(plan.fps, height.filter(|lines| *lines < plan.height));
     if let Some(sound) = &sound {
         graph = format!("{graph};{sound}");
     }
@@ -158,6 +168,7 @@ pub fn montage_clip(
     let Montage {
         range,
         download,
+        height,
         levels,
     } = options;
     let ffmpeg = ffmpeg()?;
@@ -170,7 +181,8 @@ pub fn montage_clip(
     });
     let target = clips::copy_target(&app, &state, &path, &format!("montage{cut}"), download)?;
     let sound = |tracks| sound(tracks, mixed, levels.as_deref());
-    render(&ffmpeg, &path, &target, range, sound, clips::progress(&app))?;
+    let progress = clips::progress(&app);
+    render(&ffmpeg, &path, &target, range, height, sound, progress)?;
     let bytes = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
     Ok(Shared::new(target, bytes))
 }
@@ -181,15 +193,20 @@ mod tests {
 
     #[test]
     fn high_frame_rates_are_blended_into_60() {
-        assert!(picture(120).starts_with("[0:v:0]fps=120,tmix=frames=2,fps=60,vibrance"));
-        assert!(picture(240).starts_with("[0:v:0]fps=240,tmix=frames=4,fps=60,vibrance"));
-        assert!(picture(119).contains("tmix=frames=2"));
-        assert!(!picture(120).contains("unsharp"));
+        assert!(picture(120, None).starts_with("[0:v:0]fps=120,tmix=frames=2,fps=60,vibrance"));
+        assert!(picture(240, None).starts_with("[0:v:0]fps=240,tmix=frames=4,fps=60,vibrance"));
+        assert!(picture(119, None).contains("tmix=frames=2"));
+        assert!(!picture(120, None).contains("unsharp"));
+    }
+
+    #[test]
+    fn a_smaller_copy_is_scaled_after_blending() {
+        assert!(picture(120, Some(1080)).contains("fps=60,scale=-2:1080:flags=lanczos,vibrance"));
     }
 
     #[test]
     fn footage_at_60_fps_keeps_its_rate() {
-        assert!(picture(60).starts_with("[0:v:0]fps=60,vibrance"));
+        assert!(picture(60, None).starts_with("[0:v:0]fps=60,vibrance"));
     }
 
     #[test]
@@ -226,6 +243,7 @@ mod tests {
             &clip,
             &target,
             Some((2.0, 8.0)),
+            Some(1080),
             |tracks| sound(tracks, false, None),
             |fraction| reported.push(fraction),
         )

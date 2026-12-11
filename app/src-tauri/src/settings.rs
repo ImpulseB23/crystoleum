@@ -327,11 +327,12 @@ const QUANTIZER: u32 = 10;
 pub const MIN_MBPS: u32 = 2;
 pub const MAX_MBPS: u32 = 400;
 
-/// A bitrate at which gameplay looks clean: 0.36 bits per pixel per frame. On 1440p60 that is
-/// 80 Mbps, between two settings measured against a lossless original at VMAF 94.8 (65 Mbps)
-/// and 97.7 (114 Mbps).
+/// A bitrate at which fast gameplay stays crisp: half a bit per pixel per frame. On 1440p60
+/// that is 110 Mbps, where a recording measured VMAF 97.7 against a lossless original. At
+/// 0.36, a 1440p120 recording of a shooter sat at its ceiling through a quarter of the clip,
+/// all of it the action.
 pub fn recommended_mbps(width: u32, height: u32, fps: u32) -> u32 {
-    let mbps = width as u64 * height as u64 * fps as u64 * 36 / 100 / 1_000_000;
+    let mbps = width as u64 * height as u64 * fps as u64 / 2 / 1_000_000;
     ((mbps as u32 + 2) / 5 * 5).clamp(5, MAX_MBPS)
 }
 
@@ -631,11 +632,12 @@ mod tests {
 
     #[test]
     fn recommended_bitrate_follows_resolution_and_frame_rate() {
-        assert_eq!(recommended_mbps(2560, 1440, 60), 80);
-        assert_eq!(recommended_mbps(1920, 1080, 60), 45);
-        assert_eq!(recommended_mbps(1280, 720, 30), 10);
+        assert_eq!(recommended_mbps(2560, 1440, 60), 110);
+        assert_eq!(recommended_mbps(2560, 1440, 120), 220);
+        assert_eq!(recommended_mbps(1920, 1080, 60), 60);
+        assert_eq!(recommended_mbps(1280, 720, 30), 15);
         assert_eq!(recommended_mbps(854, 480, 30), 5);
-        assert_eq!(recommended_mbps(3840, 2160, 120), 360);
+        assert_eq!(recommended_mbps(3840, 2160, 60), 250);
         assert_eq!(recommended_mbps(7680, 4320, 120), MAX_MBPS);
     }
 
@@ -643,14 +645,14 @@ mod tests {
     fn video_uses_the_recommendation_until_a_bitrate_is_set() {
         let mut s = Settings::default();
         let v = s.video(QHD);
-        assert_eq!((v.width, v.height, v.fps, v.mbps), (2560, 1440, 60, 80));
+        assert_eq!((v.width, v.height, v.fps, v.mbps), (2560, 1440, 60, 110));
         s.resolution = 1080;
-        assert_eq!(s.video(QHD).mbps, 45);
+        assert_eq!(s.video(QHD).mbps, 60);
         s.bitrate_mbps = 12;
         let v = s.video(QHD);
         assert_eq!(
             (v.width, v.height, v.mbps, v.recommended),
-            (1920, 1080, 12, 45)
+            (1920, 1080, 12, 60)
         );
         assert_eq!(
             v.rate(),

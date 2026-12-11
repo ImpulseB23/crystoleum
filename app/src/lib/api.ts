@@ -356,8 +356,15 @@ export const montageClip = (
   path: string,
   range: Range | null,
   download: boolean,
+  /** Lines to bring the copy down to, or null to keep the clip's. */
+  height: number | null,
   levels?: number[],
-) => invoke<Shared>("montage_clip", { path, options: { range, download, levels: levels ?? null } });
+) =>
+  invoke<Shared>("montage_clip", { path, options: { range, download, height, levels: levels ?? null } });
+/** Where the choice of size for a montage copy is remembered: "original", or lines. */
+export const MONTAGE_SIZE_KEY = "crystoleum.montageSize";
+/** The size remembered for montage copies: 1080 lines unless the original was chosen. */
+export const montageHeight = () => (localStorage.getItem(MONTAGE_SIZE_KEY) === "original" ? null : 1080);
 /** Puts back the sound a clip would have had with desktop audio unmuted. */
 export const recoverAudio = (path: string) => invoke<void>("recover_audio", { path });
 /** Replaces a clip with a smaller version of itself and returns the new size in bytes. */

@@ -8,6 +8,8 @@
     copyClip,
     exportClip,
     montageClip,
+    montageHeight,
+    MONTAGE_SIZE_KEY,
     listCodecs,
     sharePlan,
     type ShareInfo,
@@ -39,8 +41,10 @@
 
   const MONTAGE_KEY = "crystoleum.montage";
   let montage = $state(localStorage.getItem(MONTAGE_KEY) === "on");
+  let size = $state(montageHeight());
   $effect(() => {
     localStorage.setItem(MONTAGE_KEY, montage ? "on" : "off");
+    localStorage.setItem(MONTAGE_SIZE_KEY, size === null ? "original" : String(size));
     done = null;
   });
 
@@ -138,7 +142,7 @@
       const download = destination === "downloads";
       const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
       const copy = montage
-        ? await montageClip(clip.path, range, download, kept)
+        ? await montageClip(clip.path, range, download, size, kept)
         : await exportClip(clip.path, level, range, codec, download, kept);
       if (destination === "clipboard") await copyClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
@@ -158,6 +162,20 @@
       <span>Montage look</span>
       <input type="checkbox" role="switch" bind:checked={montage} disabled={progress !== null} />
     </label>
+
+    {#if montage && plans.original && plans.original.height > 1080}
+      <div class="field">
+        <span class="label">Resolution</span>
+        <div class="options" role="radiogroup" aria-label="Resolution">
+          <button role="radio" aria-checked={size === 1080} disabled={progress !== null} onclick={() => (size = 1080)}>
+            <span>1080p</span>
+          </button>
+          <button role="radio" aria-checked={size === null} disabled={progress !== null} onclick={() => (size = null)}>
+            <span class="numeric">{plans.original.height}p</span>
+          </button>
+        </div>
+      </div>
+    {/if}
 
     {#if !montage}
     <div class="field">
@@ -238,7 +256,11 @@
       {:else if progress !== null}
         <progress value={progress} max="1"></progress>
       {:else if info}
-        <span class="numeric">{info.height}p, {montage ? Math.min(info.fps, 60) : info.fps} fps, {clock(info.seconds)}</span>
+        {#if montage && plans.original}
+          <span class="numeric">{Math.min(size ?? Infinity, plans.original.height)}p, {Math.min(plans.original.fps, 60)} fps, {clock(info.seconds)}</span>
+        {:else}
+          <span class="numeric">{info.height}p, {info.fps} fps, {clock(info.seconds)}</span>
+        {/if}
       {/if}
     </p>
 
