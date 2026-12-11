@@ -49,8 +49,8 @@ pub struct Settings {
     pub favourites: BTreeSet<PathBuf>,
     /// Moments marked while recording, in seconds from the start of each recording.
     pub bookmarks: BTreeMap<PathBuf, Vec<f64>>,
-    /// What each sound track of a clip holds, for clips recorded with separate tracks.
-    pub tracks: BTreeMap<PathBuf, Vec<String>>,
+    /// What the sound tracks of a clip hold, for clips recorded with separate tracks.
+    pub tracks: BTreeMap<PathBuf, Tracks>,
     /// Show the small confirmation that appears on screen after an action.
     pub notifications: bool,
     /// Where on the screen it shows.
@@ -214,6 +214,38 @@ pub struct GameRule {
 pub struct KeptAudio {
     pub file: PathBuf,
     pub expires: u64,
+    /// What its sound tracks hold, which the clip's are replaced with.
+    #[serde(default)]
+    pub tracks: Option<Tracks>,
+}
+
+/// The sound tracks of a clip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedTracks")]
+pub struct Tracks {
+    /// The first track is the mix of the others, which `names` leaves out.
+    pub mixed: bool,
+    pub names: Vec<String>,
+}
+
+/// Clips made before there was a mix only have a list of names.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedTracks {
+    Names(Vec<String>),
+    Tracks { mixed: bool, names: Vec<String> },
+}
+
+impl From<SavedTracks> for Tracks {
+    fn from(saved: SavedTracks) -> Self {
+        match saved {
+            SavedTracks::Names(names) => Self {
+                mixed: false,
+                names,
+            },
+            SavedTracks::Tracks { mixed, names } => Self { mixed, names },
+        }
+    }
 }
 
 /// Which of a game's matches are recorded.
@@ -554,6 +586,17 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_both_kinds_of_track_lists() {
+        let read = |json| serde_json::from_str::<Tracks>(json).unwrap();
+        let old = read(r#"["Desktop","Microphone"]"#);
+        assert!(!old.mixed && old.names.len() == 2);
+        let new = read(r#"{"mixed":true,"names":["Discord"]}"#);
+        assert!(new.mixed && new.names == ["Discord"]);
+        let written = serde_json::to_string(&new).unwrap();
+        assert_eq!(read(&written), new);
+    }
 
     const QHD: (u32, u32) = (2560, 1440);
 

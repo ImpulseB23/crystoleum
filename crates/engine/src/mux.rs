@@ -1,5 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter,
     MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
@@ -13,40 +15,67 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::core::{HSTRING, Result};
 
-use crate::audio::AudioFormat;
+use crate::audio::{AAC_FRAMES, AudioFormat, frame_at, time_at};
 use crate::encoder::{self, Codec};
+use crate::faststart;
 use crate::pipeline::{Formats, Packet, Track, VideoFormat};
+
+/// How far behind the picture a program's track may be before silence is written to it. Longer
+/// than sound takes to arrive, so that none comes too late.
+const LAG: i64 = 2 * 10_000_000;
 
 /// Writes already-encoded video and AAC packets into an MP4 without re-encoding (sink writer
 /// passthrough). Each audio source becomes its own track.
 pub struct Mp4Writer {
     writer: IMFSinkWriter,
+    path: PathBuf,
     /// The stream each track goes to, or `None` for a track this file leaves out.
     video: Option<u32>,
-    audio: Vec<Option<u32>>,
+    audio: Vec<Option<Output>>,
+    silence: Arc<[u8]>,
+    /// Include what was recorded while desktop audio was muted.
+    unmuted: bool,
+}
+
+struct Output {
+    stream: u32,
+    /// For a program's track, which only gets packets while the program can be heard.
+    program: Option<Filled>,
+}
+
+#[derive(Default)]
+struct Filled {
+    /// The first frame nothing has been written for yet, once writing has started.
+    next: Option<i64>,
+    heard: bool,
 }
 
 impl Mp4Writer {
-    /// A clip: the video and every audio track that isn't an unmuted twin.
-    pub fn create(path: &Path, formats: &Formats) -> Result<Self> {
-        Self::with_tracks(path, formats, true, formats.clip_tracks())
+    /// A clip: the video, every audio track that isn't an unmuted twin, and the given program
+    /// tracks.
+    pub fn create(path: &Path, formats: &Formats, programs: &[usize]) -> Result<Self> {
+        let tracks = formats.clip_tracks();
+        Self::with_tracks(path, formats, true, tracks, programs)
     }
 
-    /// The sound of a clip as it would be with nothing muted, as a sound-only file with the
-    /// same tracks in the same order, if the session keeps muted sound.
-    pub fn kept(path: &Path, formats: &Formats) -> Result<Option<Self>> {
+    /// The sound of a clip as it would be with nothing muted, as a sound-only file, if the
+    /// session keeps muted sound.
+    pub fn kept(path: &Path, formats: &Formats, programs: &[usize]) -> Result<Option<Self>> {
         if formats.kept.is_empty() {
             return Ok(None);
         }
-        Self::with_tracks(path, formats, false, formats.unmuted_tracks()).map(Some)
+        let tracks = formats.unmuted_tracks();
+        Self::with_tracks(path, formats, false, tracks, programs).map(Some)
     }
 
-    /// `tracks` are the audio tracks to write, in the order their streams should have.
+    /// `tracks` and then `programs` are the audio tracks to write, in the order their streams
+    /// should have.
     fn with_tracks(
         path: &Path,
         formats: &Formats,
         video: bool,
         tracks: impl Iterator<Item = usize>,
+        programs: &[usize],
     ) -> Result<Self> {
         let mut attrs: Option<IMFAttributes> = None;
         unsafe { MFCreateAttributes(&mut attrs, 2)? };
@@ -65,44 +94,165 @@ impl Mp4Writer {
             writer.SetInputMediaType(stream, &media_type, None)?;
             Ok::<_, windows::core::Error>(stream)
         };
+        let unmuted = !video;
         let video = video
             .then(|| add(video_type(&formats.video)?))
             .transpose()?;
-        let mut audio = vec![None; formats.audio.len()];
-        for index in tracks {
-            audio[index] = Some(add(audio_type(&formats.audio[index])?)?);
+        let mut audio: Vec<Option<Output>> = Vec::new();
+        audio.resize_with(formats.audio.len(), || None);
+        for index in tracks.chain(programs.iter().copied()) {
+            audio[index] = Some(Output {
+                stream: add(audio_type(&formats.audio[index])?)?,
+                program: formats.slots.contains(&index).then(Filled::default),
+            });
         }
         unsafe { writer.BeginWriting()? };
         Ok(Self {
             writer,
+            path: path.to_owned(),
             video,
             audio,
+            silence: formats.silence.clone(),
+            unmuted,
         })
     }
 
     /// Writes `packet` with its timestamp shifted back by `base`, so a file starts at zero no
     /// matter when in the session it was cut. Packets from before `base`, and those of tracks
     /// this file leaves out, are skipped.
-    pub fn write(&self, packet: &Packet, base: i64) -> Result<()> {
-        let stream = match packet.track {
-            Track::Video => self.video,
-            Track::Audio(i) => self.audio[i],
-        };
-        let Some(stream) = stream.filter(|_| packet.time >= base) else {
+    pub fn write(&mut self, packet: &Packet, base: i64) -> Result<()> {
+        if packet.time < base {
             return Ok(());
+        }
+        let stream = match packet.track {
+            Track::Video => {
+                self.fill(packet.time - LAG, base)?;
+                self.video
+            }
+            Track::Audio(index) => {
+                let program = self.audio[index]
+                    .as_ref()
+                    .is_some_and(|output| output.program.is_some());
+                if program && !self.make_room(index, packet, base)? {
+                    return Ok(());
+                }
+                self.audio[index].as_ref().map(|output| output.stream)
+            }
         };
-        let sample = memory_sample(&packet.data, packet.time - base, packet.duration)?;
+        match stream {
+            Some(stream) => self.put(
+                stream,
+                &packet.data,
+                packet.time - base,
+                packet.duration,
+                packet.keyframe,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    fn put(&self, stream: u32, data: &[u8], time: i64, length: i64, key: bool) -> Result<()> {
+        let sample = memory_sample(data, time, length)?;
         unsafe {
-            if packet.keyframe {
+            if key {
                 sample.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
             }
             self.writer.WriteSample(stream, &sample)
         }
     }
 
-    pub fn finish(self) -> Result<()> {
-        unsafe { self.writer.Finalize() }
+    /// Fills a program's track up to `packet`, which is about to be written to it. Returns false
+    /// if it has no place in this file: it was muted, or silence has been written there already.
+    fn make_room(&mut self, index: usize, packet: &Packet, base: i64) -> Result<bool> {
+        if packet.muted && !self.unmuted {
+            return Ok(false);
+        }
+        self.fill_track(index, packet.time, base)?;
+        let frame = frame_at(packet.time);
+        let Some(filled) = self.audio[index].as_mut().and_then(|o| o.program.as_mut()) else {
+            return Ok(false);
+        };
+        if filled.next.is_some_and(|next| frame < next) {
+            return Ok(false);
+        }
+        filled.next = Some(frame + AAC_FRAMES as i64);
+        filled.heard = true;
+        Ok(true)
     }
+
+    /// Writes silence to every program's track up to `time`, wherever nothing has been written.
+    pub fn fill(&mut self, time: i64, base: i64) -> Result<()> {
+        (0..self.audio.len()).try_for_each(|index| self.fill_track(index, time, base))
+    }
+
+    fn fill_track(&mut self, index: usize, time: i64, base: i64) -> Result<()> {
+        let Some(Output {
+            stream,
+            program: Some(filled),
+        }) = &self.audio[index]
+        else {
+            return Ok(());
+        };
+        let stream = *stream;
+        let step = AAC_FRAMES as i64;
+        let start = filled.next.unwrap_or_else(|| first_frame(base));
+        let mut next = start;
+        while next + step <= frame_at(time) {
+            let at = time_at(next);
+            let length = time_at(next + step) - at;
+            self.put(stream, &self.silence, at - base, length, true)?;
+            next += step;
+        }
+        if let Some(Some(filled)) = self.audio[index].as_mut().map(|o| o.program.as_mut()) {
+            filled.next = Some(next);
+        }
+        Ok(())
+    }
+
+    /// Leaves out everything up to `time`: a recording was paused until then.
+    pub fn skip_to(&mut self, time: i64) {
+        for output in self.audio.iter_mut().flatten() {
+            if let Some(filled) = &mut output.program {
+                filled.next = Some(first_frame(time));
+            }
+        }
+    }
+
+    /// Completes the file, which ends at `end`, and removes the tracks of programs that were
+    /// never heard. Returns the tracks of those that were.
+    pub fn finish(mut self, end: i64, base: i64) -> Result<Vec<usize>> {
+        self.fill(end, base)?;
+        unsafe { self.writer.Finalize()? };
+        let (mut heard, mut unused) = (Vec::new(), Vec::new());
+        for (index, output) in self.audio.iter().enumerate() {
+            let Some(Output {
+                stream,
+                program: Some(filled),
+            }) = output
+            else {
+                continue;
+            };
+            if filled.heard {
+                heard.push(index);
+            } else {
+                unused.push(*stream as usize);
+            }
+        }
+        let path = std::mem::take(&mut self.path);
+        // The file stays open for as long as its writer exists.
+        drop(self);
+        if !unused.is_empty() {
+            faststart::drop_tracks(&path, &unused)
+                .map_err(|e| windows::core::Error::new(E_FAIL, e.to_string()))?;
+        }
+        Ok(heard)
+    }
+}
+
+/// The first frame at or after `time` that a packet can start at.
+fn first_frame(time: i64) -> i64 {
+    let step = AAC_FRAMES as i64;
+    (frame_at(time) + step - 1).div_euclid(step) * step
 }
 
 fn video_type(format: &VideoFormat) -> Result<IMFMediaType> {

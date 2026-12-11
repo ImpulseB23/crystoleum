@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crystoleum_engine::{
-    AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, MonitorInfo,
-    Session, WindowInfo,
+    AudioInput, AudioLayout, AudioLevels, AudioSource, CaptureOptions, CaptureTarget, Finished,
+    MonitorInfo, Session, Sound, WindowInfo,
 };
 use serde::Serialize;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -17,7 +17,7 @@ use crate::games::{Icon, Library, Running};
 /// Folder beside the replay buffer that holds the unmuted sound of clips, until it expires.
 pub const KEPT_DIR: &str = "kept-audio";
 use crate::matches::{Match, MatchKind};
-use crate::settings::{AudioMode, MatchRule, Settings, Source};
+use crate::settings::{AudioMode, MatchRule, Settings, Source, Tracks};
 
 /// Owns the capture session and decides when one needs to exist: while instant replay is on, or
 /// for as long as a recording runs.
@@ -48,8 +48,6 @@ pub struct Capture {
     recording_since: Option<Instant>,
     /// Moments bookmarked in the recording in progress, in seconds from its start.
     marks: Vec<f64>,
-    /// What each sound track of the running session holds, when they're kept separate.
-    track_names: Vec<String>,
     /// When the game being captured closed. Its replay stays for a while so that the last
     /// moments can still be saved.
     closed: Option<Instant>,
@@ -126,8 +124,12 @@ pub struct Saved {
     /// The sound as it would have been without the desktop mute, if that was on during the
     /// clip and muted sound is being kept.
     pub kept: Option<PathBuf>,
-    /// What each of its sound tracks holds, if it has more than one.
-    pub tracks: Vec<String>,
+    /// What its sound tracks hold, if it has more than one.
+    #[serde(skip)]
+    pub tracks: Option<Tracks>,
+    /// The same for `kept`.
+    #[serde(skip)]
+    pub kept_tracks: Option<Tracks>,
 }
 
 /// What a periodic check did by itself, for the caller to show.
@@ -619,16 +621,56 @@ impl Capture {
             })?;
         let path = output_path(&settings.output_dir, game.as_deref(), "Replay", "mp4")?;
         let kept = self.kept_file(settings);
-        let (length, has_kept) = session
+        let finished = session
             .save_replay(&path, kept.as_deref())
             .map_err(|e| e.message())?;
-        Ok(Saved {
+        Ok(self.saved(path, kept, Vec::new(), finished))
+    }
+
+    fn saved(
+        &self,
+        path: PathBuf,
+        kept: Option<PathBuf>,
+        marks: Vec<f64>,
+        finished: Finished,
+    ) -> Saved {
+        Saved {
             path,
-            seconds: length.as_secs_f64(),
-            marks: Vec::new(),
-            kept: kept.filter(|_| has_kept),
-            tracks: self.track_names.clone(),
-        })
+            seconds: finished.length.as_secs_f64(),
+            marks,
+            kept: kept.filter(|_| finished.kept.is_some()),
+            tracks: self.tracks(&finished.tracks),
+            kept_tracks: finished.kept.and_then(|sounds| self.tracks(&sounds)),
+        }
+    }
+
+    /// What to call the sound tracks of a file: a game by its name, another program by what it
+    /// calls itself, and microphones numbered when there are several.
+    fn tracks(&self, sounds: &[Sound]) -> Option<Tracks> {
+        if sounds.len() < 2 {
+            return None;
+        }
+        let mics = sounds.iter().filter(|s| **s == Sound::Microphone).count();
+        let mut mic = 0;
+        let names = sounds
+            .iter()
+            .filter_map(|sound| match sound {
+                Sound::Mix => None,
+                Sound::Microphone => {
+                    mic += 1;
+                    Some(if mics > 1 {
+                        format!("Microphone {mic}")
+                    } else {
+                        "Microphone".to_string()
+                    })
+                }
+                Sound::Program(program) => Some(match self.library.game_of(program.pid) {
+                    Some(game) => game.to_string(),
+                    None => program.name(),
+                }),
+            })
+            .collect();
+        Some(Tracks { mixed: true, names })
     }
 
     /// Starts a recording, or stops the one in progress and returns the finished file. For the
@@ -689,14 +731,7 @@ impl Capture {
                 self.stop();
             }
             let marks = std::mem::take(&mut self.marks);
-            let tracks = self.track_names.clone();
-            return Ok(stopped.map(|(length, has_kept)| Saved {
-                path,
-                seconds: length.as_secs_f64(),
-                marks,
-                kept: kept.filter(|_| has_kept),
-                tracks,
-            }));
+            return Ok(stopped.map(|finished| self.saved(path, kept, marks, finished)));
         }
 
         let own_session = self.session.is_none();
@@ -843,8 +878,12 @@ impl Capture {
         };
         let mut audio = Vec::new();
         if settings.system_audio {
-            match (found.pid, settings.audio_mode) {
-                // With a window as the source, only that program's sound belongs in the clip.
+            // With a window as the source, only that program's sound belongs in the clip, unless
+            // every program gets a track that can be muted afterwards.
+            match (
+                found.pid.filter(|_| !settings.separate_tracks),
+                settings.audio_mode,
+            ) {
                 (Some(pid), _) => audio.push(input(AudioSource::App(pid), settings.desktop_volume)),
                 (None, AudioMode::All) if settings.audio_blocked.is_empty() => {
                     audio.push(input(AudioSource::System, settings.desktop_volume));
@@ -870,11 +909,6 @@ impl Capture {
                 chosen.map(|id| input(AudioSource::Microphone(Some(id)), settings.mic_volume)),
             );
         }
-        let track_names = if settings.separate_tracks && audio.len() > 1 {
-            track_names(&audio, &found.name)
-        } else {
-            Vec::new()
-        };
         // A setting carried over from another computer may name a codec this one can't encode.
         let codec = Some(settings.codec.engine())
             .filter(|codec| crystoleum_engine::codecs().contains(codec))
@@ -915,7 +949,6 @@ impl Capture {
             video.rate(),
         );
         self.session = Some(session);
-        self.track_names = track_names;
         self.source = Some(found.name);
         self.target = Some(found.target);
         self.game = found.game;
@@ -963,30 +996,4 @@ fn output_path(
         n += 1;
     }
     Ok(path)
-}
-
-/// What to call each sound track: the desktop, a program by its name, or a microphone, numbered
-/// when there are several.
-fn track_names(inputs: &[AudioInput], window: &str) -> Vec<String> {
-    let mics = inputs
-        .iter()
-        .filter(|input| matches!(input.source, AudioSource::Microphone(_)))
-        .count();
-    let mut mic = 0;
-    inputs
-        .iter()
-        .map(|input| match &input.source {
-            AudioSource::System | AudioSource::AllExcept(_) => "Desktop".to_string(),
-            AudioSource::App(_) => window.to_string(),
-            AudioSource::Program(exe) => exe.strip_suffix(".exe").unwrap_or(exe).to_string(),
-            AudioSource::Microphone(_) => {
-                mic += 1;
-                if mics > 1 {
-                    format!("Microphone {mic}")
-                } else {
-                    "Microphone".to_string()
-                }
-            }
-        })
-        .collect()
 }

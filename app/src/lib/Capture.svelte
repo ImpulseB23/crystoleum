@@ -409,7 +409,7 @@
       {/each}
     {/if}
     <label class="row">
-      <span>Separate audio tracks <small>For editing</small></span>
+      <span>Separate audio tracks <small>One per app</small></span>
       <input
         type="checkbox"
         role="switch"

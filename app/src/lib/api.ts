@@ -206,6 +206,8 @@ export interface Clip {
   keptUntil: number | null;
   /** What each of its sound tracks holds, if it was recorded with separate tracks. */
   tracks: string[];
+  /** It has the mix of them all as well, which is what plays when it's just watched. */
+  mixed: boolean;
 }
 
 /** One sound track of a clip as a file of its own. */

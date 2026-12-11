@@ -42,11 +42,19 @@ fn main() {
         full_chroma: false,
         stretch: true,
         cursor: true,
-        audio: vec![
-            AudioSource::System.into(),
-            AudioSource::Microphone(None).into(),
-        ],
-        audio_layout: AudioLayout::Mixed,
+        audio: if args.iter().any(|a| a == "--no-mic") {
+            vec![AudioSource::System.into()]
+        } else {
+            vec![
+                AudioSource::System.into(),
+                AudioSource::Microphone(None).into(),
+            ]
+        },
+        audio_layout: if args.iter().any(|a| a == "--separate") {
+            AudioLayout::Separate
+        } else {
+            AudioLayout::Mixed
+        },
         frame: None,
         mic_muted: Default::default(),
         desktop_muted: desktop_muted.clone(),
@@ -131,10 +139,12 @@ fn save(replay: &Session, dir: &Path) {
         .as_millis();
     let path = dir.join(format!("clip-{stamp}.mp4"));
     match replay.save_replay(&path, Some(&path.with_extension("kept.mp4"))) {
-        Ok((length, kept)) => println!(
-            "saved {:.1}s to {}, kept sound: {kept}",
-            length.as_secs_f64(),
-            path.display()
+        Ok(done) => println!(
+            "saved {:.1}s to {}, tracks {:?}, kept {:?}",
+            done.length.as_secs_f64(),
+            path.display(),
+            done.tracks,
+            done.kept
         ),
         Err(e) => eprintln!("save failed: {e}"),
     }
@@ -142,9 +152,14 @@ fn save(replay: &Session, dir: &Path) {
 
 fn record(session: &Session, dir: &Path) {
     let result = if session.is_recording() {
-        session.stop_recording().map(|done| {
-            let (length, kept) = done.unwrap_or_default();
-            format!("recorded {:.1}s, kept sound: {kept}", length.as_secs_f64())
+        session.stop_recording().map(|done| match done {
+            Some(done) => format!(
+                "recorded {:.1}s, tracks {:?}, kept {:?}",
+                done.length.as_secs_f64(),
+                done.tracks,
+                done.kept
+            ),
+            None => "nothing was being recorded".into(),
         })
     } else {
         let stamp = SystemTime::now()

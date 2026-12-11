@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -12,12 +13,13 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::core::{Interface, Result};
 
-use crate::audio::{AudioFormat, AudioInput, AudioSource, AudioTrack};
+use crate::audio::{self, AudioFormat, AudioInput, AudioSource, AudioTrack};
 use crate::capture::ScreenCapture;
 use crate::convert::Converter;
 use crate::d3d::Gpu;
 use crate::encoder::{self, Encoder, EncoderConfig, Event};
 use crate::mux;
+use crate::programs::{Program, Programs, SLOTS, Slots};
 use crate::source::{self, CaptureTarget};
 use crate::{AudioLayout, CaptureOptions, RecordStats, SessionInfo};
 
@@ -38,6 +40,8 @@ pub struct Packet {
     pub time: i64,
     pub duration: i64,
     pub keyframe: bool,
+    /// Desktop audio was muted when this was recorded: it's only for recovering muted sound.
+    pub muted: bool,
 }
 
 #[derive(Clone)]
@@ -55,12 +59,27 @@ pub struct Formats {
     /// Audio tracks that have a twin holding the same sound as it would be with nothing muted,
     /// as (track, twin). Twins never go into a clip; they're what muted sound is recovered from.
     pub kept: Vec<(usize, usize)>,
+    /// What the first tracks hold, twins left out. The program tracks follow them.
+    pub sounds: Vec<Sound>,
+    /// Tracks that programs take as they're heard, if each has its own.
+    pub slots: Range<usize>,
+    /// A packet of silence, for the parts of a program's track in which it isn't heard.
+    pub silence: Arc<[u8]>,
+}
+
+/// What one sound track of a file holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sound {
+    /// Everything together. Always the first track, the only one most players play.
+    Mix,
+    Microphone,
+    Program(Program),
 }
 
 impl Formats {
-    /// The audio tracks a clip has, in order: all but the twins.
+    /// The audio tracks every clip has, in order: all but the twins and the programs.
     pub fn clip_tracks(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.audio.len()).filter(|index| !self.kept.iter().any(|(_, twin)| twin == index))
+        (0..self.slots.start).filter(|index| !self.kept.iter().any(|(_, twin)| twin == index))
     }
 
     /// For each of a clip's tracks, the track holding its sound with nothing muted: its twin,
@@ -118,6 +137,9 @@ pub struct Pipeline {
     audio: Vec<AudioTrack>,
     audio_notes: Vec<String>,
     kept: Vec<(usize, usize)>,
+    sounds: Vec<Sound>,
+    silence: (Arc<[u8]>, AudioFormat),
+    programs: Option<Programs>,
     epoch: Epoch,
     capture: ScreenCapture,
     converter: Converter,
@@ -129,7 +151,8 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
-    pub fn new(opts: &CaptureOptions) -> Result<Self> {
+    /// `slots` is told which program has which track.
+    pub fn new(opts: &CaptureOptions, slots: Arc<Slots>) -> Result<Self> {
         let gpu = Gpu::new()?;
         let capture = ScreenCapture::new(&gpu.winrt, opts.target, opts.cursor, opts.fps)?;
 
@@ -168,11 +191,24 @@ impl Pipeline {
         let epoch = Epoch::now();
         let mut audio = Vec::new();
         let mut audio_notes = Vec::new();
-        let groups: Vec<Vec<AudioInput>> = match opts.audio_layout {
-            AudioLayout::Mixed if !opts.audio.is_empty() => vec![opts.audio.clone()],
-            AudioLayout::Mixed => Vec::new(),
-            AudioLayout::Separate => opts.audio.iter().map(|input| vec![input.clone()]).collect(),
-        };
+        let is_mic = |input: &AudioInput| matches!(input.source, AudioSource::Microphone(_));
+        let desktop = opts.audio.iter().any(|input| !is_mic(input));
+        // A single microphone is all there is to hear: nothing to keep apart.
+        let separate =
+            opts.audio_layout == AudioLayout::Separate && (desktop || opts.audio.len() > 1);
+        // The mix comes first whatever the layout, since most players only play the first track.
+        let mut groups: Vec<Vec<AudioInput>> = Vec::new();
+        let mut sounds = Vec::new();
+        if !opts.audio.is_empty() {
+            groups.push(opts.audio.clone());
+            sounds.push(Sound::Mix);
+        }
+        if separate {
+            for mic in opts.audio.iter().filter(|input| is_mic(input)) {
+                groups.push(vec![mic.clone()]);
+                sounds.push(Sound::Microphone);
+            }
+        }
         for sources in &groups {
             let track = Track::Audio(audio.len());
             let track = AudioTrack::start(
@@ -190,10 +226,7 @@ impl Pipeline {
         // muted sound later.
         let mut kept = Vec::new();
         for (index, sources) in groups.iter().enumerate().filter(|_| opts.keep_muted) {
-            if sources
-                .iter()
-                .all(|input| matches!(input.source, AudioSource::Microphone(_)))
-            {
+            if sources.iter().all(is_mic) {
                 continue;
             }
             let twin = audio.len();
@@ -207,10 +240,23 @@ impl Pipeline {
             )?);
             kept.push((index, twin));
         }
+        let programs = (separate && desktop).then(|| {
+            Programs::start(
+                &opts.audio,
+                audio.len(),
+                epoch,
+                slots,
+                opts.desktop_muted.clone(),
+                opts.keep_muted,
+            )
+        });
 
         Ok(Self {
             audio,
             kept,
+            sounds,
+            silence: audio::silence()?,
+            programs,
             audio_notes,
             epoch,
             capture,
@@ -252,7 +298,7 @@ impl Pipeline {
         let mut draining = false;
 
         loop {
-            for packet in self.audio.iter().flat_map(|t| t.packets.try_iter()) {
+            for packet in self.sound() {
                 match &formats {
                     Some(f) => sink(f, packet)?,
                     None => early.push(packet),
@@ -276,11 +322,7 @@ impl Pipeline {
                         let formats = match &formats {
                             Some(f) => f,
                             None => {
-                                let f = formats.insert(Formats {
-                                    video: self.video_format(&packet)?,
-                                    audio: self.audio.iter().map(|t| t.format.clone()).collect(),
-                                    kept: self.kept.clone(),
-                                });
+                                let f = formats.insert(self.formats(&packet)?);
                                 for packet in early.drain(..) {
                                     sink(f, packet)?;
                                 }
@@ -299,12 +341,41 @@ impl Pipeline {
         for track in &mut self.audio {
             track.finish()?;
         }
+        if let Some(programs) = &mut self.programs {
+            programs.finish();
+        }
         if let Some(f) = &formats {
-            for packet in self.audio.iter().flat_map(|t| t.packets.try_iter()) {
+            for packet in self.sound() {
                 sink(f, packet)?;
             }
         }
         Ok(stats)
+    }
+
+    /// The sound packets that have arrived since the last call.
+    fn sound(&self) -> impl Iterator<Item = Packet> + '_ {
+        self.audio
+            .iter()
+            .map(|track| &track.packets)
+            .chain(self.programs.iter().map(|programs| &programs.packets))
+            .flat_map(|packets| packets.try_iter())
+    }
+
+    /// `first` is the session's first video packet.
+    fn formats(&self, first: &Packet) -> Result<Formats> {
+        let own = self.audio.len();
+        let slots = if self.programs.is_some() { SLOTS } else { 0 };
+        let (silence, format) = &self.silence;
+        let mut audio: Vec<_> = self.audio.iter().map(|t| t.format.clone()).collect();
+        audio.resize(own + slots, format.clone());
+        Ok(Formats {
+            video: self.video_format(first)?,
+            audio,
+            kept: self.kept.clone(),
+            sounds: self.sounds.clone(),
+            slots: own..own + slots,
+            silence: silence.clone(),
+        })
     }
 
     /// Waits for the next tick and renders the newest screen image (or the previous one again if
@@ -384,6 +455,7 @@ pub fn packet(sample: &IMFSample, track: Track) -> Result<Packet> {
             time: sample.GetSampleTime()?,
             duration: sample.GetSampleDuration()?,
             keyframe: sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0,
+            muted: false,
         })
     }
 }

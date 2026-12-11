@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use crystoleum_engine::{Codec, Compression, Part, ShareOptions};
+use crystoleum_engine::{Codec, Compression, Part, ShareOptions, Tracks};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -40,6 +40,8 @@ pub struct Clip {
     kept_until: Option<u64>,
     /// What each of its sound tracks holds, if it was recorded with separate tracks.
     tracks: Vec<String>,
+    /// It has the mix of them all as well, which is what plays when it's just watched.
+    mixed: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -88,6 +90,7 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 marks: Vec::new(),
                 kept_until: None,
                 tracks: Vec::new(),
+                mixed: false,
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -120,7 +123,10 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
         clip.favourite = favourites.contains(&clip.path);
         clip.marks = bookmarks.get(&clip.path).cloned().unwrap_or_default();
         clip.kept_until = kept.get(&clip.path).map(|kept| kept.expires);
-        clip.tracks = tracks.get(&clip.path).cloned().unwrap_or_default();
+        if let Some(tracks) = tracks.get(&clip.path) {
+            clip.tracks = tracks.names.clone();
+            clip.mixed = tracks.mixed;
+        }
     }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
     clips
@@ -248,16 +254,23 @@ fn failed(what: &str, clip: &Path, e: windows::core::Error) -> String {
     e.message()
 }
 
-/// `codec` is what the copy is encoded with; `None` keeps the clip's own. `one_track` mixes the
-/// sound tracks into one, for copies that leave the app.
+/// The sound a copy that leaves the app gets: everything in one track.
+fn one_track(state: &App, clip: &Path) -> Tracks {
+    match lock(&state.settings).tracks.get(clip) {
+        Some(tracks) if tracks.mixed => Tracks::First,
+        _ => Tracks::Mixed,
+    }
+}
+
+/// `codec` is what the copy is encoded with; `None` keeps the clip's own.
 fn share_options(
     level: Level,
     range: Option<(f64, f64)>,
     codec: Option<Codec>,
-    one_track: bool,
+    tracks: Tracks,
 ) -> ShareOptions {
     ShareOptions {
-        one_track,
+        tracks,
         compression: match level {
             Level::Original => Compression::Original,
             Level::High => Compression::High,
@@ -278,12 +291,14 @@ fn share_options(
 
 #[tauri::command(async)]
 pub fn share_plan(
+    state: State<'_, App>,
     path: PathBuf,
     level: Level,
     range: Option<(f64, f64)>,
     codec: crate::settings::Codec,
 ) -> Result<ShareInfo, String> {
-    let options = share_options(level, range, Some(codec.engine()), true);
+    let tracks = one_track(&state, &path);
+    let options = share_options(level, range, Some(codec.engine()), tracks);
     let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
@@ -333,7 +348,7 @@ pub fn export_clip(
     let (_, bytes) = crystoleum_engine::share(
         &path,
         &target,
-        &share_options(level, range, Some(codec.engine()), true),
+        &share_options(level, range, Some(codec.engine()), one_track(&state, &path)),
         progress(&app),
     )
     .map_err(|e| failed("export", &path, e))?;
@@ -369,7 +384,7 @@ pub fn trim_clip(
         return Err("Not a clip".into());
     }
     let target = beside(&path, "trimmed");
-    let options = share_options(Level::Original, Some((start, end)), None, false);
+    let options = share_options(Level::Original, Some((start, end)), None, Tracks::All);
     crystoleum_engine::share(&path, &target, &options, progress(&app))
         .map_err(|e| failed("trim", &path, e))?;
     let kept = Part {
@@ -377,8 +392,17 @@ pub fn trim_clip(
         range: options.range,
     };
     carry_names(&state, &kept.src, &target);
-    carry_kept(&state, &[kept], &target);
+    carry_kept(&state, &[kept], false, &target);
     Ok(target)
+}
+
+/// Whether clips have the same sound tracks. Otherwise they can only be joined by their first
+/// ones, the mix, or a track would change from one program to another halfway through.
+fn same_tracks(state: &App, clips: &[PathBuf]) -> bool {
+    let settings = lock(&state.settings);
+    clips
+        .windows(2)
+        .all(|pair| settings.tracks.get(&pair[0]) == settings.tracks.get(&pair[1]))
 }
 
 /// Gives a clip made from others the names of the first one's sound tracks, which it has too.
@@ -394,7 +418,7 @@ fn carry_names(state: &App, source: &Path, target: &Path) {
 /// Gives a clip made from parts of others the muted sound kept for those parts, cut and joined
 /// the same way, so that recovering it later lines up with the picture. A part with nothing
 /// kept contributes its own sound. The result expires with the earliest of its sources.
-fn carry_kept(state: &App, parts: &[Part], target: &Path) {
+fn carry_kept(state: &App, parts: &[Part], first_track: bool, target: &Path) {
     let kept = lock(&state.settings).kept_audio.clone();
     let sources: Vec<_> = parts
         .iter()
@@ -406,6 +430,10 @@ fn carry_kept(state: &App, parts: &[Part], target: &Path) {
     ) else {
         return;
     };
+    let tracks = sources
+        .first()
+        .and_then(|kept| kept.tracks.clone())
+        .filter(|_| !first_track);
     let sound: Vec<Part> = parts
         .iter()
         .map(|part| Part {
@@ -419,14 +447,18 @@ fn carry_kept(state: &App, parts: &[Part], target: &Path) {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
     let file = dir.join(format!("{stamp}.mp4"));
-    if crystoleum_engine::join_audio(&sound, &file).is_err() {
+    if crystoleum_engine::join_audio(&sound, first_track, &file).is_err() {
         let _ = std::fs::remove_file(&file);
         return;
     }
     edit_notes(state, |settings| {
         settings.kept_audio.insert(
             target.to_path_buf(),
-            crate::settings::KeptAudio { file, expires },
+            crate::settings::KeptAudio {
+                file,
+                expires,
+                tracks,
+            },
         );
     });
 }
@@ -464,15 +496,18 @@ pub fn clip_tracks(
         return Err("Not a clip".into());
     }
     let count = crystoleum_engine::audio_tracks(&path).map_err(|e| e.message())?;
-    let named = lock(&state.settings)
-        .tracks
-        .get(&path)
-        .cloned()
-        .unwrap_or_default();
-    let name = |nth: usize| match named.get(nth).filter(|_| named.len() == count) {
+    let known = lock(&state.settings).tracks.get(&path).cloned();
+    let (first, names) = match &known {
+        Some(tracks) => (tracks.mixed as usize, tracks.names.as_slice()),
+        None => (0, [].as_slice()),
+    };
+    let name = |nth: usize| match names
+        .get(nth - first)
+        .filter(|_| first + names.len() == count)
+    {
         Some(name) => name.clone(),
         None if count == 1 => "Audio".to_string(),
-        None => format!("Track {}", nth + 1),
+        None => format!("Track {}", nth - first + 1),
     };
 
     // A folder per version of the clip: editing or replacing the file gives it a new one.
@@ -493,7 +528,8 @@ pub fn clip_tracks(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let _ = app.asset_protocol_scope().allow_directory(&dir, false);
 
-    (0..count)
+    // The mix isn't a track to edit: it's all the others at once.
+    (first.min(count)..count)
         .map(|nth| {
             let file = dir.join(format!("{nth}.m4a"));
             if !file.exists() {
@@ -525,13 +561,20 @@ pub fn mix_clip(
         return Err("Not a clip".into());
     }
     let seconds = |value: f64| Duration::from_secs_f64(value.clamp(0.0, 86_400.0));
-    let tracks: Vec<_> = tracks
-        .iter()
-        .map(|track| crystoleum_engine::TrackMix {
-            gain: track.gain.clamp(0.0, 2.0),
-            range: Some((seconds(track.start), seconds(track.end.max(track.start)))),
-        })
-        .collect();
+    // The editor doesn't show the mix, so it's left out here.
+    let mixed = lock(&state.settings)
+        .tracks
+        .get(&path)
+        .is_some_and(|tracks| tracks.mixed);
+    let skipped = mixed.then_some(crystoleum_engine::TrackMix {
+        gain: 0.0,
+        range: None,
+    });
+    let edits = tracks.iter().map(|track| crystoleum_engine::TrackMix {
+        gain: track.gain.clamp(0.0, 2.0),
+        range: Some((seconds(track.start), seconds(track.end.max(track.start)))),
+    });
+    let tracks: Vec<_> = skipped.into_iter().chain(edits).collect();
     let sound = app
         .path()
         .app_cache_dir()
@@ -586,12 +629,12 @@ pub fn cut_clip(
         return Err("Nothing would be left".into());
     }
     let target = beside(&path, "cut");
-    crystoleum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
+    crystoleum_engine::join(&parts, false, &target, progress(&app)).map_err(|e| {
         let _ = std::fs::remove_file(&target);
         failed("join", &parts[0].src, e)
     })?;
     carry_names(&state, &parts[0].src, &target);
-    carry_kept(&state, &parts, &target);
+    carry_kept(&state, &parts, false, &target);
     Ok(target)
 }
 
@@ -612,13 +655,16 @@ pub fn join_clips(
             range: None,
         })
         .collect();
+    let same = same_tracks(&state, &paths);
     let target = beside(&paths[0], "joined");
-    crystoleum_engine::join(&parts, &target, progress(&app)).map_err(|e| {
+    crystoleum_engine::join(&parts, !same, &target, progress(&app)).map_err(|e| {
         let _ = std::fs::remove_file(&target);
         failed("join", &parts[0].src, e)
     })?;
-    carry_names(&state, &parts[0].src, &target);
-    carry_kept(&state, &parts, &target);
+    if same {
+        carry_names(&state, &parts[0].src, &target);
+    }
+    carry_kept(&state, &parts, !same, &target);
     Ok(target)
 }
 
@@ -737,6 +783,9 @@ pub fn recover_audio(state: State<'_, App>, path: PathBuf) -> Result<(), String>
     std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
     edit_notes(&state, |settings| {
         settings.kept_audio.remove(&path);
+        if let Some(tracks) = kept.tracks {
+            settings.tracks.insert(path, tracks);
+        }
     });
     let _ = std::fs::remove_file(kept.file);
     Ok(())
@@ -755,7 +804,7 @@ pub fn compress_clip(
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    let options = share_options(level, None, Some(codec.engine()), false);
+    let options = share_options(level, None, Some(codec.engine()), Tracks::All);
     let before = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
     let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     if plan.copy || plan.bytes >= before {

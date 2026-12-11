@@ -25,7 +25,11 @@ fn main() {
         }
     };
     let opts = ShareOptions {
-        one_track: !args.iter().any(|a| a == "--tracks"),
+        tracks: if args.iter().any(|a| a == "--tracks") {
+            crystoleum_engine::Tracks::All
+        } else {
+            crystoleum_engine::Tracks::Mixed
+        },
         compression,
         codec: match args
             .windows(2)

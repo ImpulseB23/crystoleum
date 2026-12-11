@@ -151,9 +151,8 @@ fn moved_index(moov: &[u8]) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Reads the top-level layout of `src`, `len` bytes long. `None` when the index is already in
-/// front, or the file isn't a plain MP4 with one index after its media.
-fn layout<R: Read + Seek>(src: &mut R, len: u64) -> io::Result<Option<Layout>> {
+/// The top-level boxes of `src`, `len` bytes long, or `None` if it isn't made of any.
+fn spans<R: Read + Seek>(src: &mut R, len: u64) -> io::Result<Option<Vec<Span>>> {
     let mut spans = Vec::new();
     let mut at = 0;
     while at < len {
@@ -180,7 +179,25 @@ fn layout<R: Read + Seek>(src: &mut R, len: u64) -> io::Result<Option<Layout>> {
         });
         at += size;
     }
+    Ok(Some(spans))
+}
 
+/// What's inside the index at `span`, its header left out.
+fn read_moov<R: Read + Seek>(src: &mut R, span: &Span) -> io::Result<Vec<u8>> {
+    let mut moov = vec![0; usize::try_from(span.len).map_err(|_| invalid("index too large"))?];
+    src.seek(SeekFrom::Start(span.start))?;
+    src.read_exact(&mut moov)?;
+    let header = if moov[..4] == [0, 0, 0, 1] { 16 } else { 8 };
+    moov.drain(..header);
+    Ok(moov)
+}
+
+/// Reads the top-level layout of `src`, `len` bytes long. `None` when the index is already in
+/// front, or the file isn't a plain MP4 with one index after its media.
+fn layout<R: Read + Seek>(src: &mut R, len: u64) -> io::Result<Option<Layout>> {
+    let Some(spans) = spans(src, len)? else {
+        return Ok(None);
+    };
     let count = |kind: &[u8; 4]| spans.iter().filter(|s| s.kind == *kind).count();
     let media = spans.iter().position(|s| s.kind == *b"mdat");
     let index = spans.iter().position(|s| s.kind == *b"moov");
@@ -191,12 +208,7 @@ fn layout<R: Read + Seek>(src: &mut R, len: u64) -> io::Result<Option<Layout>> {
         return Ok(None);
     }
 
-    let span = &spans[index];
-    let mut moov = vec![0; usize::try_from(span.len).map_err(|_| invalid("index too large"))?];
-    src.seek(SeekFrom::Start(span.start))?;
-    src.read_exact(&mut moov)?;
-    let header = if moov[..4] == [0, 0, 0, 1] { 16 } else { 8 };
-    let moov = moved_index(&moov[header..])?;
+    let moov = moved_index(&read_moov(src, &spans[index])?)?;
     Ok(Some(Layout { spans, moov }))
 }
 
@@ -245,6 +257,51 @@ pub(crate) fn apply(path: &Path) -> io::Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// Takes tracks out of the file at `path`, counted in the order they're listed in its index.
+/// Only the index changes: what they held stays behind in the media, unused.
+pub(crate) fn drop_tracks(path: &Path, unused: &[usize]) -> io::Result<()> {
+    let mut file = File::options().read(true).write(true).open(path)?;
+    let len = file.metadata()?.len();
+    let span = spans(&mut file, len)?
+        .and_then(|spans| spans.into_iter().find(|span| span.kind == *b"moov"))
+        .ok_or_else(|| invalid("no index"))?;
+    let moov = read_moov(&mut file, &span)?;
+    let mut index = without_tracks(&moov, unused)?;
+    let left = span.len - index.len() as u64;
+    if span.start + span.len == len {
+        file.seek(SeekFrom::Start(span.start))?;
+        file.write_all(&index)?;
+        file.set_len(span.start + index.len() as u64)?;
+    } else {
+        // Something follows it: the room it no longer needs is marked as free.
+        let free = u32::try_from(left).map_err(|_| invalid("index too large"))?;
+        index.extend_from_slice(&free.to_be_bytes());
+        index.extend_from_slice(b"free");
+        file.seek(SeekFrom::Start(span.start))?;
+        file.write_all(&index)?;
+    }
+    file.sync_all()
+}
+
+/// The index `moov` (without its header) as a whole box, with some of its tracks left out.
+fn without_tracks(moov: &[u8], unused: &[usize]) -> io::Result<Vec<u8>> {
+    let mut out = vec![0; 4];
+    out.extend_from_slice(b"moov");
+    let mut track = 0;
+    for atom in atoms(moov)? {
+        if atom.kind == *b"trak" {
+            track += 1;
+            if unused.contains(&(track - 1)) {
+                continue;
+            }
+        }
+        rebuild(&atom, 0, false, &mut out)?;
+    }
+    let size = u32::try_from(out.len()).map_err(|_| invalid("index past 4 GB"))?;
+    out[..4].copy_from_slice(&size.to_be_bytes());
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -337,6 +394,23 @@ mod tests {
     fn offsets_follow_the_media() {
         check([b"stco", b"stco"]);
         check([b"co64", b"stco"]);
+    }
+
+    #[test]
+    fn a_dropped_track_leaves_the_others_as_they_were() {
+        let (src, chunks) = file([b"stco", b"co64"]);
+        let path = std::env::temp_dir().join(format!("crystoleum-drop-{}.mp4", std::process::id()));
+        std::fs::write(&path, &src).unwrap();
+        drop_tracks(&path, &[0]).unwrap();
+        let out = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        let top = atoms(&out).unwrap();
+        let mut found = Vec::new();
+        tables(&top[2], &mut found);
+        assert_eq!(found.len(), 1);
+        let at = found[0][0] as usize;
+        assert_eq!(&out[at..at + chunks[1].len()], chunks[1]);
     }
 
     #[test]

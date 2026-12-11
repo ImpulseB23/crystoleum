@@ -68,8 +68,17 @@ pub struct ShareOptions {
     pub range: Option<(Duration, Duration)>,
     /// The codec to encode the copy with, or `None` for the one the clip was recorded in.
     pub codec: Option<Codec>,
-    /// Mix every sound track into one, for players that only play the first.
-    pub one_track: bool,
+    pub tracks: Tracks,
+}
+
+/// Which of a clip's sound tracks a copy gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tracks {
+    All,
+    /// One, with all of them mixed together, for players that only play the first.
+    Mixed,
+    /// Only the first: it already is the mix of the others.
+    First,
 }
 
 /// What the shared copy will be.
@@ -121,7 +130,7 @@ pub fn share(
     let _runtime = Runtime::start()?;
     let source = probe(&open(src, None)?.0, src)?;
     let plan = plan(&source, opts)?;
-    if opts.one_track && source.tracks > 1 {
+    if opts.tracks != Tracks::All && source.tracks > 1 {
         let scratch = Scratch(vec![
             dst.with_extension("picture.tmp"),
             dst.with_extension("sound.tmp"),
@@ -144,7 +153,11 @@ pub fn share(
                 gain: 1.0,
                 range: None
             };
-            source.tracks
+            if opts.tracks == Tracks::First {
+                1
+            } else {
+                source.tracks
+            }
         ];
         let window = (
             Duration::from_secs_f64(plan.start),
@@ -203,10 +216,10 @@ fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
     let codec = opts.codec.or(source.codec).unwrap_or(Codec::H264);
     let same_codec = source.codec == Some(codec);
     let audio_bps = if source.tracks > 0 { AUDIO_BPS } else { 0 };
-    let kept = if opts.one_track {
-        source.tracks.min(1)
-    } else {
+    let kept = if opts.tracks == Tracks::All {
         source.tracks
+    } else {
+        source.tracks.min(1)
     };
     let original_bps = (source.bytes as f64 * 8.0 / source.seconds
         - audio_bps as f64 * source.tracks as f64)
@@ -537,8 +550,14 @@ pub struct Part {
 
 /// Writes the parts one after another into `dst` as one video, in the first part's format
 /// (size, frame rate, codec). Joining two parts of one file is how a piece is cut out of its
-/// middle. Returns the size of the file written.
-pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result<u64> {
+/// middle. With `first_track`, only the first sound track of each part goes in, for parts whose
+/// other tracks don't hold the same things. Returns the size of the file written.
+pub fn join(
+    parts: &[Part],
+    first_track: bool,
+    dst: &Path,
+    mut progress: impl FnMut(f64),
+) -> Result<u64> {
     let _runtime = Runtime::start()?;
     let mut format = None;
     let mut sources = Vec::new();
@@ -548,10 +567,15 @@ pub fn join(parts: &[Part], dst: &Path, mut progress: impl FnMut(f64)) -> Result
             compression: Compression::Original,
             range: part.range,
             codec: None,
-            one_track: false,
+            tracks: Tracks::All,
         };
         let planned = plan(&source, &options)?;
-        sources.push((planned.start, planned.seconds, source.tracks));
+        let tracks = if first_track {
+            source.tracks.min(1)
+        } else {
+            source.tracks
+        };
+        sources.push((planned.start, planned.seconds, tracks));
         format.get_or_insert(planned);
     }
     let format = format.ok_or_else(|| Error::new(E_FAIL, "nothing to join"))?;
@@ -639,8 +663,8 @@ fn first_track_reads_last() -> Result<bool> {
 /// Writes the sound of the parts one after another into `dst` as a sound-only file, track by
 /// track, in the format and with as many tracks as the first part that has sound. A part takes
 /// up its whole length whether or not it has sound for all of it, so the result lines up with
-/// a video joined from the same parts.
-pub fn join_audio(parts: &[Part], dst: &Path) -> Result<()> {
+/// a video joined from the same parts. `first_track` is as for `join`.
+pub fn join_audio(parts: &[Part], first_track: bool, dst: &Path) -> Result<()> {
     let _runtime = Runtime::start()?;
     unsafe {
         let mut attrs = None;
@@ -655,7 +679,8 @@ pub fn join_audio(parts: &[Part], dst: &Path) -> Result<()> {
         let mut outputs: Vec<(u32, IMFMediaType)> = Vec::new();
         for part in parts {
             let (reader, _) = open(&part.src, None)?;
-            for index in audio_streams(&reader) {
+            let most = if first_track { 1 } else { usize::MAX };
+            for index in audio_streams(&reader).into_iter().take(most) {
                 let pcm = MFCreateMediaType()?;
                 pcm.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
                 pcm.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
@@ -819,7 +844,7 @@ mod tests {
             compression,
             range,
             codec: Some(Codec::H264),
-            one_track: true,
+            tracks: Tracks::Mixed,
         };
         plan(&source(), &opts).unwrap()
     }
@@ -883,7 +908,7 @@ mod tests {
             compression: Compression::High,
             range: None,
             codec: None,
-            one_track: true,
+            tracks: Tracks::Mixed,
         };
         let p = plan(&small, &opts).unwrap();
         assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
@@ -901,7 +926,7 @@ mod tests {
             compression: Compression::Original,
             range: None,
             codec,
-            one_track: true,
+            tracks: Tracks::Mixed,
         };
 
         let shared = plan(&av1, &options(Some(Codec::H264))).unwrap();
@@ -914,7 +939,7 @@ mod tests {
             compression: Compression::Balanced,
             range: None,
             codec: Some(codec),
-            one_track: true,
+            tracks: Tracks::Mixed,
         };
         let as_h264 = plan(&source(), &level(Codec::H264)).unwrap();
         let as_av1 = plan(&source(), &level(Codec::Av1)).unwrap();

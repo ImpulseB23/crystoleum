@@ -8,7 +8,8 @@ use windows::Win32::Foundation::E_FAIL;
 use windows::core::{Error, Result};
 
 use crate::mux::Mp4Writer;
-use crate::pipeline::{Packet, Pipeline, Track};
+use crate::pipeline::{Formats, Packet, Pipeline, Sound, Track};
+use crate::programs::Slots;
 use crate::ring::Ring;
 use crate::{CaptureOptions, RecordStats, Runtime, SessionInfo};
 
@@ -20,10 +21,20 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     mic_muted: Arc<AtomicBool>,
     encoded: Arc<AtomicU64>,
+    slots: Arc<Slots>,
     info: SessionInfo,
     worker: Option<JoinHandle<Result<RecordStats>>>,
     // Keeps Media Foundation up for recordings finalized after the capture thread has exited.
     _runtime: Runtime,
+}
+
+/// A finished file.
+pub struct Finished {
+    pub length: Duration,
+    /// What each of its sound tracks holds.
+    pub tracks: Vec<Sound>,
+    /// The same for the file with its muted sound, if that was kept.
+    pub kept: Option<Vec<Sound>>,
 }
 
 struct State {
@@ -37,6 +48,7 @@ struct State {
 
 struct Recording {
     writer: Mp4Writer,
+    formats: Formats,
     /// Session time that the start of the file corresponds to. A pause moves it forward by as
     /// long as the pause lasted, so the file carries on where it stopped.
     base: i64,
@@ -82,6 +94,7 @@ impl Session {
         let encoded = Arc::new(AtomicU64::new(0));
         let mic_muted = opts.mic_muted.clone();
         let desktop_muted = opts.desktop_muted.clone();
+        let slots = Arc::new(Slots::default());
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 
         let worker = thread::Builder::new()
@@ -90,8 +103,9 @@ impl Session {
                 let state = state.clone();
                 let stop = stop.clone();
                 let encoded = encoded.clone();
+                let slots = slots.clone();
                 move || {
-                    let pipeline = match Pipeline::new(&opts) {
+                    let pipeline = match Pipeline::new(&opts, slots) {
                         Ok(p) => {
                             let _ = ready_tx.send(Ok(p.info()));
                             p
@@ -129,6 +143,7 @@ impl Session {
             stop,
             mic_muted,
             encoded,
+            slots,
             info: SessionInfo {
                 encoder: String::new(),
                 width: 0,
@@ -155,12 +170,12 @@ impl Session {
         }
     }
 
-    /// Writes what's currently buffered to `path` and returns the clip length. Capture keeps
-    /// running while the file is written.
+    /// Writes what's currently buffered to `path`. Capture keeps running while the file is
+    /// written.
     ///
     /// If desktop audio was muted during any of it and the session keeps muted sound, the sound
-    /// as it would have been is written to `kept` as well. Returns whether it was.
-    pub fn save_replay(&self, path: &Path, kept: Option<&Path>) -> Result<(Duration, bool)> {
+    /// as it would have been is written to `kept` as well.
+    pub fn save_replay(&self, path: &Path, kept: Option<&Path>) -> Result<Finished> {
         let (clip, muted) = {
             let state = lock(&self.state);
             let clip = state
@@ -171,24 +186,36 @@ impl Session {
             (clip, muted)
         };
 
-        let writer = Mp4Writer::create(path, &clip.formats)?;
-        let kept = match kept.filter(|_| muted) {
-            Some(path) => Mp4Writer::kept(path, &clip.formats)?,
+        let mut writer = Mp4Writer::create(path, &clip.formats, &clip.programs(false))?;
+        let mut kept = match kept.filter(|_| muted) {
+            Some(path) => Mp4Writer::kept(path, &clip.formats, &clip.programs(true))?,
             None => None,
         };
         for packet in &clip.packets {
             let packet = packet.load()?;
             writer.write(&packet, clip.base)?;
-            if let Some(kept) = &kept {
+            if let Some(kept) = &mut kept {
                 kept.write(&packet, clip.base)?;
             }
         }
-        writer.finish()?;
-        let has_kept = kept.is_some();
-        if let Some(kept) = kept {
-            kept.finish()?;
-        }
-        Ok((ticks(clip.end - clip.base), has_kept))
+        let heard = writer.finish(clip.end, clip.base)?;
+        let kept = kept
+            .map(|kept| kept.finish(clip.end, clip.base))
+            .transpose()?;
+        Ok(Finished {
+            length: ticks(clip.end - clip.base),
+            tracks: self.sounds(&clip.formats, &heard),
+            kept: kept.map(|heard| self.sounds(&clip.formats, &heard)),
+        })
+    }
+
+    /// What the tracks of a file hold, given the program tracks in it.
+    fn sounds(&self, formats: &Formats, programs: &[usize]) -> Vec<Sound> {
+        let programs = programs
+            .iter()
+            .filter_map(|track| self.slots.program(track - formats.slots.start))
+            .map(Sound::Program);
+        formats.sounds.iter().cloned().chain(programs).collect()
     }
 
     /// Starts writing to `path`. The file begins at the most recent keyframe, so up to a second
@@ -206,15 +233,19 @@ impl Session {
             .ring
             .tail()
             .ok_or_else(|| Error::new(E_FAIL, "capture hasn't produced a frame yet"))?;
+        // Any program may be heard before it's over, so each gets its track now. The ones that
+        // weren't needed are removed at the end.
+        let slots: Vec<usize> = clip.formats.slots.clone().collect();
         let mut recording = Recording {
-            writer: Mp4Writer::create(path, &clip.formats)?,
+            writer: Mp4Writer::create(path, &clip.formats, &slots)?,
+            formats: clip.formats.clone(),
             base: clip.base,
             end: clip.base,
             hold: None,
             from: clip.base,
             kept: match kept {
                 Some(path) => {
-                    Mp4Writer::kept(path, &clip.formats)?.map(|w| (w, path.to_path_buf()))
+                    Mp4Writer::kept(path, &clip.formats, &slots)?.map(|w| (w, path.to_path_buf()))
                 }
                 None => None,
             },
@@ -226,33 +257,52 @@ impl Session {
         }
         state.recording_error = None;
         state.recording = Some(recording);
+        self.slots.set_recording(true);
         Ok(())
     }
 
-    /// Finishes the file and returns its length and whether muted sound was kept for it, or
-    /// `None` if nothing was being recorded.
-    pub fn stop_recording(&self) -> Result<Option<(Duration, bool)>> {
+    /// Finishes the file, or returns `None` if nothing was being recorded.
+    pub fn stop_recording(&self) -> Result<Option<Finished>> {
         let (recording, error) = {
             let mut state = lock(&self.state);
             (state.recording.take(), state.recording_error.take())
         };
-        if let Some(e) = error {
-            return Err(e);
-        }
-        let Some(recording) = recording else {
-            return Ok(None);
+        let finished = match (recording, error) {
+            (_, Some(e)) => Err(e),
+            (Some(recording), None) => self.finish(recording).map(Some),
+            (None, None) => Ok(None),
         };
-        let length = ticks(recording.end - recording.base);
-        recording.writer.finish()?;
-        let mut has_kept = false;
-        if let Some((writer, path)) = recording.kept {
-            writer.finish()?;
-            has_kept = recording.muted;
-            if !has_kept {
-                let _ = std::fs::remove_file(path);
+        // Only now, so the programs' tracks can still be told apart above.
+        self.slots.set_recording(false);
+        finished
+    }
+
+    fn finish(&self, recording: Recording) -> Result<Finished> {
+        let Recording {
+            writer,
+            formats,
+            base,
+            end,
+            kept,
+            muted,
+            ..
+        } = recording;
+        let heard = writer.finish(end, base)?;
+        let kept = match kept {
+            Some((writer, path)) => {
+                let heard = writer.finish(end, base)?;
+                if !muted {
+                    let _ = std::fs::remove_file(path);
+                }
+                muted.then_some(heard)
             }
-        }
-        Ok(Some((length, has_kept)))
+            None => None,
+        };
+        Ok(Finished {
+            length: ticks(end - base),
+            tracks: self.sounds(&formats, &heard),
+            kept: kept.map(|heard| self.sounds(&formats, &heard)),
+        })
     }
 
     /// Stops writing to the recording without ending it. Returns false if nothing is being
@@ -364,7 +414,13 @@ impl Recording {
             Some(Hold::Paused) if before_pause => {}
             Some(Hold::Paused) => return Ok(()),
             Some(Hold::Resuming) if packet.track == Track::Video && packet.keyframe => {
+                let before = self.base;
                 self.base += packet.time - self.end;
+                let kept = self.kept.as_mut().map(|(writer, _)| writer);
+                for writer in std::iter::once(&mut self.writer).chain(kept) {
+                    writer.fill(self.end, before)?;
+                    writer.skip_to(packet.time);
+                }
                 self.from = packet.time;
                 self.hold = None;
             }
@@ -379,7 +435,7 @@ impl Recording {
             self.end = packet.time + packet.duration;
         }
         self.muted |= muted;
-        if let Some((kept, _)) = &self.kept {
+        if let Some((kept, _)) = &mut self.kept {
             kept.write(packet, self.base)?;
         }
         self.writer.write(packet, self.base)

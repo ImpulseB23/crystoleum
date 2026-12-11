@@ -42,6 +42,7 @@ pub struct Stored {
     pub time: i64,
     pub duration: i64,
     pub keyframe: bool,
+    pub muted: bool,
     segment: Arc<File>,
     offset: u64,
     len: u32,
@@ -73,7 +74,21 @@ impl Stored {
             time: self.time,
             duration: self.duration,
             keyframe: self.keyframe,
+            muted: self.muted,
         })
+    }
+}
+
+impl Clip {
+    /// The program tracks something can be heard in, or with `unmuted` could have been if
+    /// desktop audio hadn't been muted.
+    pub fn programs(&self, unmuted: bool) -> Vec<usize> {
+        let heard = |slot: &usize| {
+            self.packets
+                .iter()
+                .any(|p| p.track == Track::Audio(*slot) && (unmuted || !p.muted))
+        };
+        self.formats.slots.clone().filter(heard).collect()
     }
 }
 
@@ -138,6 +153,7 @@ impl Ring {
             time: packet.time,
             duration: packet.duration,
             keyframe: packet.keyframe,
+            muted: packet.muted,
             segment: segment.clone(),
             offset,
             len: len as u32,
@@ -253,6 +269,7 @@ mod tests {
             time: i * SEC / 10,
             duration: SEC / 10,
             keyframe: i % 10 == 0,
+            muted: false,
         }
     }
 
@@ -264,6 +281,7 @@ mod tests {
             time: i * SEC / 50,
             duration: SEC / 50,
             keyframe: true,
+            muted: false,
         }
     }
 
@@ -283,6 +301,9 @@ mod tests {
             },
             audio: Vec::new(),
             kept: Vec::new(),
+            sounds: Vec::new(),
+            slots: 0..0,
+            silence: Arc::from([].as_slice()),
         }
     }
 

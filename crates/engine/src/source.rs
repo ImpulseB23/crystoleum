@@ -15,6 +15,9 @@ use windows::Win32::Graphics::Gdi::{
     HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
     MonitorFromWindow,
 };
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -27,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
     IsWindowVisible, MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PCWSTR, PWSTR};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureTarget {
@@ -390,6 +393,41 @@ pub(crate) fn program_name(pid: u32) -> Option<String> {
     Some(path.file_name()?.to_string_lossy().into_owned())
 }
 
+/// The description in a program's file, which is the name Task Manager shows for it.
+pub(crate) fn program_title(pid: u32) -> Option<String> {
+    let path = HSTRING::from(process_path(pid)?.as_path());
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut info = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, info.as_mut_ptr().cast()).ok()?;
+        let value = |block: &HSTRING| {
+            let (mut data, mut length) = (std::ptr::null_mut(), 0u32);
+            VerQueryValueW(info.as_ptr().cast(), block, &mut data, &mut length)
+                .as_bool()
+                .then_some((data, length as usize))
+                .filter(|(data, length)| !data.is_null() && *length > 0)
+        };
+        // The texts are filed under the first language the file lists.
+        let (data, length) = value(&HSTRING::from(r"\VarFileInfo\Translation"))?;
+        if length < 4 {
+            return None;
+        }
+        let language = std::slice::from_raw_parts(data.cast::<u16>(), 2);
+        let block = format!(
+            r"\StringFileInfo\{:04x}{:04x}\FileDescription",
+            language[0], language[1]
+        );
+        let (data, length) = value(&HSTRING::from(block))?;
+        let text = std::slice::from_raw_parts(data.cast::<u16>(), length);
+        let text = String::from_utf16_lossy(text);
+        let text = text.trim_end_matches('\0').trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+}
+
 /// Full paths of the programs that are running, as far as Windows lets us see them.
 pub fn programs() -> Vec<PathBuf> {
     let mut paths = Vec::new();
@@ -452,6 +490,19 @@ impl Processes {
             let _ = CloseHandle(snapshot);
         }
         Self(list)
+    }
+
+    /// Like `program_root`, as of when this was taken.
+    pub(crate) fn root(&self, exe: &str) -> Option<u32> {
+        let same: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(_, _, name)| name.eq_ignore_ascii_case(exe))
+            .collect();
+        same.iter()
+            .find(|(_, parent, _)| !same.iter().any(|(pid, _, _)| pid == parent))
+            .or(same.first())
+            .map(|(pid, _, _)| *pid)
     }
 
     /// Ids of the processes running the program with this file name.

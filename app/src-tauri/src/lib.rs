@@ -716,7 +716,7 @@ fn allow_playback(app: &AppHandle, dir: &std::path::Path) {
 /// Remembers what belongs to a clip that was just saved: the moments bookmarked in it, and
 /// where its muted sound is kept and until when.
 fn keep_marks(app: &AppHandle, saved: &Saved) {
-    if saved.marks.is_empty() && saved.kept.is_none() && saved.tracks.is_empty() {
+    if saved.marks.is_empty() && saved.kept.is_none() && saved.tracks.is_none() {
         return;
     }
     let state = app.state::<App>();
@@ -726,10 +726,8 @@ fn keep_marks(app: &AppHandle, saved: &Saved) {
             .bookmarks
             .insert(saved.path.clone(), saved.marks.clone());
     }
-    if !saved.tracks.is_empty() {
-        settings
-            .tracks
-            .insert(saved.path.clone(), saved.tracks.clone());
+    if let Some(tracks) = &saved.tracks {
+        settings.tracks.insert(saved.path.clone(), tracks.clone());
     }
     if let Some(file) = &saved.kept {
         let expires = clips::now() + settings.keep_muted_hours as u64 * 3600;
@@ -738,6 +736,7 @@ fn keep_marks(app: &AppHandle, saved: &Saved) {
             settings::KeptAudio {
                 file: file.clone(),
                 expires,
+                tracks: saved.kept_tracks.clone(),
             },
         );
     }

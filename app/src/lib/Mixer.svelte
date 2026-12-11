@@ -107,9 +107,9 @@
     }
   }
 
-  // A clip recorded with separate tracks always plays through here, so nothing is missing from
-  // what you hear. Any other clip does once the lanes are opened.
-  const wanted = $derived(open || clip.tracks.length > 1);
+  // A clip with separate tracks and no mix of them always plays through here, so nothing is
+  // missing from what you hear. Any other clip does once the lanes are opened.
+  const wanted = $derived(open || (clip.tracks.length > 1 && !clip.mixed));
   $effect(() => {
     const path = clip.path;
     if (!wanted) return;
@@ -393,9 +393,15 @@
     pointer-events: none;
   }
 
+  /* Stays in reach however many tracks there are to scroll through. */
   .foot {
+    position: sticky;
+    bottom: -0.6rem;
     display: flex;
     justify-content: flex-end;
+    margin: 0 -0.75rem -0.6rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--surface);
   }
   .save {
     padding: 0.35rem 0.8rem;

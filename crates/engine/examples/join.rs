@@ -22,7 +22,7 @@ fn main() {
             )),
         })
         .collect();
-    match crystoleum_engine::join(&parts, out.as_ref(), |_| {}) {
+    match crystoleum_engine::join(&parts, false, out.as_ref(), |_| {}) {
         Ok(bytes) => println!("wrote {out} ({bytes} bytes)"),
         Err(e) => {
             eprintln!("join failed: {e}");

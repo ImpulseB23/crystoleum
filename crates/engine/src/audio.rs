@@ -43,15 +43,15 @@ use crate::source;
 const RATE: i64 = 48_000;
 const CHANNELS: u16 = 2;
 /// Bytes per frame of 16-bit stereo PCM.
-const BLOCK: usize = 4;
+pub(crate) const BLOCK: usize = 4;
 /// AAC always encodes 1024 frames per packet; feeding exactly that keeps timestamps exact.
-const AAC_FRAMES: usize = 1024;
+pub(crate) const AAC_FRAMES: usize = 1024;
 /// 160 kbps, the second highest rate the Windows AAC encoder offers.
 const AAC_BYTES_PER_SECOND: u32 = 20_000;
 /// AAC-LC, level 2.
 const AAC_PROFILE: u32 = 0x29;
 
-const POLL: Duration = Duration::from_millis(10);
+pub(crate) const POLL: Duration = Duration::from_millis(10);
 const REOPEN: Duration = Duration::from_millis(500);
 /// How often a program source is checked for having been restarted.
 const RECHECK: Duration = Duration::from_secs(2);
@@ -99,30 +99,102 @@ impl From<AudioSource> for AudioInput {
     }
 }
 
-/// File names of the programs that have played sound through the default output device since
-/// they started, for picking which ones to record.
+/// File names of the programs that have played sound since they started, whichever output
+/// device they use.
 pub fn audio_programs() -> Result<Vec<String>> {
     let _runtime = Runtime::start()?;
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let manager: IAudioSessionManager2 = enumerator
-            .GetDefaultAudioEndpoint(eRender, eConsole)?
-            .Activate(CLSCTX_ALL, None)?;
-        let sessions = manager.GetSessionEnumerator()?;
-        let mut names: Vec<String> = (0..sessions.GetCount()?)
-            .filter_map(|i| {
-                let session = sessions
-                    .GetSession(i)
-                    .ok()?
+        let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let mut pids = Vec::new();
+        for i in 0..devices.GetCount()? {
+            // One that's just been unplugged has no sessions to list.
+            let Ok(sessions) = devices
+                .Item(i)
+                .and_then(|device| device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+                .and_then(|manager| manager.GetSessionEnumerator())
+            else {
+                continue;
+            };
+            pids.extend((0..sessions.GetCount()?).filter_map(|i| {
+                let session = sessions.GetSession(i).ok()?;
+                session
                     .cast::<IAudioSessionControl2>()
-                    .ok()?;
-                source::program_name(session.GetProcessId().ok()?)
-            })
-            .collect();
+                    .ok()?
+                    .GetProcessId()
+                    .ok()
+            }));
+        }
+        pids.sort_unstable();
+        pids.dedup();
+        let mut names: Vec<String> = pids.into_iter().filter_map(source::program_name).collect();
         names.sort_by_key(|name| name.to_lowercase());
         names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         Ok(names)
+    }
+}
+
+/// The programs that play sound right now, and how they relate to ones that mustn't be recorded.
+pub(crate) struct Playing {
+    processes: source::Processes,
+    except: Vec<String>,
+    excepted: Vec<u32>,
+    programs: Vec<String>,
+}
+
+impl Playing {
+    pub(crate) fn now(programs: Vec<String>, except: &[String]) -> Self {
+        let processes = source::Processes::snapshot();
+        Self {
+            excepted: except
+                .iter()
+                .flat_map(|name| processes.named(name))
+                .collect(),
+            except: except.to_vec(),
+            processes,
+            programs,
+        }
+    }
+
+    pub(crate) fn root(&self, exe: &str) -> Option<u32> {
+        self.processes.root(exe)
+    }
+
+    pub(crate) fn within(&self, pid: u32, root: u32) -> bool {
+        self.processes.within(pid, root)
+    }
+
+    /// Whether a program started one of the excepted ones. A program is recorded together with
+    /// everything it started, so recording it would let in what mustn't be.
+    pub(crate) fn carries_excepted(&self, root: u32) -> bool {
+        self.excepted.iter().any(|&pid| self.within(pid, root))
+    }
+
+    /// The programs to start recording, with their processes, given the ones that already are.
+    pub(crate) fn newcomers(&self, mut recorded: Vec<(String, Option<u32>)>) -> Vec<(String, u32)> {
+        let mut new = Vec::new();
+        for program in &self.programs {
+            let same = |name: &String| name.eq_ignore_ascii_case(program);
+            if self.except.iter().any(same) || recorded.iter().any(|(name, _)| same(name)) {
+                continue;
+            }
+            let Some(root) = self.root(program) else {
+                continue;
+            };
+            // One started by a program already recorded, or that started one, is in it already:
+            // adding it would record the same sound twice.
+            let doubled = recorded
+                .iter()
+                .filter_map(|(_, pid)| *pid)
+                .any(|pid| self.within(root, pid) || self.within(pid, root));
+            if self.carries_excepted(root) || doubled {
+                continue;
+            }
+            recorded.push((program.clone(), Some(root)));
+            new.push((program.clone(), root));
+        }
+        new
     }
 }
 
@@ -272,7 +344,7 @@ impl AudioTrack {
                             return Err(e);
                         }
                     };
-                    let start = epoch.elapsed() * RATE / 10_000_000;
+                    let start = aligned_frame(epoch);
                     let inputs: Vec<Input> =
                         sources.into_iter().map(|s| Input::new(s, start)).collect();
                     let notes = inputs.iter().map(Input::note).collect();
@@ -329,22 +401,22 @@ impl Drop for AudioTrack {
 
 /// One source feeding a track. A source that can't be opened (no mic plugged in, app not
 /// running) contributes silence and is retried, so the track layout never changes mid-session.
-struct Input {
+pub(crate) struct Input {
     source: AudioSource,
     volume: f32,
     /// The process a program source is being recorded from, to notice when it restarts.
-    pid: Option<u32>,
+    pub(crate) pid: Option<u32>,
     last_check: Instant,
     device: std::result::Result<Device, Error>,
     last_open: Instant,
     timeline: Timeline,
     /// PCM not yet mixed. Every input's buffer starts at the same frame and ends at its
     /// `timeline.pos`.
-    pcm: Vec<u8>,
+    pub(crate) pcm: Vec<u8>,
 }
 
 impl Input {
-    fn new(input: AudioInput, start: i64) -> Self {
+    pub(crate) fn new(input: AudioInput, start: i64) -> Self {
         let AudioInput { source, volume } = input;
         Self {
             device: Device::open(&source),
@@ -366,7 +438,7 @@ impl Input {
         }
     }
 
-    fn poll(&mut self, epoch: Epoch, muted: bool, levels: &AudioLevels) {
+    pub(crate) fn poll(&mut self, epoch: Epoch, muted: bool, levels: &AudioLevels) {
         // A program that was closed and opened again is a new process to record from.
         if self.last_check.elapsed() >= RECHECK {
             self.last_check = Instant::now();
@@ -378,7 +450,6 @@ impl Input {
             }
         }
         let volume = self.volume;
-        let frame_at = |time: i64| time * RATE / 10_000_000;
         let (timeline, pcm) = (&mut self.timeline, &mut self.pcm);
         match &self.device {
             Ok(device) => {
@@ -430,11 +501,8 @@ struct Mixer {
 
 impl Mixer {
     /// With an `AllExcept` source in the mix: starts recording any program that has begun to
-    /// play sound and isn't one of the excepted ones.
-    ///
-    /// A program is recorded together with everything it started, so one that started an
-    /// excepted program is left out too, and dropped if that happens later: nothing the
-    /// excepted program plays may reach the mix by way of another.
+    /// play sound and isn't one of the excepted ones, and drops any that has started one since:
+    /// nothing an excepted program plays may reach the mix by way of another.
     fn add_newcomers(&mut self) {
         let Some((except, volume)) = self.inputs.iter().find_map(|input| match &input.source {
             AudioSource::AllExcept(except) => Some((except.clone(), input.volume)),
@@ -442,40 +510,23 @@ impl Mixer {
         }) else {
             return;
         };
-        let Ok(playing) = audio_programs() else {
+        let Ok(programs) = audio_programs() else {
             return;
         };
-        let processes = source::Processes::snapshot();
-        let excepted: Vec<u32> = except
-            .iter()
-            .flat_map(|name| processes.named(name))
-            .collect();
-        let carries_excepted = |root: u32| excepted.iter().any(|&pid| processes.within(pid, root));
+        let playing = Playing::now(programs, &except);
         self.inputs.retain(|input| {
             !matches!(input.source, AudioSource::Program(_))
-                || !input.pid.is_some_and(carries_excepted)
+                || !input.pid.is_some_and(|pid| playing.carries_excepted(pid))
         });
-
-        for program in playing {
-            let known = except.iter().any(|name| name.eq_ignore_ascii_case(&program))
-                || self.inputs.iter().any(|input| {
-                    matches!(&input.source, AudioSource::Program(name) if name.eq_ignore_ascii_case(&program))
-                });
-            let Some(root) = source::program_root(&program).filter(|_| !known) else {
-                continue;
-            };
-            // One started by a program already in the mix, or that started one, is in it
-            // already: adding it would record the same sound twice.
-            let doubled = self
-                .inputs
-                .iter()
-                .filter_map(|input| input.pid)
-                .any(|recorded| {
-                    processes.within(root, recorded) || processes.within(recorded, root)
-                });
-            if carries_excepted(root) || doubled {
-                continue;
-            }
+        let recorded = self
+            .inputs
+            .iter()
+            .filter_map(|input| match &input.source {
+                AudioSource::Program(name) => Some((name.clone(), input.pid)),
+                _ => None,
+            })
+            .collect();
+        for (program, _) in playing.newcomers(recorded) {
             let input = AudioInput {
                 source: AudioSource::Program(program),
                 volume,
@@ -492,7 +543,6 @@ impl Mixer {
         levels: &AudioLevels,
         tx: &Sender<Packet>,
     ) -> Result<()> {
-        let time_at = |frame: i64| frame * 10_000_000 / RATE;
         let packet_bytes = AAC_FRAMES * BLOCK;
         let mut block = vec![0u8; packet_bytes];
 
@@ -544,6 +594,40 @@ impl Mixer {
     }
 }
 
+/// Time of a frame in 100 ns units since the epoch.
+pub(crate) fn time_at(frame: i64) -> i64 {
+    frame * 10_000_000 / RATE
+}
+
+/// The frame that plays at `time`, the inverse of `time_at`.
+pub(crate) fn frame_at(time: i64) -> i64 {
+    (time * RATE + 5_000_000).div_euclid(10_000_000)
+}
+
+/// The frame a track starting now begins at. All tracks start on a multiple of the packet
+/// length, so their packets line up with each other.
+pub(crate) fn aligned_frame(epoch: Epoch) -> i64 {
+    frame_at(epoch.elapsed()) / AAC_FRAMES as i64 * AAC_FRAMES as i64
+}
+
+/// One AAC packet of silence, for the stretches of a track in which nothing plays, and the
+/// format it's in.
+pub(crate) fn silence() -> Result<(Arc<[u8]>, AudioFormat)> {
+    let (encoder, format) = AacEncoder::new()?;
+    let pcm = vec![0; AAC_FRAMES * BLOCK];
+    let mut last = None;
+    // The first packets also hold the encoder settling in.
+    for n in 0..8 {
+        let time = time_at(n * AAC_FRAMES as i64);
+        let duration = time_at((n + 1) * AAC_FRAMES as i64) - time;
+        encoder.encode(Track::Audio(0), &pcm, time, duration, |packet| {
+            last = Some(packet.data);
+        })?;
+    }
+    last.map(|packet| (packet, format))
+        .ok_or_else(|| Error::new(E_FAIL, "the AAC encoder returned nothing"))
+}
+
 /// Changes how loud 16-bit samples are, clipping what no longer fits.
 fn scale(pcm: &mut [u8], volume: f32) {
     if volume == 1.0 {
@@ -573,24 +657,32 @@ fn mix<'a>(inputs: impl Iterator<Item = &'a [u8]>, out: &mut [u8]) {
 struct Timeline {
     /// Index of the next frame to be written.
     pos: i64,
+    /// The last thing written was sound, so a small gap to the next is only jitter.
+    running: bool,
 }
 
 impl Timeline {
     fn new(start: i64) -> Self {
-        Self { pos: start }
+        Self {
+            pos: start,
+            running: false,
+        }
     }
 
     /// A packet of `frames` captured at frame index `at`. Returns how many frames of silence to
     /// write before it and how many of its leading frames to drop.
     fn place(&mut self, at: i64, frames: i64) -> (i64, i64) {
         let gap = at - self.pos;
-        let (silence, skip) = if gap > TOLERANCE {
+        // After silence the sound goes exactly where it belongs.
+        let tolerance = if self.running { TOLERANCE } else { 0 };
+        let (silence, skip) = if gap > tolerance {
             (gap, 0)
-        } else if gap < -TOLERANCE {
+        } else if gap < -tolerance {
             (0, (-gap).min(frames))
         } else {
             (0, 0)
         };
+        self.running = true;
         self.pos += silence + frames - skip;
         (silence, skip)
     }
@@ -603,6 +695,7 @@ impl Timeline {
         }
         let silence = now - IDLE_MARGIN - self.pos;
         self.pos += silence;
+        self.running = false;
         silence
     }
 }
@@ -772,14 +865,14 @@ unsafe fn process_client(pid: u32) -> Result<IAudioClient> {
 }
 
 /// The Windows AAC-LC encoder (a synchronous MFT).
-struct AacEncoder {
+pub(crate) struct AacEncoder {
     activate: IMFActivate,
     mft: IMFTransform,
     output_size: u32,
 }
 
 impl AacEncoder {
-    fn new() -> Result<(Self, AudioFormat)> {
+    pub(crate) fn new() -> Result<(Self, AudioFormat)> {
         let activate = encoder::enumerate(
             MFT_CATEGORY_AUDIO_ENCODER,
             MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
@@ -841,7 +934,7 @@ impl AacEncoder {
     }
 
     /// Feeds one block of PCM and hands back whatever packets the encoder has ready.
-    fn encode(
+    pub(crate) fn encode(
         &self,
         track: Track,
         pcm: &[u8],
@@ -931,6 +1024,15 @@ mod tests {
     }
 
     #[test]
+    fn sound_after_silence_starts_where_it_belongs() {
+        let mut t = Timeline::new(0);
+        assert_eq!(t.place(1_000, 480), (1_000, 0));
+        let silence = t.idle(48_000);
+        let at = 1_480 + silence + 700;
+        assert_eq!(t.place(at, 480), (700, 0));
+    }
+
+    #[test]
     fn gap_is_filled_with_silence() {
         let mut t = Timeline::new(0);
         t.place(0, 480);
@@ -954,5 +1056,13 @@ mod tests {
         assert_eq!(t.idle(48_000), 48_000 - IDLE_MARGIN);
         // Real audio stamped "now" still lands after the silence.
         assert_eq!(t.place(48_000, 480), (IDLE_MARGIN, 0));
+    }
+
+    #[test]
+    fn frames_and_times_convert_both_ways() {
+        for n in [0, 1, 7, 1000, 123_456] {
+            let frame = n * AAC_FRAMES as i64;
+            assert_eq!(frame_at(time_at(frame)), frame);
+        }
     }
 }

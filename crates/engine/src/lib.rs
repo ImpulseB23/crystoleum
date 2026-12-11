@@ -9,6 +9,7 @@ mod mux;
 mod pipeline;
 mod poster;
 mod preview;
+mod programs;
 mod remux;
 mod ring;
 mod screenshot;
@@ -36,13 +37,16 @@ pub use encoder::{
     ten_bit_codecs,
 };
 pub use mixdown::{TrackMix, audio_tracks, mix_audio, waveform};
-pub use pipeline::output_size;
+pub use pipeline::{Sound, output_size};
 pub use poster::{Candidate, poster};
 pub use preview::Preview;
+pub use programs::Program;
 pub use remux::{copy_audio_track, replace_audio};
 pub use screenshot::{Image, grab, screenshot};
-pub use session::Session;
-pub use share::{Compression, Part, ShareOptions, SharePlan, join, join_audio, plan_share, share};
+pub use session::{Finished, Session};
+pub use share::{
+    Compression, Part, ShareOptions, SharePlan, Tracks, join, join_audio, plan_share, share,
+};
 pub use source::{
     CaptureTarget, MonitorInfo, WindowInfo, monitor_at, monitors, own_window_in_front, programs,
     window_exists, windows,
@@ -79,7 +83,7 @@ pub struct CaptureOptions {
     /// Live switch: while set, system and app audio record silence.
     pub desktop_muted: Arc<AtomicBool>,
     /// Keep recording desktop sound to a hidden track while it's muted, so that it can be put
-    /// back into a clip afterwards. Only with all sources mixed into one track.
+    /// back into a clip afterwards.
     pub keep_muted: bool,
     /// Where the session reports how loud its audio sources are.
     pub levels: Arc<AudioLevels>,
@@ -89,7 +93,7 @@ pub struct CaptureOptions {
 pub enum AudioLayout {
     /// All sources mixed into one track, which is the only track most players and sites play.
     Mixed,
-    /// One track per source, for editing.
+    /// The mix, followed by a track for each microphone and for each program as it's heard.
     Separate,
 }
 
@@ -124,21 +128,27 @@ pub fn record_primary_monitor(
     stop: &AtomicBool,
 ) -> Result<RecordStats> {
     let _runtime = Runtime::start()?;
-    let pipeline = Pipeline::new(opts)?;
+    let pipeline = Pipeline::new(opts, Arc::default())?;
     // The file starts at the first video frame.
     let mut writer: Option<(Mp4Writer, i64)> = None;
+    let mut end = 0;
     let stats = pipeline.run(stop, |formats, packet| {
-        let (writer, base) = match &writer {
+        let (writer, base) = match &mut writer {
             Some(w) => w,
             None if packet.track == Track::Video => {
-                writer.insert((Mp4Writer::create(path, formats)?, packet.time))
+                let slots: Vec<usize> = formats.slots.clone().collect();
+                let file = Mp4Writer::create(path, formats, &slots)?;
+                writer.insert((file, packet.time))
             }
             None => return Ok(()),
         };
+        if packet.track == Track::Video {
+            end = packet.time + packet.duration;
+        }
         writer.write(&packet, *base)
     })?;
-    if let Some((w, _)) = writer {
-        w.finish()?;
+    if let Some((writer, base)) = writer {
+        writer.finish(end, base)?;
     }
     Ok(stats)
 }
