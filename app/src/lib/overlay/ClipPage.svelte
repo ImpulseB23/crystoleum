@@ -8,6 +8,7 @@
   import ForwardIcon from "@lucide/svelte/icons/rotate-cw";
   import EditIcon from "@lucide/svelte/icons/scissors";
   import ShareIcon from "@lucide/svelte/icons/share-2";
+  import LookIcon from "@lucide/svelte/icons/sparkles";
   import StarIcon from "@lucide/svelte/icons/star";
   import DeleteIcon from "@lucide/svelte/icons/trash";
   import HeardIcon from "@lucide/svelte/icons/volume-2";
@@ -22,6 +23,7 @@
     exportClip,
     fileSize,
     listCodecs,
+    montageClip,
     onShareProgress,
     openMain,
     setFavourite,
@@ -107,6 +109,10 @@
     listCodecs().then((list) => (codec = list.includes("av1") ? "av1" : "h264"));
   });
 
+  const MONTAGE_KEY = "crystoleum.montage";
+  let montage = $state(localStorage.getItem(MONTAGE_KEY) === "on");
+  const strength = Number(localStorage.getItem("crystoleum.montageStrength") ?? 1);
+
   let bytes = $state<number | null>(null);
   $effect(() => {
     if (still) return;
@@ -147,7 +153,9 @@
       } else {
         progress = 0;
         const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
-        const copy = await exportClip(clip.path, levels[level].value, null, codec, false, kept);
+        const copy = montage
+          ? await montageClip(clip.path, null, false, strength, kept)
+          : await exportClip(clip.path, levels[level].value, null, codec, false, kept);
         await copyClip(copy.path);
       }
       note = { text: "Copied to clipboard", failed: false };
@@ -247,6 +255,22 @@
     {/each}
   {/if}
   <hr />
+  <label class="row">
+    <LookIcon size="1.35rem" />
+    <span class="text"><b>Montage look</b></span>
+    <input
+      type="checkbox"
+      role="switch"
+      checked={montage}
+      disabled={progress !== null}
+      onchange={(e) => {
+        montage = e.currentTarget.checked;
+        localStorage.setItem(MONTAGE_KEY, montage ? "on" : "off");
+        note = null;
+      }}
+    />
+  </label>
+  {#if !montage}
   <div class="row">
     <ShareIcon size="1.35rem" />
     <span class="text">
@@ -267,6 +291,7 @@
       </button>
     </span>
   </div>
+  {/if}
 {/if}
 <button class="row" disabled={silent} onclick={copy}>
   <CopyIcon size="1.35rem" />

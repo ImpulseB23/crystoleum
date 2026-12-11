@@ -122,6 +122,15 @@
     done = null;
   }
 
+  // The tracks of a clip that also has the mix of them can be left out one by one.
+  const tracked = $derived(!!clip && clip.mixed && clip.tracks.length > 1);
+  let heard = $state<boolean[]>([]);
+  $effect(() => {
+    heard = clip ? clip.tracks.map(() => true) : [];
+  });
+  const custom = $derived(tracked && heard.some((on) => !on));
+  const silent = $derived(tracked && heard.every((on) => !on));
+
   type Destination = "clipboard" | "downloads";
 
   async function run(destination: Destination) {
@@ -130,9 +139,10 @@
     error = null;
     try {
       const download = destination === "downloads";
+      const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
       const copy = montage
-        ? await montageClip(clip.path, range, download, strength)
-        : await exportClip(clip.path, level, range, codec, download);
+        ? await montageClip(clip.path, range, download, strength, kept)
+        : await exportClip(clip.path, level, range, codec, download, kept);
       if (destination === "clipboard") await copyClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
     } catch (message) {
@@ -192,6 +202,27 @@
       {/if}
     </div>
 
+    {#if tracked}
+      <div class="field">
+        <span class="label">Audio</span>
+        <div class="options tracks">
+          {#each clip.tracks as name, track}
+            <button
+              role="checkbox"
+              aria-checked={heard[track]}
+              disabled={progress !== null}
+              onclick={() => {
+                heard[track] = !heard[track];
+                done = null;
+              }}
+            >
+              <span>{name}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
     {#if av1 && !montage}
       <div class="field">
         <span class="label">Format</span>
@@ -226,7 +257,7 @@
         class="icon"
         aria-label="Download"
         title="Download"
-        disabled={!info || progress !== null}
+        disabled={!info || silent || progress !== null}
         onclick={() => run("downloads")}
       >
         <DownloadIcon size={17} />
@@ -236,7 +267,7 @@
         class="icon primary"
         aria-label="Copy"
         title="Copy"
-        disabled={!info || progress !== null}
+        disabled={!info || silent || progress !== null}
         onclick={() => run("clipboard")}
         autofocus
       >
@@ -254,6 +285,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .tracks {
+    flex-wrap: wrap;
+  }
+  .tracks button {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .tracks span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
   }
   input[type="range"] {
     width: 100%;
