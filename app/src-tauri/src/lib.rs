@@ -3,11 +3,12 @@ mod canvas;
 mod capture;
 mod clipboard;
 mod clips;
-mod dismiss;
 mod frames;
 mod games;
 mod matches;
 mod media;
+mod panel;
+mod panel_input;
 mod remote;
 mod settings;
 mod snip;
@@ -22,10 +23,7 @@ use crystoleum_engine::{AudioLevels, CaptureTarget, Preview};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl,
-    WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
@@ -48,8 +46,7 @@ pub(crate) struct App {
     /// A clip the main window was asked to show, kept until the window picks it up. The
     /// window may still be opening when the request comes.
     pending_clip: Mutex<Option<PathBuf>>,
-    /// Closes the panel on a click outside it or on Escape, while it's open.
-    overlay_watch: Mutex<Option<dismiss::Watch>>,
+    panel: panel::Panel,
     /// Absent if its window couldn't be created.
     stats: Option<stats::Stats>,
     /// Tells remote controls that the state changed.
@@ -192,7 +189,7 @@ fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
     let plain = |title: &str| (title.to_string(), String::new(), Tone::Info, None);
     let done = |title: &str| (title.to_string(), String::new(), Tone::Done, None);
     let result: Result<(String, String, Tone, Option<Saved>), String> = match action {
-        Action::ToggleOverlay => return toggle_overlay(app),
+        Action::ToggleOverlay => return panel::toggle(app),
         Action::ToggleStats => {
             let mut settings = settings;
             settings.stats.enabled = !settings.stats.enabled;
@@ -397,64 +394,6 @@ fn cli_action(args: &[String]) -> Option<Action> {
     })
 }
 
-/// Opens the panel over whatever is in front, or closes it. Its window is made when asked for
-/// and destroyed when closed, so it costs nothing in between. It stays out of recordings.
-fn toggle_overlay(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("overlay") {
-        return window.destroy().map_err(|e| e.to_string());
-    }
-    // A strip down the left edge: the game stays in view beside it. The panel never takes the
-    // focus, so the game keeps it and doesn't mute itself, as some do when they lose it.
-    let (screen, scale) = canvas::front_screen();
-    let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay".into()))
-        .title("Crystoleum")
-        .transparent(true)
-        .decorations(false)
-        .shadow(false)
-        .resizable(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .content_protected(true)
-        .focusable(false)
-        .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
-    window
-        .set_position(PhysicalPosition::new(screen.left, screen.top))
-        .and_then(|()| {
-            window.set_size(PhysicalSize::new(
-                (400.0 * scale) as i32,
-                screen.bottom - screen.top,
-            ))
-        })
-        .map_err(|e| e.to_string())
-}
-
-// These three run off the main thread (`async`): making or destroying a window from a
-// command on the main thread deadlocks the app on Windows.
-
-/// The panel has drawn itself: showing it only now keeps an empty window from flashing up.
-#[tauri::command(async)]
-fn overlay_ready(app: AppHandle, state: State<'_, App>) {
-    let Some(window) = app.get_webview_window("overlay") else {
-        return;
-    };
-    let _ = window.show();
-    let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
-        return;
-    };
-    let area = windows::Win32::Foundation::RECT {
-        left: at.x,
-        top: at.y,
-        right: at.x + size.width as i32,
-        bottom: at.y + size.height as i32,
-    };
-    let handle = app.clone();
-    // Closed from a thread of its own: the watch hands over the input it saw and moves on.
-    let close = move || drop(std::thread::spawn(move || close_overlay(handle)));
-    *lock(&state.overlay_watch) = dismiss::Watch::start(area, close);
-}
-
 /// Opens the main window, on `clip` if one is given.
 #[tauri::command(async)]
 fn open_main(app: AppHandle, state: State<'_, App>, clip: Option<PathBuf>) {
@@ -499,15 +438,8 @@ fn take_pending_clip(state: State<'_, App>) -> Option<PathBuf> {
     lock(&state.pending_clip).take()
 }
 
-#[tauri::command(async)]
-fn close_overlay(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("overlay") {
-        let _ = window.destroy();
-    }
-}
-
 fn show_window(app: &AppHandle) {
-    close_overlay(app.clone());
+    panel::leave(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -858,6 +790,8 @@ fn watch_source(app: AppHandle) {
                     capture.tick(&settings)
                 };
                 report(&app, tick);
+                let game_open = lock(&state.capture).game_open();
+                panel::keep_ready(&app, game_open);
                 clips::expire_kept(&state);
                 // Nobody is looking at the preview any more: stop capturing for it.
                 let mut preview = lock(&state.preview);
@@ -894,7 +828,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         hotkey_errors: Mutex::new(Vec::new()),
         preview: Mutex::new(None),
         pending_clip: Mutex::new(None),
-        overlay_watch: Mutex::new(None),
+        panel: panel::Panel::default(),
         stats: stats::Stats::start(handle.clone()).ok(),
         changes: tokio::sync::watch::Sender::new(()),
         toast: Toast::start(settings.notification_position).ok(),
@@ -1052,10 +986,10 @@ pub fn run() {
             toggle_desktop_audio,
             take_screenshot,
             toggle_pause,
-            overlay_ready,
+            panel::overlay_ready,
             open_main,
             take_pending_clip,
-            close_overlay,
+            panel::close_overlay,
             list_sources,
             list_microphones,
             list_games,
@@ -1108,7 +1042,7 @@ pub fn run() {
                 label,
                 event: WindowEvent::Destroyed,
                 ..
-            } if label == "overlay" => drop(lock(&app.state::<App>().overlay_watch).take()),
+            } if label == panel::LABEL => panel::destroyed(app),
             RunEvent::Exit => lock(&app.state::<App>().capture).stop(),
             _ => {}
         });

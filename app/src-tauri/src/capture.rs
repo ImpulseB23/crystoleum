@@ -23,6 +23,7 @@ use crate::settings::{AudioMode, MatchRule, Settings, Source};
 /// for as long as a recording runs.
 #[derive(Default)]
 pub struct Capture {
+    game_open: bool,
     session: Option<Session>,
     /// The session is keeping an instant replay, not only writing a recording.
     replaying: bool,
@@ -236,6 +237,7 @@ fn replay_disk_limit(dir: &Path) -> windows::core::Result<u64> {
 impl Capture {
     pub fn new(buffer_dir: PathBuf, levels: Arc<AudioLevels>) -> Self {
         Self {
+            game_open: false,
             buffer_dir,
             levels,
             ..Default::default()
@@ -345,6 +347,11 @@ impl Capture {
         }
     }
 
+    /// A game has a window open, in front or not.
+    pub fn game_open(&self) -> bool {
+        self.game_open
+    }
+
     /// Whether a program is one of the games, going by what had a window open at the last check.
     pub fn is_game(&self, process: u32) -> bool {
         self.library.game_of(process).is_some()
@@ -446,6 +453,7 @@ impl Capture {
         self.library.refresh(&windows);
         let running = self.library.running(&windows, self.window);
         let name = running.as_ref().map(|game| game.name.clone());
+        self.game_open = settings.game_features && running.is_some();
         let rule = settings.rule(name.as_deref());
         let games_only = settings.source == Source::Games;
         // On a screen source the game shown, and the one clips go under, is the one in front.

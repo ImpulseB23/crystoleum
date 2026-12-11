@@ -244,7 +244,14 @@ export const toggleRecording = () => invoke<void>("toggle_recording");
 export const toggleMic = () => invoke<void>("toggle_mic");
 export const togglePause = () => invoke<void>("toggle_pause");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
-export const overlayReady = () => invoke<void>("overlay_ready");
+/** Says the panel has drawn itself. Answers whether it's on screen now and should slide in. */
+export const overlayReady = () => invoke<boolean>("overlay_ready");
+export type PanelKey = "up" | "down" | "left" | "right" | "enter";
+export const onOverlayEnter = (handler: () => void) => listen("overlay-enter", handler);
+export const onOverlayLeave = (handler: () => void) => listen("overlay-leave", handler);
+/** Keys pressed while the panel is open. It never has the focus, so they're passed on to it. */
+export const onOverlayKey = (handler: (key: PanelKey) => void) =>
+  listen<PanelKey>("overlay-key", (event) => handler(event.payload));
 export const closeOverlay = () => invoke<void>("close_overlay");
 /** Opens the main window, showing the clip at `clip` if one is given. */
 export const openMain = (clip?: string) => invoke<void>("open_main", { clip: clip ?? null });

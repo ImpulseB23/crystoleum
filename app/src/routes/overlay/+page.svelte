@@ -20,6 +20,9 @@
     closeOverlay,
     getState,
     listClips,
+    onOverlayEnter,
+    onOverlayKey,
+    onOverlayLeave,
     onState,
     openMain,
     overlayReady,
@@ -34,10 +37,14 @@
     toggleRecording,
     type AppState,
     type Clip,
+    type PanelKey,
     type Settings,
   } from "$lib/api";
 
   let app = $state<AppState | null>(null);
+  let panel = $state<HTMLElement>();
+  /** Slid in. The window is there a moment before and after. */
+  let open = $state(false);
   let recent = $state<{ clip: Clip; picture: string }[]>([]);
   let failure = $state("");
   let now = $state(Date.now());
@@ -82,21 +89,64 @@
     recent = clips.map((clip, i) => ({ clip, picture: pictures[i] })).filter((item) => item.picture);
   }
 
+  /** The row or thumbnail picked with the arrow keys. */
+  let current: HTMLElement | undefined;
+
+  function pick(element: HTMLElement | undefined) {
+    current?.removeAttribute("data-current");
+    current = element;
+    current?.setAttribute("data-current", "");
+    current?.scrollIntoView({ block: "nearest" });
+  }
+
+  function press(key: PanelKey) {
+    if (!panel) return;
+    const rows = [...panel.querySelectorAll<HTMLElement>(".row:not(:disabled), .recent button")];
+    const at = current ? rows.indexOf(current) : -1;
+    const strip = current?.closest(".recent");
+    if (key === "up" || key === "down") {
+      const by = key === "down" ? 1 : -1;
+      let next = at < 0 ? (by > 0 ? 0 : rows.length - 1) : at + by;
+      // The thumbnails count as one row.
+      while (strip && rows[next]?.closest(".recent") === strip) next += by;
+      if (rows[next]) pick(rows[next]);
+    } else if (key === "enter") {
+      if (current instanceof HTMLButtonElement) current.click();
+      else current?.querySelector<HTMLInputElement>("input")?.click();
+    } else if (strip) {
+      const next = rows[at + (key === "right" ? 1 : -1)];
+      if (next?.closest(".recent") === strip) pick(next);
+    } else {
+      const steps = current?.querySelectorAll<HTMLButtonElement>(".stepper button");
+      steps?.[key === "right" ? steps.length - 1 : 0]?.click();
+    }
+  }
+
+  async function enter() {
+    pick(undefined);
+    failure = "";
+    accept(await getState());
+    open = await overlayReady();
+    if (open) loadRecent();
+  }
+
   onMount(() => {
-    getState().then((state) => {
-      accept(state);
-      // Shown only once there's something to show.
-      requestAnimationFrame(() => overlayReady());
-    });
-    loadRecent();
+    const listeners = [
+      onOverlayEnter(enter),
+      onOverlayLeave(() => (open = false)),
+      onOverlayKey(press),
+      onState(accept),
+    ];
+    // Only once it can hear about it when it's asked to open.
+    Promise.all(listeners).then(enter);
     const tick = setInterval(() => {
+      if (!open) return;
       now = Date.now();
       getState().then(accept);
     }, 1000);
-    const stop = onState(accept);
     return () => {
       clearInterval(tick);
-      stop.then((unlisten) => unlisten());
+      listeners.forEach((listener) => listener.then((unlisten) => unlisten()));
     };
   });
 </script>
@@ -106,7 +156,8 @@
   {@const keys = settings.hotkeys}
   {@const scopes = settings.gameFeatures ? (["games", "screen"] as const) : (["screen"] as const)}
   {@const scope = settings.source.kind === "games" ? "games" : "screen"}
-  <aside>
+  <!-- The mouse takes over from the arrow keys as soon as it moves. -->
+  <aside bind:this={panel} class:open onpointermove={() => pick(undefined)}>
     <header>
       <h1>Crystoleum</h1>
       <span class="where">{status.game ?? ""}</span>
@@ -282,13 +333,16 @@
 
     <footer>
       <span class="failure" role="status">{failure}</span>
-      {#if keys.overlay}<kbd>{keys.overlay}</kbd>{/if}
+      <kbd>↑↓</kbd>
+      <kbd>↵</kbd>
+      <kbd>Esc</kbd>
     </footer>
   </aside>
 {/if}
 
 <style>
-  :global(html),
+  /* As specific as the app's own rule, which paints the whole page. */
+  :global(:root),
   :global(body) {
     background: transparent;
     overflow: hidden;
@@ -297,20 +351,23 @@
   aside {
     display: flex;
     flex-direction: column;
+    /* The window is wider than this by the shadow. */
+    width: 400px;
     height: 100vh;
-    border-right: 1px solid var(--line);
-    background: color-mix(in srgb, var(--ink) 96%, transparent);
+    background: color-mix(in srgb, var(--ink) 94%, transparent);
+    box-shadow: 0 0 26px rgb(0 0 0 / 0.65);
     overflow-y: auto;
-    animation: arrive 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    translate: calc(-100% - 28px) 0;
+    transition: translate 140ms cubic-bezier(0.5, 0, 0.9, 0.5);
   }
-  @keyframes arrive {
-    from {
-      translate: -100% 0;
-    }
+  aside.open {
+    translate: 0 0;
+    transition: translate 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   @media (prefers-reduced-motion: reduce) {
-    aside {
-      animation: none;
+    aside,
+    aside.open {
+      transition: none;
     }
   }
 
@@ -363,7 +420,8 @@
     text-align: left;
   }
   button.row:hover:not(:disabled),
-  label.row:hover {
+  label.row:hover,
+  .row:global([data-current]) {
     background: var(--surface);
   }
   button.row:disabled {
@@ -450,7 +508,8 @@
     height: 100%;
     object-fit: cover;
   }
-  .recent button:hover {
+  .recent button:hover,
+  .recent button:global([data-current]) {
     outline: 2px solid var(--amber);
   }
 
