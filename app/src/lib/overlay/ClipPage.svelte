@@ -10,7 +10,11 @@
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import StarIcon from "@lucide/svelte/icons/star";
   import DeleteIcon from "@lucide/svelte/icons/trash";
+  import HeardIcon from "@lucide/svelte/icons/volume-2";
+  import MutedIcon from "@lucide/svelte/icons/volume-x";
+  import { untrack } from "svelte";
   import {
+    clipTracks,
     clipUrl,
     clock,
     copyClip,
@@ -24,8 +28,10 @@
     sharePlan,
     type Clip,
     type ShareLevel,
+    type TrackFile,
   } from "../api";
   import { smooth } from "../smooth";
+  import { playTracks } from "../trackPlayback";
 
   interface Props {
     clip: Clip;
@@ -48,6 +54,27 @@
   });
   $effect(() => {
     if (!open) paused = true;
+  });
+
+  // The tracks of a clip that also has the mix of them can be left out one by one.
+  const tracked = $derived(clip.mixed && clip.tracks.length > 1);
+  let heard = $state(untrack(() => clip.tracks.map(() => true)));
+  const custom = $derived(tracked && heard.some((on) => !on));
+  const silent = $derived(tracked && heard.every((on) => !on));
+  // The video only plays the mix, so once a track is off they're played one by one instead.
+  let files = $state.raw<TrackFile[]>([]);
+  let asked = false;
+  $effect(() => {
+    if (!custom || asked) return;
+    asked = true;
+    clipTracks(clip.path).then(
+      (tracks) => (files = tracks),
+      (error) => (note = { text: String(error), failed: true }),
+    );
+  });
+  $effect(() => {
+    if (!video || !custom || !files.length) return;
+    return playTracks(files, video, (track) => (heard[track] ? 1 : 0), () => 1);
   });
 
   const skip = (by: number) => (time = Math.min(duration, Math.max(0, time + by)));
@@ -119,7 +146,8 @@
         await copyClip(clip.path);
       } else {
         progress = 0;
-        const copy = await exportClip(clip.path, levels[level].value, null, codec, false);
+        const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
+        const copy = await exportClip(clip.path, levels[level].value, null, codec, false, kept);
         await copyClip(copy.path);
       }
       note = { text: "Copied to clipboard", failed: false };
@@ -167,6 +195,7 @@
       bind:duration
       bind:paused
       autoplay
+      muted={custom && files.length > 0}
       onclick={() => (paused = !paused)}
     ></video>
     <canvas bind:this={picture} hidden></canvas>
@@ -199,6 +228,24 @@
       <button aria-label="Forward 5 seconds" onclick={() => skip(5)}><ForwardIcon size="1.25rem" /></button>
     </span>
   </div>
+  {#if tracked}
+    <hr />
+    {#each clip.tracks as name, track}
+      <label class="row">
+        {#if heard[track]}<HeardIcon size="1.35rem" />{:else}<MutedIcon size="1.35rem" />{/if}
+        <span class="text"><b>{name}</b></span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={heard[track]}
+          onchange={(e) => {
+            heard[track] = e.currentTarget.checked;
+            note = null;
+          }}
+        />
+      </label>
+    {/each}
+  {/if}
   <hr />
   <div class="row">
     <ShareIcon size="1.35rem" />
@@ -221,7 +268,7 @@
     </span>
   </div>
 {/if}
-<button class="row" onclick={copy}>
+<button class="row" disabled={silent} onclick={copy}>
   <CopyIcon size="1.35rem" />
   <span class="text">
     <b>Copy</b>

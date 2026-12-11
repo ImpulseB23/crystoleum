@@ -1,8 +1,8 @@
 <script lang="ts">
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
-  import { convertFileSrc } from "@tauri-apps/api/core";
-  import { clipTracks, clock, mixClip, type Clip } from "./api";
+  import { clipTracks, clock, mixClip, type Clip, type TrackFile } from "./api";
+  import { playTracks } from "./trackPlayback";
   import { library } from "./clipStore.svelte";
 
   interface Props {
@@ -55,24 +55,7 @@
     return `M ${top.join(" L ")} L ${bottom.join(" L ")} Z`;
   }
 
-  // What plays each track. A video element only ever plays its first sound track, so each one
-  // is loaded as its own file and kept in step with the picture.
-  let players: { element: HTMLAudioElement; gain: GainNode }[] = [];
-  let context: AudioContext | undefined;
-  let master: GainNode | undefined;
-
-  function close() {
-    for (const { element } of players) {
-      element.pause();
-      element.removeAttribute("src");
-      element.load();
-    }
-    players = [];
-    void context?.close();
-    context = master = undefined;
-    lines = [];
-    active = false;
-  }
+  let files = $state.raw<TrackFile[]>([]);
 
   async function load(path: string) {
     failed = "";
@@ -80,18 +63,6 @@
       const tracks = await clipTracks(path);
       // The clip may have changed while its tracks were being read.
       if (path !== clip.path) return;
-      context = new AudioContext();
-      master = context.createGain();
-      master.connect(context.destination);
-      players = tracks.map((track) => {
-        const element = new Audio();
-        element.crossOrigin = "anonymous";
-        element.preload = "auto";
-        element.src = convertFileSrc(track.path);
-        const gain = context!.createGain();
-        context!.createMediaElementSource(element).connect(gain).connect(master!);
-        return { element, gain };
-      });
       lines = tracks.map((track) => ({
         name: track.name,
         level: 1,
@@ -100,8 +71,7 @@
         end: 0,
         shape: outline(track.peaks),
       }));
-      active = true;
-      follow();
+      files = tracks;
     } catch (error) {
       failed = String(error);
     }
@@ -114,46 +84,25 @@
     const path = clip.path;
     if (!wanted) return;
     void load(path);
-    return close;
-  });
-
-  /** Puts every track where the picture is and in the same state: playing or paused. */
-  function follow() {
-    if (!video) return;
-    for (const { element } of players) {
-      if (Math.abs(element.currentTime - video.currentTime) > 0.07) element.currentTime = video.currentTime;
-      element.playbackRate = video.playbackRate;
-      if (video.paused && !element.paused) element.pause();
-      if (!video.paused && element.paused) {
-        void context?.resume();
-        void element.play().catch(() => {});
-      }
-    }
-  }
-  $effect(() => {
-    if (!video || !active) return;
-    const target = video;
-    const events = ["play", "pause", "seeking", "seeked", "ratechange", "timeupdate"];
-    for (const name of events) target.addEventListener(name, follow);
     return () => {
-      for (const name of events) target.removeEventListener(name, follow);
+      files = [];
+      lines = [];
     };
   });
 
-  // Levels follow the picture frame by frame, so a track goes quiet exactly where its part ends.
   $effect(() => {
-    if (!video || !active) return;
-    const target = video;
-    let frame = 0;
-    const apply = () => {
-      lines.forEach((line, i) => {
-        if (players[i]) players[i].gain.gain.value = gainAt(line, target.currentTime);
-      });
-      if (master) master.gain.value = muted ? 0 : volume;
-      frame = requestAnimationFrame(apply);
+    if (!video || !files.length) return;
+    const stop = playTracks(
+      files,
+      video,
+      (track, seconds) => (lines[track] ? gainAt(lines[track], seconds) : 0),
+      () => (muted ? 0 : volume),
+    );
+    active = true;
+    return () => {
+      stop();
+      active = false;
     };
-    apply();
-    return () => cancelAnimationFrame(frame);
   });
 
   function at(event: PointerEvent, lane: HTMLElement): number {

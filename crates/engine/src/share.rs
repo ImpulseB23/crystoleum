@@ -61,7 +61,7 @@ impl Compression {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ShareOptions {
     pub compression: Compression,
     /// Keep only the part of the clip between these two times.
@@ -72,13 +72,15 @@ pub struct ShareOptions {
 }
 
 /// Which of a clip's sound tracks a copy gets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Tracks {
     All,
     /// One, with all of them mixed together, for players that only play the first.
     Mixed,
     /// Only the first: it already is the mix of the others.
     First,
+    /// One, mixed from the tracks at these levels, in order: 1 as recorded, 0 left out.
+    Levels(Vec<f32>),
 }
 
 /// What the shared copy will be.
@@ -148,17 +150,12 @@ pub fn share(
             transcode(&[alone], picture, &plan, &mut progress)?;
             picture.as_path()
         };
-        let all = vec![
-            TrackMix {
-                gain: 1.0,
-                range: None
-            };
-            if opts.tracks == Tracks::First {
-                1
-            } else {
-                source.tracks
-            }
-        ];
+        let whole = |gain| TrackMix { gain, range: None };
+        let all: Vec<TrackMix> = match &opts.tracks {
+            Tracks::Levels(levels) => levels.iter().copied().map(whole).collect(),
+            Tracks::First => vec![whole(1.0)],
+            Tracks::All | Tracks::Mixed => vec![whole(1.0); source.tracks],
+        };
         let window = (
             Duration::from_secs_f64(plan.start),
             Duration::from_secs_f64(plan.start + plan.seconds),

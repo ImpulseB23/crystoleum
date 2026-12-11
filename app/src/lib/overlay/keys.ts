@@ -7,9 +7,11 @@ function centre(element: HTMLElement) {
   return { x: box.left + box.width / 2, y: box.top + box.height / 2, top: box.top, bottom: box.bottom };
 }
 
-/** The closest row above or below; within a grid, the closest picture in it. */
+/** The closest row above or below. Into a grid from a row, that's its first picture; within a
+ * grid, the picture straight above or below. */
 function vertical(items: HTMLElement[], current: HTMLElement, down: boolean) {
   const from = centre(current);
+  const column = current.closest(".grid") ? from.x : 0;
   const beyond = items
     .map((item) => ({ item, at: centre(item) }))
     .filter(({ at }) => (down ? at.top >= from.bottom - 1 : at.bottom <= from.top + 1));
@@ -17,7 +19,7 @@ function vertical(items: HTMLElement[], current: HTMLElement, down: boolean) {
   const nearest = Math.min(...beyond.map(distance));
   return beyond
     .filter((entry) => distance(entry) <= nearest + 2)
-    .sort((a, b) => Math.abs(a.at.x - from.x) - Math.abs(b.at.x - from.x))[0]?.item;
+    .sort((a, b) => Math.abs(a.at.x - column) - Math.abs(b.at.x - column))[0]?.item;
 }
 
 /** What gets picked when `key` is pressed with `current` picked, if that changes. */

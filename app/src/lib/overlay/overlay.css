@@ -91,10 +91,14 @@
 }
 .over .text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   min-width: 0;
 }
 .over .text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--bone);
   font-size: 1.0625rem;
   font-weight: 500;
@@ -170,4 +174,29 @@
 }
 .over .failure {
   color: var(--coral);
+}
+
+/* Figures that follow from the settings around them. */
+.over .facts {
+  display: grid;
+  flex: none;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.4rem 1.25rem 0.6rem;
+  color: var(--dim);
+  font-size: 0.9375rem;
+}
+.over .facts div {
+  display: flex;
+  justify-content: space-between;
+}
+.over .facts dd {
+  margin: 0;
+  color: var(--bone);
+}
+.over .hint {
+  flex: none;
+  padding: 0.6rem 1.25rem;
+  color: var(--dim);
+  font-size: 0.875rem;
 }

@@ -334,14 +334,18 @@ export type Range = [number, number];
 
 export const sharePlan = (path: string, level: ShareLevel, range: Range | null, codec: Codec) =>
   invoke<ShareInfo>("share_plan", { path, level, range, codec });
-/** Writes a compressed copy into the Shared folder. */
+/**
+ * Writes a compressed copy into the Shared folder. `levels` says how loud each of the clip's
+ * named sound tracks goes in, 1 as recorded and 0 left out, when not all of them should.
+ */
 export const exportClip = (
   path: string,
   level: ShareLevel,
   range: Range | null,
   codec: Codec,
   download: boolean,
-) => invoke<Shared>("export_clip", { path, level, range, codec, download });
+  levels?: number[],
+) => invoke<Shared>("export_clip", { path, options: { level, range, codec, download, levels: levels ?? null } });
 /** Replaces a clip with a smaller version of itself and returns the new size in bytes. */
 /** Puts back the sound a clip would have had with desktop audio unmuted. */
 export const recoverAudio = (path: string) => invoke<void>("recover_audio", { path });

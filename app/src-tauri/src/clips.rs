@@ -310,18 +310,36 @@ pub fn share_plan(
     })
 }
 
-/// Writes a compressed copy of the clip: into the Shared folder, or with `download` into the
-/// user's Downloads folder, under a name that isn't taken there.
+/// What a compressed copy of a clip should be.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Export {
+    level: Level,
+    range: Option<(f64, f64)>,
+    codec: crate::settings::Codec,
+    /// Into the user's Downloads folder, under a name that isn't taken there, instead of the
+    /// Shared folder.
+    download: bool,
+    /// How loud each of the clip's named sound tracks goes in, 1 as recorded and 0 left out,
+    /// when not all of them should.
+    levels: Option<Vec<f32>>,
+}
+
+/// Writes a compressed copy of the clip.
 #[tauri::command(async)]
 pub fn export_clip(
     app: AppHandle,
     state: State<'_, App>,
     path: PathBuf,
-    level: Level,
-    range: Option<(f64, f64)>,
-    codec: crate::settings::Codec,
-    download: bool,
+    options: Export,
 ) -> Result<Shared, String> {
+    let Export {
+        level,
+        range,
+        codec,
+        download,
+        levels,
+    } = options;
     let dir = if download {
         app.path().download_dir().map_err(|e| e.to_string())?
     } else {
@@ -345,10 +363,22 @@ pub fn export_clip(
         copy += 1;
     }
 
+    let tracks = match levels {
+        Some(levels) => {
+            // The first track of a clip with a mix is all the others at once.
+            let mixed = lock(&state.settings)
+                .tracks
+                .get(&path)
+                .is_some_and(|tracks| tracks.mixed);
+            let levels = levels.into_iter().map(|level| level.clamp(0.0, 2.0));
+            Tracks::Levels(mixed.then_some(0.0).into_iter().chain(levels).collect())
+        }
+        None => one_track(&state, &path),
+    };
     let (_, bytes) = crystoleum_engine::share(
         &path,
         &target,
-        &share_options(level, range, Some(codec.engine()), one_track(&state, &path)),
+        &share_options(level, range, Some(codec.engine()), tracks),
         progress(&app),
     )
     .map_err(|e| failed("export", &path, e))?;

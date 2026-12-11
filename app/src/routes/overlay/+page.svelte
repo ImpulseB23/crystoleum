@@ -11,15 +11,18 @@
   import MicIcon from "@lucide/svelte/icons/mic";
   import SourceIcon from "@lucide/svelte/icons/monitor";
   import LengthIcon from "@lucide/svelte/icons/timer";
+  import AudioSettingsIcon from "@lucide/svelte/icons/sliders-horizontal";
   import AudioIcon from "@lucide/svelte/icons/volume-2";
   import BackIcon from "@lucide/svelte/icons/arrow-left";
   import CloseIcon from "@lucide/svelte/icons/x";
   import { fly } from "svelte/transition";
   import "../../app.css";
   import "$lib/overlay/overlay.css";
+  import AudioPage from "$lib/overlay/AudioPage.svelte";
   import ClipPage from "$lib/overlay/ClipPage.svelte";
   import Gallery from "$lib/overlay/Gallery.svelte";
   import Thumbnail from "$lib/overlay/Thumbnail.svelte";
+  import VideoPage from "$lib/overlay/VideoPage.svelte";
   import { act, move } from "$lib/overlay/keys";
   import {
     clock,
@@ -37,7 +40,6 @@
     replayLengths,
     saveReplay,
     setSettings,
-    bitrates,
     span,
     takeScreenshot,
     toggleDesktopAudio,
@@ -79,12 +81,6 @@
 
   const change = (settings: Settings) => run(async () => accept(await setSettings(settings)));
 
-  /** The knob stop closest to the bitrate in use, which may sit between two of them. */
-  const nearestBitrate = $derived.by(() => {
-    const mbps = app?.output.video.mbps ?? 0;
-    return bitrates.reduce((best, stop) => (Math.abs(stop - mbps) < Math.abs(best - mbps) ? stop : best));
-  });
-
   /** The value `by` places along `list` from `current`, stopping at the ends. */
   function step<T>(list: readonly T[], current: T, by: number): T {
     const at = Math.max(0, list.indexOf(current));
@@ -96,7 +92,7 @@
   /** A page slid in over the one before it. `picked` is what the arrow keys had picked on it. */
   interface Page {
     id: number;
-    name: "main" | "clips" | "clip";
+    name: "main" | "clips" | "clip" | "video" | "audio";
     path?: string;
     picked?: HTMLElement;
   }
@@ -170,6 +166,7 @@
     };
   });
 
+  const titles: Partial<Record<Page["name"], string>> = { clips: "Clips", video: "Video", audio: "Audio" };
   const time = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
 </script>
 
@@ -195,7 +192,7 @@
             </button>
           {:else}
             <button class="icon" aria-label="Back" onclick={back}><BackIcon size="1.35rem" /></button>
-            <h1>{page.name === "clips" ? "Clips" : clip ? time.format(clip.modified) : ""}</h1>
+            <h1>{titles[page.name] ?? (clip ? time.format(clip.modified) : "")}</h1>
             <span class="where">{clip?.game ?? ""}</span>
           {/if}
           <button class="icon" aria-label="Close" onclick={() => closeOverlay()}>
@@ -207,6 +204,12 @@
             {@render main(app)}
           {:else if page.name === "clips"}
             <Gallery {clips} onopen={openClip} />
+          {:else if page.name === "video"}
+            <VideoPage {app} onchange={change} />
+            <p class="hint failure" role="status">{failure}</p>
+          {:else if page.name === "audio"}
+            <AudioPage {app} onchange={change} />
+            <p class="hint failure" role="status">{failure}</p>
           {:else if clip}
             <ClipPage
               {clip}
@@ -302,30 +305,17 @@
         </button>
       </span>
     </div>
-    <div class="row">
+    <button class="row" onclick={() => go("video")}>
       <QualityIcon size="1.35rem" />
-      <span class="text">
-        <b>Bitrate</b>
-        <small class="numeric">{output.video.height}p, {output.video.fps} fps</small>
-      </span>
-      <span class="stepper">
-        <button
-          aria-label="Lower"
-          disabled={status.recording || output.video.mbps <= bitrates[0]}
-          onclick={() => change({ ...settings, bitrateMbps: step(bitrates, nearestBitrate, -1) })}
-        >
-          <LessIcon size="1.25rem" />
-        </button>
-        <output class="numeric">{output.video.mbps} Mbps</output>
-        <button
-          aria-label="Higher"
-          disabled={status.recording || output.video.mbps >= bitrates[bitrates.length - 1]}
-          onclick={() => change({ ...settings, bitrateMbps: step(bitrates, nearestBitrate, 1) })}
-        >
-          <MoreIcon size="1.25rem" />
-        </button>
-      </span>
-    </div>
+      <span class="text"><b>Video</b></span>
+      <span class="value numeric">{output.video.height}p, {output.video.fps} fps, {output.video.mbps} Mbps</span>
+      <MoreIcon size="1.25rem" />
+    </button>
+    <button class="row" onclick={() => go("audio")}>
+      <AudioSettingsIcon size="1.35rem" />
+      <span class="text"><b>Audio</b></span>
+      <MoreIcon size="1.25rem" />
+    </button>
     {#if scopes.length > 1}
       <div class="row">
         <SourceIcon size="1.35rem" />
