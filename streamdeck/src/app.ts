@@ -45,10 +45,13 @@ class App extends EventEmitter<{ change: [] }> {
   connect(): void {
     const socket = net.connect(PIPE);
     socket.on("connect", () => (this.#socket = socket));
+    const lines = readline.createInterface({ input: socket });
+    lines.on("line", (line) => this.#receive(JSON.parse(line)));
     // Always followed by `close`. Without the app there is no pipe, so this isn't worth logging.
+    // The line reader repeats the socket's errors, and one nobody listens for ends the plugin.
     socket.on("error", () => {});
+    lines.on("error", () => {});
     socket.on("close", () => this.#closed());
-    readline.createInterface({ input: socket }).on("line", (line) => this.#receive(JSON.parse(line)));
   }
 
   /** Rejects with the app's reason if it couldn't do it. */
