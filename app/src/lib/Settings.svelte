@@ -5,7 +5,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
   import { checkForUpdate, installUpdate, updates } from "./updates.svelte";
-  import { openLogs, type Action, type HotkeyError, type Settings } from "./api";
+  import { getStreamDeckPlugin, openLogs, type Action, type HotkeyError, type Settings } from "./api";
 
   interface Props {
     settings: Settings;
@@ -144,6 +144,10 @@
         />
       </div>
     {/each}
+    <div class="row">
+      <span>Stream Deck plugin</span>
+      <button class="plain" onclick={() => getStreamDeckPlugin()}>Download</button>
+    </div>
   </section>
 
   <section>

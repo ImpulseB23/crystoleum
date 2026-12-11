@@ -1,0 +1,10 @@
+{
+  "extends": "@tsconfig/node24/tsconfig.json",
+  "compilerOptions": {
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "noImplicitOverride": true,
+    "noEmit": true
+  },
+  "include": ["src", "../app/src/lib/length.ts"]
+}

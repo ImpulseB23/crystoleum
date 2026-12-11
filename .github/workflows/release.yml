@@ -67,3 +67,15 @@ jobs:
           $setup = Get-ChildItem -Path target/release/bundle/nsis -Filter "*-setup.exe" | Select-Object -First 1
           Copy-Item $setup.FullName Crystoleum-Setup-x64.exe
           gh release upload "${{ github.ref_name }}" Crystoleum-Setup-x64.exe --clobber
+
+      - name: Upload the Stream Deck plugin
+        shell: pwsh
+        working-directory: streamdeck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          npm run pack -- --version $version
+          Copy-Item dist/app.crystoleum.streamdeck.streamDeckPlugin Crystoleum.streamDeckPlugin
+          gh release upload "${{ github.ref_name }}" Crystoleum.streamDeckPlugin --clobber

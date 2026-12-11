@@ -1,0 +1,229 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "Crystoleum",
+  "UUID": "app.crystoleum.streamdeck",
+  "Version": "0.0.0.0",
+  "Author": "Impulse",
+  "Description": "Save replays, record and take screenshots with Crystoleum.",
+  "URL": "https://crystoleum.app",
+  "Category": "Crystoleum",
+  "CategoryIcon": "imgs/category",
+  "Icon": "imgs/plugin",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24"
+  },
+  "Actions": [
+    {
+      "Name": "Save Replay",
+      "UUID": "app.crystoleum.streamdeck.save",
+      "Icon": "imgs/actions/save",
+      "Tooltip": "Saves the instant replay",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/save",
+          "Name": "Replay on"
+        },
+        {
+          "Image": "imgs/keys/save-off",
+          "Name": "Replay off"
+        }
+      ]
+    },
+    {
+      "Name": "Instant Replay",
+      "UUID": "app.crystoleum.streamdeck.replay",
+      "Icon": "imgs/actions/replay",
+      "Tooltip": "Turns instant replay on or off",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/replay-on",
+          "Name": "On"
+        },
+        {
+          "Image": "imgs/keys/replay-off",
+          "Name": "Off"
+        }
+      ]
+    },
+    {
+      "Name": "Replay Dial",
+      "UUID": "app.crystoleum.streamdeck.dial",
+      "Icon": "imgs/actions/dial",
+      "Tooltip": "Sets the replay length, saves the replay and turns it on or off",
+      "Controllers": [
+        "Encoder"
+      ],
+      "Encoder": {
+        "Icon": "imgs/actions/dial",
+        "layout": "layouts/dial.json",
+        "TriggerDescription": {
+          "Rotate": "Replay length",
+          "Push": "Save replay",
+          "Touch": "Instant replay on / off"
+        }
+      },
+      "States": [
+        {
+          "Image": "imgs/keys/replay-on"
+        }
+      ]
+    },
+    {
+      "Name": "Record",
+      "UUID": "app.crystoleum.streamdeck.record",
+      "Icon": "imgs/actions/record",
+      "Tooltip": "Starts or stops a recording",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/record",
+          "Name": "Stopped"
+        },
+        {
+          "Image": "imgs/keys/recording",
+          "Name": "Recording",
+          "TitleAlignment": "bottom",
+          "FontSize": 14
+        }
+      ]
+    },
+    {
+      "Name": "Pause Recording",
+      "UUID": "app.crystoleum.streamdeck.pause",
+      "Icon": "imgs/actions/pause",
+      "Tooltip": "Pauses or resumes the recording",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/pause",
+          "Name": "Running"
+        },
+        {
+          "Image": "imgs/keys/resume",
+          "Name": "Paused"
+        }
+      ]
+    },
+    {
+      "Name": "Bookmark",
+      "UUID": "app.crystoleum.streamdeck.bookmark",
+      "Icon": "imgs/actions/bookmark",
+      "Tooltip": "Marks this moment in the recording or replay",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/bookmark"
+        }
+      ]
+    },
+    {
+      "Name": "Screenshot",
+      "UUID": "app.crystoleum.streamdeck.screenshot",
+      "Icon": "imgs/actions/screenshot",
+      "Tooltip": "Takes a screenshot",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/screenshot"
+        }
+      ]
+    },
+    {
+      "Name": "Snip",
+      "UUID": "app.crystoleum.streamdeck.snip",
+      "Icon": "imgs/actions/snip",
+      "Tooltip": "Copies a selected area of the screen",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/snip"
+        }
+      ]
+    },
+    {
+      "Name": "Microphone",
+      "UUID": "app.crystoleum.streamdeck.mic",
+      "Icon": "imgs/actions/mic",
+      "Tooltip": "Mutes or unmutes the microphone in recordings",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/mic",
+          "Name": "On"
+        },
+        {
+          "Image": "imgs/keys/mic-muted",
+          "Name": "Muted"
+        }
+      ]
+    },
+    {
+      "Name": "Desktop Audio",
+      "UUID": "app.crystoleum.streamdeck.desktop",
+      "Icon": "imgs/actions/desktop",
+      "Tooltip": "Mutes or unmutes desktop audio in recordings",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/desktop",
+          "Name": "On"
+        },
+        {
+          "Image": "imgs/keys/desktop-muted",
+          "Name": "Muted"
+        }
+      ]
+    },
+    {
+      "Name": "Overlay",
+      "UUID": "app.crystoleum.streamdeck.overlay",
+      "Icon": "imgs/actions/overlay",
+      "Tooltip": "Opens or closes the overlay",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/overlay"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+/node_modules
+/dist
+/app.crystoleum.streamdeck.sdPlugin/bin
+/app.crystoleum.streamdeck.sdPlugin/logs

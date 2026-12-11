@@ -5,6 +5,7 @@ mod dismiss;
 mod games;
 mod matches;
 mod media;
+mod remote;
 mod settings;
 mod snip;
 mod toast;
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crystoleum_engine::{AudioLevels, CaptureTarget, Preview};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -45,11 +46,13 @@ pub(crate) struct App {
     pending_clip: Mutex<Option<PathBuf>>,
     /// Closes the panel on a click outside it or on Escape, while it's open.
     overlay_watch: Mutex<Option<dismiss::Watch>>,
+    /// Tells remote controls that the state changed.
+    changes: tokio::sync::watch::Sender<()>,
     /// Absent if the toast window couldn't be created; actions still work without it.
     toast: Option<Toast>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Action {
     SaveReplay,
@@ -140,6 +143,7 @@ fn snapshot(app: &AppHandle) -> Snapshot {
 
 fn notify(app: &AppHandle) {
     let _ = app.emit("state", snapshot(app));
+    app.state::<App>().changes.send_replace(());
 }
 
 fn toast(app: &AppHandle, title: &str, detail: &str, tone: Tone) {
@@ -455,6 +459,13 @@ fn open_logs(app: AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_stream_deck_plugin(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url("https://crystoleum.app/download/streamdeck", None::<&str>)
         .map_err(|e| e.to_string())
 }
 
@@ -854,10 +865,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         preview: Mutex::new(None),
         pending_clip: Mutex::new(None),
         overlay_watch: Mutex::new(None),
+        changes: tokio::sync::watch::Sender::new(()),
         toast: Toast::start(settings.notification_position).ok(),
     });
     register_hotkeys(&handle);
     allow_playback(&handle, &settings.output_dir);
+    remote::serve(handle.clone());
 
     let args: Vec<String> = std::env::args().collect();
     let startup_action = cli_action(&args);
@@ -932,12 +945,14 @@ fn windows_version() -> String {
         return "unknown Windows".into();
     };
     let value = |name| key.get_string(name).unwrap_or_default();
-    format!(
-        "{} {} build {}",
-        value("ProductName"),
-        value("DisplayVersion"),
-        value("CurrentBuild")
-    )
+    let build = value("CurrentBuild");
+    // `ProductName` still says Windows 10 on 11, which starts at build 22000.
+    let name = if build.parse::<u32>().is_ok_and(|b| b >= 22000) {
+        "Windows 11"
+    } else {
+        "Windows 10"
+    };
+    format!("{name} {} build {build}", value("DisplayVersion"))
 }
 
 /// Writes panics to the log before the default handler runs, so a crash on someone else's PC
@@ -1022,6 +1037,7 @@ pub fn run() {
             clips::reveal_clip,
             clips::open_folder,
             open_logs,
+            get_stream_deck_plugin,
             clips::delete_clip,
             clips::clip_tracks,
             clips::mix_clip,

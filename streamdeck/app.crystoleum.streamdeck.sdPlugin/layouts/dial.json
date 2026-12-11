@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "replay-dial",
+  "items": [
+    { "key": "ring", "type": "pixmap", "rect": [8, 10, 80, 80] },
+    { "key": "length", "type": "text", "rect": [94, 20, 102, 36], "font": { "size": 28, "weight": 700 }, "alignment": "left", "value": "" },
+    { "key": "status", "type": "text", "rect": [94, 58, 102, 20], "font": { "size": 14, "weight": 500 }, "color": "#a59bb0", "alignment": "left", "value": "" }
+  ]
+}

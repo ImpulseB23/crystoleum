@@ -204,8 +204,7 @@ export interface Saved {
   seconds: number;
 }
 
-/** Replay lengths the knob and the settings list offer, in seconds. */
-export const replayLengths = [15, 20, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360, 420, 480, 600, 720, 900, 1200];
+export { clock, replayLengths } from "./length";
 
 export const getState = () => invoke<AppState>("get_state");
 export const setSettings = (settings: Settings) => invoke<AppState>("set_settings", { settings });
@@ -230,6 +229,7 @@ export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
 export const openFolder = () => invoke<void>("open_folder");
 export const openLogs = () => invoke<void>("open_logs");
+export const getStreamDeckPlugin = () => invoke<void>("get_stream_deck_plugin");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 /** Programs that have played sound, for choosing which ones to record. */
@@ -348,12 +348,6 @@ export const onScreenshot = (handler: (path: string) => void) =>
   listen<string>("screenshot", (event) => handler(event.payload));
 export const onFailed = (handler: (message: string) => void) =>
   listen<string>("failed", (event) => handler(event.payload));
-
-/** 125 -> "2:05" */
-export function clock(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 /** 120 -> "2 minutes", 45 -> "45 seconds" */
 export function span(seconds: number): string {
