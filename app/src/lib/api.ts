@@ -349,16 +349,14 @@ export const exportClip = (
   levels?: number[],
 ) => invoke<Shared>("export_clip", { path, options: { level, range, codec, download, levels: levels ?? null } });
 /**
- * Writes a copy with the montage look: vivid colours, high frame rates blended into 60 fps
- * with motion blur, and a slow encode. `strength` is 1 as designed.
+ * Writes a copy with the montage look: vivid colours, 60 fps and a slow encode.
  */
 export const montageClip = (
   path: string,
   range: Range | null,
   download: boolean,
-  strength: number,
   levels?: number[],
-) => invoke<Shared>("montage_clip", { path, options: { range, download, strength, levels: levels ?? null } });
+) => invoke<Shared>("montage_clip", { path, options: { range, download, levels: levels ?? null } });
 /** Puts back the sound a clip would have had with desktop audio unmuted. */
 export const recoverAudio = (path: string) => invoke<void>("recover_audio", { path });
 /** Replaces a clip with a smaller version of itself and returns the new size in bytes. */

@@ -38,12 +38,9 @@
   const codec = $derived<Codec>(av1 ? format : "h264");
 
   const MONTAGE_KEY = "crystoleum.montage";
-  const STRENGTH_KEY = "crystoleum.montageStrength";
   let montage = $state(localStorage.getItem(MONTAGE_KEY) === "on");
-  let strength = $state(Number(localStorage.getItem(STRENGTH_KEY) ?? 1));
   $effect(() => {
     localStorage.setItem(MONTAGE_KEY, montage ? "on" : "off");
-    localStorage.setItem(STRENGTH_KEY, String(strength));
     done = null;
   });
 
@@ -141,7 +138,7 @@
       const download = destination === "downloads";
       const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
       const copy = montage
-        ? await montageClip(clip.path, range, download, strength, kept)
+        ? await montageClip(clip.path, range, download, kept)
         : await exportClip(clip.path, level, range, codec, download, kept);
       if (destination === "clipboard") await copyClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
@@ -161,12 +158,6 @@
       <span>Montage look</span>
       <input type="checkbox" role="switch" bind:checked={montage} disabled={progress !== null} />
     </label>
-    {#if montage}
-      <label class="field">
-        <span class="label">Strength</span>
-        <input type="range" min="0.5" max="1.5" step="0.1" bind:value={strength} disabled={progress !== null} />
-      </label>
-    {/if}
 
     {#if !montage}
     <div class="field">
@@ -299,8 +290,5 @@
     white-space: nowrap;
     max-width: 100%;
   }
-  input[type="range"] {
-    width: 100%;
-    accent-color: var(--amber);
-  }
+
 </style>

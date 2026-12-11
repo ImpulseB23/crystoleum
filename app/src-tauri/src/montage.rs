@@ -1,5 +1,5 @@
-//! The montage look: a copy of a clip with more vivid colours, high frame rates blended into
-//! 60 fps with motion blur, and a slow encode that keeps the picture at a fraction of the size.
+//! The montage look: a copy of a clip with more vivid colours, at 60 fps, and a slow encode
+//! that keeps the picture at a fraction of the size.
 //!
 //! FFmpeg does the work. It ships next to the app as its own program.
 
@@ -24,8 +24,6 @@ const FPS: u32 = 60;
 pub struct Montage {
     range: Option<(f64, f64)>,
     download: bool,
-    /// How strong the look is, 1 as designed.
-    strength: f32,
     /// As for a compressed copy.
     levels: Option<Vec<f32>>,
 }
@@ -42,21 +40,19 @@ fn ffmpeg() -> Result<PathBuf, String> {
 }
 
 /// The picture's part of the filter graph, for footage recorded at `fps`.
-fn picture(fps: u32, strength: f32) -> String {
-    // Recordings vary a little between frames, and blending needs them evenly spaced.
-    let blend = (fps as f32 / FPS as f32).round() as u32;
-    let rate = if blend >= 2 {
-        format!("fps={},tmix=frames={blend},fps={FPS}", FPS * blend)
+fn picture(fps: u32) -> String {
+    // Two frames blended into one show everything twice instead of blurring it, so the frames
+    // in between are left out. Recordings vary a little between frames; evened out first, the
+    // ones kept are evenly apart.
+    let step = (fps as f32 / FPS as f32).round() as u32;
+    let rate = if step >= 2 {
+        format!("fps={},framestep={step}", FPS * step)
     } else {
         format!("fps={fps}")
     };
     format!(
-        "[0:v:0]{rate},vibrance=intensity={:.3},eq=contrast={:.3}:saturation={:.3},\
-         unsharp=5:5:{:.3}:5:5:0,format=yuv420p[v]",
-        0.3 * strength,
-        1.0 + 0.05 * strength,
-        1.0 + 0.04 * strength,
-        0.35 * strength,
+        "[0:v:0]{rate},vibrance=intensity=0.3,eq=contrast=1.05:saturation=1.04,\
+         unsharp=5:5:0.25:5:5:0,format=yuv420p[v]"
     )
 }
 
@@ -92,7 +88,6 @@ fn render(
     clip: &Path,
     target: &Path,
     range: Option<(f64, f64)>,
-    strength: f32,
     sound: impl FnOnce(usize) -> Option<String>,
     mut progress: impl FnMut(f64),
 ) -> Result<(), String> {
@@ -100,7 +95,7 @@ fn render(
     let plan = crystoleum_engine::plan_share(clip, &source).map_err(|e| e.message())?;
     let tracks = crystoleum_engine::audio_tracks(clip).map_err(|e| e.message())?;
     let sound = sound(tracks).filter(|_| tracks > 0);
-    let mut graph = picture(plan.fps, strength.clamp(0.0, 1.5));
+    let mut graph = picture(plan.fps);
     if let Some(sound) = &sound {
         graph = format!("{graph};{sound}");
     }
@@ -164,7 +159,6 @@ pub fn montage_clip(
     let Montage {
         range,
         download,
-        strength,
         levels,
     } = options;
     let ffmpeg = ffmpeg()?;
@@ -177,15 +171,7 @@ pub fn montage_clip(
     });
     let target = clips::copy_target(&app, &state, &path, &format!("montage{cut}"), download)?;
     let sound = |tracks| sound(tracks, mixed, levels.as_deref());
-    render(
-        &ffmpeg,
-        &path,
-        &target,
-        range,
-        strength,
-        sound,
-        clips::progress(&app),
-    )?;
+    render(&ffmpeg, &path, &target, range, sound, clips::progress(&app))?;
     let bytes = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
     Ok(Shared::new(target, bytes))
 }
@@ -195,17 +181,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn high_frame_rates_are_blended_into_60() {
-        assert!(picture(120, 1.0).contains("fps=120,tmix=frames=2,fps=60,"));
-        assert!(picture(240, 1.0).contains("fps=240,tmix=frames=4,fps=60,"));
-        assert!(picture(119, 1.0).contains("tmix=frames=2"));
+    fn high_frame_rates_come_down_to_60() {
+        assert!(picture(120).starts_with("[0:v:0]fps=120,framestep=2,vibrance"));
+        assert!(picture(240).starts_with("[0:v:0]fps=240,framestep=4,vibrance"));
+        assert!(picture(119).contains("framestep=2"));
     }
 
     #[test]
     fn footage_at_60_fps_keeps_its_rate() {
-        let graph = picture(60, 1.0);
-        assert!(graph.starts_with("[0:v:0]fps=60,vibrance"));
-        assert!(!graph.contains("tmix"));
+        assert!(picture(60).starts_with("[0:v:0]fps=60,vibrance"));
     }
 
     #[test]
@@ -242,7 +226,6 @@ mod tests {
             &clip,
             &target,
             Some((2.0, 8.0)),
-            1.0,
             |tracks| sound(tracks, false, None),
             |fraction| reported.push(fraction),
         )
