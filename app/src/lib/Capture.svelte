@@ -396,6 +396,16 @@
           <span class="numeric">{settings.micVolume}%</span>
         </span>
       </label>
+      <label class="row device">
+        <span>Compressor</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={settings.micCompressor}
+          disabled={recording}
+          onchange={(e) => set("micCompressor", e.currentTarget.checked)}
+        />
+      </label>
       {#each microphones as mic (mic.id)}
         <label class="row device">
           <span>{mic.name}{#if mic.default}<small>Default</small>{/if}</span>

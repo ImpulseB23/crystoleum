@@ -882,6 +882,7 @@ impl Capture {
         let video = settings.video(found.size);
 
         let input = |source, percent: u8| AudioInput {
+            voice: settings.mic_compressor && matches!(source, AudioSource::Microphone(_)),
             source,
             volume: percent as f32 / 100.0,
         };

@@ -39,6 +39,7 @@ use crate::encoder;
 use crate::mux;
 use crate::pipeline::{self, Epoch, Packet, Track};
 use crate::source;
+use crate::voice::Voice;
 
 const RATE: i64 = 48_000;
 const CHANNELS: u16 = 2;
@@ -88,6 +89,8 @@ pub enum AudioSource {
 pub struct AudioInput {
     pub source: AudioSource,
     pub volume: f32,
+    /// For a microphone: even it out as it's recorded, the way a compressor does for a voice.
+    pub voice: bool,
 }
 
 impl From<AudioSource> for AudioInput {
@@ -95,6 +98,7 @@ impl From<AudioSource> for AudioInput {
         Self {
             source,
             volume: 1.0,
+            voice: false,
         }
     }
 }
@@ -413,12 +417,18 @@ pub(crate) struct Input {
     /// PCM not yet mixed. Every input's buffer starts at the same frame and ends at its
     /// `timeline.pos`.
     pub(crate) pcm: Vec<u8>,
+    voice: Option<Voice>,
 }
 
 impl Input {
     pub(crate) fn new(input: AudioInput, start: i64) -> Self {
-        let AudioInput { source, volume } = input;
+        let AudioInput {
+            source,
+            volume,
+            voice,
+        } = input;
         Self {
+            voice: (voice && matches!(source, AudioSource::Microphone(_))).then(Voice::new),
             device: Device::open(&source),
             pid: source.program_pid(),
             last_check: Instant::now(),
@@ -450,7 +460,7 @@ impl Input {
             }
         }
         let volume = self.volume;
-        let (timeline, pcm) = (&mut self.timeline, &mut self.pcm);
+        let (timeline, pcm, voice) = (&mut self.timeline, &mut self.pcm, &mut self.voice);
         match &self.device {
             Ok(device) => {
                 let read = device.read(epoch, |time, frames, data| {
@@ -463,6 +473,9 @@ impl Input {
                             pcm.extend_from_slice(&bytes[skip as usize * BLOCK..]);
                             if matches!(self.source, AudioSource::Microphone(_)) {
                                 center(&mut pcm[from..]);
+                            }
+                            if let Some(voice) = voice {
+                                voice.process(&mut pcm[from..]);
                             }
                             scale(&mut pcm[from..], volume);
                             levels.raise(&self.source, &pcm[from..]);
@@ -533,6 +546,7 @@ impl Mixer {
             let input = AudioInput {
                 source: AudioSource::Program(program),
                 volume,
+                voice: false,
             };
             // Every input's buffer starts at the first frame not mixed yet.
             self.inputs.push(Input::new(input, self.mixed));

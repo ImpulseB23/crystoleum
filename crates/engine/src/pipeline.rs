@@ -204,8 +204,13 @@ impl Pipeline {
             sounds.push(Sound::Mix);
         }
         if separate {
+            // A microphone's own track is left as it came in, so that what's done to it in the
+            // mix can still be undone or redone afterwards.
             for mic in opts.audio.iter().filter(|input| is_mic(input)) {
-                groups.push(vec![mic.clone()]);
+                groups.push(vec![AudioInput {
+                    voice: false,
+                    ..mic.clone()
+                }]);
                 sounds.push(Sound::Microphone);
             }
         }

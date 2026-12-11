@@ -71,6 +71,8 @@ export interface Settings {
   /** Volumes in percent. */
   desktopVolume: number;
   micVolume: number;
+  /** Even out the microphone as it's recorded. */
+  micCompressor: boolean;
   microphone: boolean;
   /** Recording devices to use, by id. Empty means the default one. */
   microphones: string[];

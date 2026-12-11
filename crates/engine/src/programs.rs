@@ -298,6 +298,7 @@ fn watch(wanted: &Wanted, session: &Session, stop: &AtomicBool) {
                 let input = AudioInput {
                     source: AudioSource::Program(exe.clone()),
                     volume: *volume,
+                    voice: false,
                 };
                 recorders.push(Recorder::start(Program { exe, pid }, input, session));
             }

@@ -1,0 +1,237 @@
+//! Evens out a microphone as it's recorded, the way a channel strip does for a voice: rumble
+//! below the voice is cut, quiet speech is brought up to a steady level and loud speech down
+//! to it, the peaks left over are compressed, and nothing is let through that would clip.
+//!
+//! It works on the 48 kHz 16-bit stereo the capture devices deliver, with the voice already in
+//! the middle, so one channel is processed and written to both.
+
+use crate::audio::BLOCK;
+
+const RATE: f32 = 48_000.0;
+
+/// Where the cut of what lies below a voice begins, in Hz.
+const RUMBLE: f32 = 80.0;
+/// The loudness speech is brought to, as a fraction of full scale (-20 dB).
+const TARGET: f32 = 0.1;
+/// The most speech is turned up (18 dB) and down (6 dB) to get there.
+const GAIN: (f32, f32) = (0.5, 8.0);
+/// Sound this far below the speech heard last is taken for the room, not the voice, and
+/// leaves the level alone: 25 dB.
+const ROOM: f32 = 0.056;
+/// Nothing quieter than this is taken for speech at all (-50 dB).
+const FLOOR: f32 = 0.00316;
+/// How fast the level follows a voice that has become quieter, per second: 3 dB.
+const FALL: f32 = 0.708;
+/// Peaks above this are compressed (-14 dB), three to one.
+const THRESHOLD: f32 = 0.2;
+const RATIO: f32 = 3.0;
+/// Nothing leaves louder than this (-1 dB).
+const CEILING: f32 = 0.89;
+
+/// A smoothing step that covers `seconds` at the sample rate.
+fn step(seconds: f32) -> f32 {
+    1.0 - (-1.0 / (seconds * RATE)).exp()
+}
+
+/// A second-order high-pass filter.
+struct HighPass {
+    b: [f32; 3],
+    a: [f32; 2],
+    x: [f32; 2],
+    y: [f32; 2],
+}
+
+impl HighPass {
+    /// Butterworth, from the Audio EQ Cookbook.
+    fn new(cutoff: f32) -> Self {
+        let w = std::f32::consts::TAU * cutoff / RATE;
+        let alpha = w.sin() / std::f32::consts::SQRT_2;
+        let a0 = 1.0 + alpha;
+        Self {
+            b: [
+                (1.0 + w.cos()) / 2.0 / a0,
+                -(1.0 + w.cos()) / a0,
+                (1.0 + w.cos()) / 2.0 / a0,
+            ],
+            a: [-2.0 * w.cos() / a0, (1.0 - alpha) / a0],
+            x: [0.0; 2],
+            y: [0.0; 2],
+        }
+    }
+
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1]
+            - self.a[0] * self.y[0]
+            - self.a[1] * self.y[1];
+        self.x = [x, self.x[0]];
+        self.y = [y, self.y[0]];
+        y
+    }
+}
+
+pub(crate) struct Voice {
+    rumble: HighPass,
+    /// Mean square of the last few dozen milliseconds: short enough to fall away between
+    /// words before the level has followed it down.
+    power: f32,
+    /// How loud the speech heard last was. Nothing until the first is heard.
+    speech: f32,
+    /// What the leveller multiplies by, moving slowly.
+    gain: f32,
+    /// The peaks the compressor and the limiter follow.
+    peak: f32,
+    limit: f32,
+}
+
+impl Voice {
+    pub(crate) fn new() -> Self {
+        Self {
+            rumble: HighPass::new(RUMBLE),
+            power: 0.0,
+            speech: 0.0,
+            gain: 1.0,
+            peak: 0.0,
+            limit: 0.0,
+        }
+    }
+
+    /// Processes captured sound in place.
+    pub(crate) fn process(&mut self, pcm: &mut [u8]) {
+        let (window, settle) = (step(0.05), step(0.2));
+        let (attack, release, recover) = (step(0.003), step(0.12), step(0.05));
+        let fall = FALL.powf(1.0 / RATE);
+        for frame in pcm.as_chunks_mut::<BLOCK>().0 {
+            let x = i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32768.0;
+            let x = self.rumble.run(x);
+
+            // The leveller: follow the voice up at once and down slowly, and not at all into
+            // the room between sentences, which turning up would only make louder.
+            self.power += (x * x - self.power) * window;
+            let loudness = self.power.sqrt();
+            if loudness > self.speech.max(FLOOR) {
+                self.speech = loudness;
+            } else if loudness > self.speech * ROOM {
+                self.speech = (self.speech * fall).max(loudness);
+            }
+            let wanted = if self.speech > 0.0 {
+                (TARGET / self.speech).clamp(GAIN.0, GAIN.1)
+            } else {
+                1.0
+            };
+            self.gain += (wanted - self.gain) * settle;
+            let x = x * self.gain;
+
+            // The compressor: what rises above the threshold rises a third as far.
+            let size = x.abs();
+            self.peak += (size - self.peak) * if size > self.peak { attack } else { release };
+            let squeezed = if self.peak > THRESHOLD {
+                (self.peak / THRESHOLD).powf(1.0 / RATIO - 1.0)
+            } else {
+                1.0
+            };
+            let x = x * squeezed;
+
+            // The limiter: down at once for anything over the ceiling, and back up gently.
+            let size = x.abs();
+            self.limit = size.max(self.limit - self.limit * recover);
+            let x = if self.limit > CEILING {
+                x * CEILING / self.limit
+            } else {
+                x
+            };
+
+            let sample = ((x * 32768.0).round() as i16).to_le_bytes();
+            frame[..2].copy_from_slice(&sample);
+            frame[2..].copy_from_slice(&sample);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Seconds of a tone at `level` of full scale, as the capture devices deliver it.
+    fn tone(hz: f32, level: f32, seconds: f32) -> Vec<u8> {
+        (0..(seconds * RATE) as usize)
+            .flat_map(|i| {
+                let x = (std::f32::consts::TAU * hz * i as f32 / RATE).sin() * level;
+                let sample = ((x * 32768.0) as i16).to_le_bytes();
+                [sample[0], sample[1], sample[0], sample[1]]
+            })
+            .collect()
+    }
+
+    /// Loudness and highest peak of the last second, as fractions of full scale.
+    fn measure(pcm: &[u8]) -> (f32, f32) {
+        let last = &pcm[pcm.len() - RATE as usize * BLOCK..];
+        let samples: Vec<f32> = last
+            .as_chunks::<BLOCK>()
+            .0
+            .iter()
+            .map(|f| i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0)
+            .collect();
+        let power = samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32;
+        let peak = samples.iter().fold(0f32, |peak, x| peak.max(x.abs()));
+        (power.sqrt(), peak)
+    }
+
+    fn decibels(ratio: f32) -> f32 {
+        20.0 * ratio.log10()
+    }
+
+    #[test]
+    fn quiet_speech_is_brought_up() {
+        // -40 dB in: 18 dB is the most it's turned up.
+        let mut pcm = tone(300.0, 0.01, 6.0);
+        Voice::new().process(&mut pcm);
+        let (loudness, _) = measure(&pcm);
+        assert!((decibels(loudness / 0.00707) - 18.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn loud_speech_is_brought_down_and_never_clips() {
+        let mut pcm = tone(300.0, 0.9, 6.0);
+        Voice::new().process(&mut pcm);
+        let (loudness, peak) = measure(&pcm);
+        assert!(peak <= CEILING + 0.01);
+        assert!(decibels(loudness / 0.636) < -6.0);
+    }
+
+    #[test]
+    fn two_distances_from_the_microphone_end_up_close_together() {
+        let (mut near, mut far) = (tone(300.0, 0.4, 6.0), tone(300.0, 0.04, 6.0));
+        Voice::new().process(&mut near);
+        Voice::new().process(&mut far);
+        // 20 dB apart going in.
+        assert!(decibels(measure(&near).0 / measure(&far).0) < 6.0);
+    }
+
+    #[test]
+    fn rumble_is_cut() {
+        let mut high = HighPass::new(RUMBLE);
+        let pcm = tone(30.0, 0.1, 1.0);
+        let out: Vec<f32> = pcm
+            .as_chunks::<BLOCK>()
+            .0
+            .iter()
+            .map(|f| high.run(i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0))
+            .collect();
+        let peak = out[out.len() / 2..]
+            .iter()
+            .fold(0f32, |p, x| p.max(x.abs()));
+        assert!(decibels(peak / 0.1) < -15.0);
+    }
+
+    #[test]
+    fn the_room_between_sentences_is_not_turned_up() {
+        // Speech, then five seconds of a room 40 dB below it.
+        let mut pcm = tone(300.0, 0.1, 3.0);
+        pcm.extend(tone(300.0, 0.001, 5.0));
+        let mut voice = Voice::new();
+        voice.process(&mut pcm);
+        let (room, _) = measure(&pcm);
+        // Still about as far below the speech as it came in.
+        assert!(decibels(room / 0.000707) < 6.0);
+    }
+}

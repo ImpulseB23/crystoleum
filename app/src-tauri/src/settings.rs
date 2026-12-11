@@ -37,6 +37,8 @@ pub struct Settings {
     /// How loud desktop audio and the microphones go into the recording, in percent.
     pub desktop_volume: u8,
     pub mic_volume: u8,
+    /// Even out the microphone as it's recorded.
+    pub mic_compressor: bool,
     pub microphone: bool,
     /// Recording devices to use, by id. Empty means whichever one is the default.
     pub microphones: Vec<String>,
@@ -373,6 +375,7 @@ impl Default for Settings {
             kept_audio: BTreeMap::new(),
             desktop_volume: 100,
             mic_volume: 100,
+            mic_compressor: true,
             microphone: false,
             microphones: Vec::new(),
             separate_tracks: false,
@@ -572,6 +575,7 @@ impl Settings {
                     s.keep_muted_hours > 0,
                     s.desktop_volume,
                     s.mic_volume,
+                    s.mic_compressor,
                 ),
                 (
                     s.stretch,

@@ -16,6 +16,7 @@ mod screenshot;
 mod session;
 mod share;
 mod source;
+mod voice;
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
