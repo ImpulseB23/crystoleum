@@ -212,12 +212,18 @@ export interface Clip {
   tracks: string[];
   /** It has the mix of them all as well, which is what plays when it's just watched. */
   mixed: boolean;
+  /** Which of `tracks` are microphones. */
+  mics: number[];
+  /** The microphones were evened out in the mix. */
+  compressed: boolean;
 }
 
 /** One sound track of a clip as a file of its own. */
 export interface TrackFile {
   name: string;
   path: string;
+  /** For a microphone: the same track evened out as a voice. */
+  voiced: string | null;
   /** Its loudest moments from start to end, 0 to 1. */
   peaks: number[];
 }
@@ -227,6 +233,10 @@ export interface TrackEdit {
   gain: number;
   start: number;
   end: number;
+  /** Stretches inside that part that are silenced, in seconds. */
+  gaps: [number, number][];
+  /** Even it out as a voice. */
+  voice: boolean;
 }
 
 /** How long is left until `until`, as "23 h" or "40 min". */
@@ -367,14 +377,13 @@ export const compressClip = (path: string, level: ShareLevel, codec: Codec) =>
   invoke<number>("compress_clip", { path, level, codec });
 /** Starts dragging a clip out of the window as a file. Resolves once it's dropped or given up. */
 export const dragClip = (path: string) => invoke<void>("drag_clip", { path });
-/** Saves a clip without the part between two times as a new clip, and returns its path. */
-export const cutClip = (path: string, start: number, end: number) =>
-  invoke<string>("cut_clip", { path, start, end });
 /** Joins clips in the order given into a new clip next to the first, and returns its path. */
 export const joinClips = (paths: string[]) => invoke<string>("join_clips", { paths });
-/** Saves part of a clip as a new clip next to it and returns the new file's path. */
-export const trimClip = (path: string, start: number, end: number) =>
-  invoke<string>("trim_clip", { path, start, end });
+/**
+ * Saves the parts of a clip that are kept, one after another, as a new clip next to it, and
+ * returns its path. `keep` holds them in seconds, in order.
+ */
+export const editClip = (path: string, keep: Range[]) => invoke<string>("edit_clip", { path, keep });
 /** Address the window can play a clip from. */
 export const clipUrl = (clip: Clip) => convertFileSrc(clip.path);
 export const clipTracks = (path: string) => invoke<TrackFile[]>("clip_tracks", { path });

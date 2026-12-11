@@ -8,7 +8,7 @@
   import FolderIcon from "@lucide/svelte/icons/folder-open";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
-  import TrimIcon from "@lucide/svelte/icons/crop";
+  import SaveIcon from "@lucide/svelte/icons/save";
   import CutIcon from "@lucide/svelte/icons/scissors";
   import FrameBackIcon from "@lucide/svelte/icons/step-back";
   import FrameForwardIcon from "@lucide/svelte/icons/step-forward";
@@ -26,8 +26,7 @@
     fileSize,
     onShareProgress,
     revealClip,
-    trimClip,
-    cutClip,
+    editClip,
     type Clip,
   } from "./api";
   import { smooth } from "./smooth";
@@ -90,6 +89,8 @@
   // The part to keep. It's the whole clip until a handle is moved.
   let start = $state(0);
   let end = $state(0);
+  /** Parts taken out, in seconds. They're skipped when playing and left out when saving. */
+  let cuts = $state<[number, number][]>([]);
   let dragging = $state<"start" | "end" | "playhead" | null>(null);
   /** How far a trim being saved has got, as a fraction. */
   let saving = $state<number | null>(null);
@@ -98,6 +99,19 @@
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const still = $derived(clip.kind === "screenshot");
   const trimmed = $derived(duration > 0 && (start > 0.05 || end < duration - 0.05));
+  /** What a save keeps: the selection, or the whole clip, without the parts taken out. */
+  const keep = $derived.by(() => {
+    const left: [number, number][] = [];
+    let from = trimmed ? start : 0;
+    const to = trimmed ? end : duration;
+    for (const [cutStart, cutEnd] of [...cuts].sort((a, b) => a[0] - b[0])) {
+      if (cutStart > from) left.push([from, Math.min(cutStart, to)]);
+      from = Math.max(from, cutEnd);
+    }
+    left.push([from, to]);
+    return left.filter(([a, b]) => b - a > 0.05);
+  });
+  const kept = $derived(keep.reduce((total, [a, b]) => total + b - a, 0));
   const percent = (seconds: number) => `${duration ? (seconds / duration) * 100 : 0}%`;
 
   // A different clip starts from scratch.
@@ -105,6 +119,7 @@
     void clip.path;
     start = 0;
     end = 0;
+    cuts = [];
     note = null;
     zoom = 1;
     offset = { x: 0, y: 0 };
@@ -121,9 +136,12 @@
     end = duration;
   }
 
-  // Playback stays inside the part being kept.
+  // Playback stays inside the part being kept, and jumps over what's been taken out.
   function tick() {
-    if (!paused && time >= end) {
+    if (paused) return;
+    const cut = cuts.find(([from, to]) => time >= from && time < to);
+    if (cut) time = cut[1];
+    if (time >= end) {
       paused = true;
       time = end;
     }
@@ -222,16 +240,26 @@
     event.preventDefault();
   }
 
-  /** Saves the selection as a new clip, or with `remove` everything but the selection. */
-  async function save(remove: boolean) {
+  /** Takes the selection out. Nothing is written until the clip is saved. */
+  function cut() {
+    cuts.push([start, end]);
+    start = 0;
+    end = duration;
+  }
+
+  /** Saves what's kept as a new clip. */
+  async function save() {
     saving = 0;
     note = null;
     paused = true;
     try {
-      await (remove ? cutClip : trimClip)(clip.path, start, end);
+      const length = kept;
+      await editClip(clip.path, keep);
       library.version++;
-      const kept = remove ? duration - (end - start) : end - start;
-      note = { text: `Saved ${clock(kept)} as a new clip`, failed: false };
+      cuts = [];
+      start = 0;
+      end = duration;
+      note = { text: `Saved ${clock(length)} as a new clip`, failed: false };
     } catch (error) {
       note = { text: String(error), failed: true };
     } finally {
@@ -359,6 +387,17 @@
       <span class="handle"></span>
       <span class="handle"></span>
     </div>
+    {#each cuts as [from, to], index}
+      <button
+        class="cut"
+        style:left={percent(from)}
+        style:width={percent(to - from)}
+        aria-label="Bring back {clock(from)} to {clock(to)}"
+        title="Bring back"
+        onpointerdown={(event) => event.stopPropagation()}
+        onclick={() => cuts.splice(index, 1)}
+      ></button>
+    {/each}
     {#each clip.marks as mark}
       <span class="mark" style:left={percent(mark)} title="Bookmark at {clock(mark)}"></span>
     {/each}
@@ -372,6 +411,7 @@
     {muted}
     {duration}
     {time}
+    selection={trimmed ? [start, end] : null}
     open={mixerOpen}
     bind:active={mixing}
     onnote={(text, failed) => (note = { text, failed })}
@@ -409,26 +449,28 @@
         {note.text}
       {:else if trimmed}
         <span class="numeric">Selection {clock(end - start)}</span>
+      {:else if cuts.length}
+        <span class="numeric">{clock(kept)} left</span>
       {/if}
     </span>
 
     <button
       class="action"
       disabled={!trimmed || saving !== null}
-      aria-label="Trim"
-      title="Keep the selection"
-      onclick={() => save(false)}
+      aria-label="Cut"
+      title="Take the selection out"
+      onclick={cut}
     >
-      <TrimIcon size={16} /><span class="label">Trim</span>
+      <CutIcon size={16} /><span class="label">Cut</span>
     </button>
     <button
       class="action"
-      disabled={!trimmed || saving !== null}
-      aria-label="Cut"
-      title="Remove the selection"
-      onclick={() => save(true)}
+      disabled={(!trimmed && !cuts.length) || !keep.length || saving !== null}
+      aria-label="Save"
+      title="Save as a new clip"
+      onclick={save}
     >
-      <CutIcon size={16} /><span class="label">Cut</span>
+      <SaveIcon size={16} /><span class="label">Save</span>
     </button>
     <button
       class="action primary"
@@ -639,6 +681,21 @@
     border-radius: 50%;
     background: var(--coral);
     pointer-events: none;
+  }
+  .cut {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 3px;
+    padding: 0;
+    border: 0;
+    border-inline: 1px solid var(--line);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in srgb, var(--ink) 88%, transparent) 0 5px,
+      color-mix(in srgb, var(--raised) 88%, transparent) 5px 10px
+    );
+    cursor: pointer;
   }
   .playhead {
     position: absolute;

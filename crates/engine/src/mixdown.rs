@@ -18,6 +18,7 @@ use windows::core::{Error, GUID, HSTRING, Result};
 
 use crate::Runtime;
 use crate::share::{AUDIO_BPS, add_audio, audio_streams, open};
+use crate::voice::Voice;
 
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
 /// Frames mixed and handed to the encoder at a time.
@@ -26,12 +27,15 @@ const BLOCK: usize = 4096;
 const RAMP: Duration = Duration::from_millis(5);
 
 /// How one track goes into the mix.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TrackMix {
     /// 1.0 leaves the track as recorded, 0.0 leaves it out.
     pub gain: f32,
-    /// The part of the track that's heard, from the start of the file. `None` is all of it.
-    pub range: Option<(Duration, Duration)>,
+    /// The parts of the track that are heard, from the start of the file. None means all of it.
+    pub heard: Vec<(Duration, Duration)>,
+    /// The track is a voice as it came from the microphone, and is evened out the way the
+    /// recorder does it for the mix.
+    pub voice: bool,
 }
 
 /// How many sound tracks `src` has.
@@ -46,10 +50,11 @@ struct Input {
     reader: IMFSourceReader,
     index: u32,
     gain: f32,
-    /// The frames between which the track is heard.
-    heard: (i64, i64),
+    /// The stretches of frames in which the track is heard.
+    heard: Vec<(i64, i64)>,
     queue: VecDeque<i16>,
     done: bool,
+    voice: Option<Voice>,
 }
 
 impl Input {
@@ -155,11 +160,17 @@ pub fn mix_audio(
                 reader,
                 index,
                 gain,
-                heard: track
-                    .range
-                    .map_or((0, i64::MAX), |(from, to)| (frames(from), frames(to))),
+                heard: match track.heard.as_slice() {
+                    [] => vec![(0, i64::MAX)],
+                    parts => parts
+                        .iter()
+                        .map(|&(from, to)| (frames(from), frames(to)))
+                        .collect(),
+                },
                 queue: VecDeque::new(),
                 done: false,
+                // It's made for what the recorder writes, which is 48 kHz.
+                voice: (track.voice && rate == 48_000).then(Voice::new),
             });
         }
         let Some((format, rate, channels)) = shape else {
@@ -205,14 +216,24 @@ pub fn mix_audio(
             let mut sum = vec![0f32; frames * channels];
             for input in &mut inputs {
                 let take = sum.len().min(input.queue.len());
-                let (from, to) = input.heard;
-                for (i, (total, sample)) in
-                    sum.iter_mut().zip(input.queue.drain(..take)).enumerate()
-                {
+                let mut samples: Vec<i16> = input.queue.drain(..take).collect();
+                if let Some(voice) = &mut input.voice {
+                    // A microphone is recorded in the middle: the same on every channel.
+                    for frame in samples.chunks_exact_mut(channels) {
+                        frame.fill(voice.sample(frame[0]));
+                    }
+                }
+                for (i, (total, sample)) in sum.iter_mut().zip(samples).enumerate() {
                     let frame = cursor + (i / channels) as i64;
-                    // Up from nothing at the start of the part and down to nothing at its end.
-                    let edge = ((frame - from) as f32 / ramp).min((to - frame) as f32 / ramp);
-                    *total += sample as f32 * input.gain * edge.clamp(0.0, 1.0);
+                    // Up from nothing at the start of a part and down to nothing at its end.
+                    let edge = input
+                        .heard
+                        .iter()
+                        .map(|&(from, to)| {
+                            ((frame - from) as f32 / ramp).min((to - frame) as f32 / ramp)
+                        })
+                        .fold(0f32, f32::max);
+                    *total += sample as f32 * input.gain * edge.min(1.0);
                 }
             }
             let bytes: Vec<u8> = sum

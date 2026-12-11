@@ -230,6 +230,10 @@ pub struct Tracks {
     /// The first track is the mix of the others, which `names` leaves out.
     pub mixed: bool,
     pub names: Vec<String>,
+    /// Which of `names` are microphones.
+    pub mics: Vec<usize>,
+    /// The microphones were evened out in the mix. Their own tracks never are.
+    pub compressed: bool,
 }
 
 /// Clips made before there was a mix only have a list of names.
@@ -237,7 +241,14 @@ pub struct Tracks {
 #[serde(untagged)]
 enum SavedTracks {
     Names(Vec<String>),
-    Tracks { mixed: bool, names: Vec<String> },
+    Tracks {
+        mixed: bool,
+        names: Vec<String>,
+        #[serde(default)]
+        mics: Vec<usize>,
+        #[serde(default)]
+        compressed: bool,
+    },
 }
 
 impl From<SavedTracks> for Tracks {
@@ -246,8 +257,20 @@ impl From<SavedTracks> for Tracks {
             SavedTracks::Names(names) => Self {
                 mixed: false,
                 names,
+                mics: Vec::new(),
+                compressed: false,
             },
-            SavedTracks::Tracks { mixed, names } => Self { mixed, names },
+            SavedTracks::Tracks {
+                mixed,
+                names,
+                mics,
+                compressed,
+            } => Self {
+                mixed,
+                names,
+                mics,
+                compressed,
+            },
         }
     }
 }

@@ -79,8 +79,9 @@ pub enum Tracks {
     Mixed,
     /// Only the first: it already is the mix of the others.
     First,
-    /// One, mixed from the tracks at these levels, in order: 1 as recorded, 0 left out.
-    Levels(Vec<f32>),
+    /// One, mixed from the tracks in order, each at its level, 1 as recorded and 0 left out,
+    /// and evened out as a voice or not.
+    Levels(Vec<(f32, bool)>),
 }
 
 /// What the shared copy will be.
@@ -150,9 +151,17 @@ pub fn share(
             transcode(&[alone], picture, &plan, &mut progress)?;
             picture.as_path()
         };
-        let whole = |gain| TrackMix { gain, range: None };
+        let part = |gain, voice| TrackMix {
+            gain,
+            heard: Vec::new(),
+            voice,
+        };
+        let whole = |gain| part(gain, false);
         let all: Vec<TrackMix> = match &opts.tracks {
-            Tracks::Levels(levels) => levels.iter().copied().map(whole).collect(),
+            Tracks::Levels(levels) => levels
+                .iter()
+                .map(|&(gain, voice)| part(gain, voice))
+                .collect(),
             Tracks::First => vec![whole(1.0)],
             Tracks::All | Tracks::Mixed => vec![whole(1.0); source.tracks],
         };

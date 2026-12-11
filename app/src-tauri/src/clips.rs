@@ -42,6 +42,10 @@ pub struct Clip {
     tracks: Vec<String>,
     /// It has the mix of them all as well, which is what plays when it's just watched.
     mixed: bool,
+    /// Which of `tracks` are microphones.
+    mics: Vec<usize>,
+    /// The microphones were evened out in the mix.
+    compressed: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -91,6 +95,8 @@ fn clips_in(dir: &Path, game: Option<String>, shared: bool) -> impl Iterator<Ite
                 kept_until: None,
                 tracks: Vec::new(),
                 mixed: false,
+                mics: Vec::new(),
+                compressed: false,
                 game: game.clone(),
                 bytes: meta.len(),
                 modified: modified.as_millis() as u64,
@@ -126,6 +132,8 @@ pub fn list_clips(state: State<'_, App>) -> Vec<Clip> {
         if let Some(tracks) = tracks.get(&clip.path) {
             clip.tracks = tracks.names.clone();
             clip.mixed = tracks.mixed;
+            clip.mics = tracks.mics.clone();
+            clip.compressed = tracks.compressed;
         }
     }
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.modified));
@@ -268,6 +276,33 @@ fn one_track(state: &App, clip: &Path) -> Tracks {
     }
 }
 
+/// How each of a clip's sound tracks goes into a mix of them, in the file's order, from the
+/// `levels` chosen for the ones that have names: its level, and whether it's a microphone
+/// to even out the way the clip's own mix has it.
+pub fn track_levels(state: &App, clip: &Path, levels: &[f32]) -> Vec<(f32, bool)> {
+    let known = lock(&state.settings).tracks.get(clip).cloned();
+    let (mixed, mics) = known.map_or((false, Vec::new()), |tracks| {
+        (
+            tracks.mixed,
+            tracks
+                .mics
+                .into_iter()
+                .filter(|_| tracks.compressed)
+                .collect(),
+        )
+    });
+    let named = levels
+        .iter()
+        .enumerate()
+        .map(|(index, level)| (level.clamp(0.0, 2.0), mics.contains(&index)));
+    // The first track of a clip with a mix is all the others at once.
+    mixed
+        .then_some((0.0, false))
+        .into_iter()
+        .chain(named)
+        .collect()
+}
+
 /// `codec` is what the copy is encoded with; `None` keeps the clip's own.
 pub fn share_options(
     level: Level,
@@ -384,15 +419,7 @@ pub fn export_clip(
     let target = copy_target(&app, &state, &path, &kind, download)?;
 
     let tracks = match levels {
-        Some(levels) => {
-            // The first track of a clip with a mix is all the others at once.
-            let mixed = lock(&state.settings)
-                .tracks
-                .get(&path)
-                .is_some_and(|tracks| tracks.mixed);
-            let levels = levels.into_iter().map(|level| level.clamp(0.0, 2.0));
-            Tracks::Levels(mixed.then_some(0.0).into_iter().chain(levels).collect())
-        }
+        Some(levels) => Tracks::Levels(track_levels(&state, &path, &levels)),
         None => one_track(&state, &path),
     };
     let (_, bytes) = crystoleum_engine::share(
@@ -421,28 +448,52 @@ pub fn progress(app: &AppHandle) -> impl FnMut(f64) + use<'_> {
     }
 }
 
-/// Saves the part of a clip between two times as a new clip next to it. Returns its path.
+/// Saves the parts of a clip that are kept, one after another, as a new clip next to it.
+/// `keep` holds them in seconds, in order. Returns its path.
 #[tauri::command(async)]
-pub fn trim_clip(
+pub fn edit_clip(
     app: AppHandle,
     state: State<'_, App>,
     path: PathBuf,
-    start: f64,
-    end: f64,
+    keep: Vec<(f64, f64)>,
 ) -> Result<PathBuf, String> {
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    let target = beside(&path, "trimmed");
-    let options = share_options(Level::Original, Some((start, end)), None, Tracks::All);
-    crystoleum_engine::share(&path, &target, &options, progress(&app))
-        .map_err(|e| failed("trim", &path, e))?;
-    let kept = Part {
-        src: path,
-        range: options.range,
+    let length = media::duration(&path).map_err(|e| e.message())?;
+    let parts: Vec<Part> = keep
+        .into_iter()
+        .map(|(from, to)| (from.max(0.0), to.min(length)))
+        .filter(|(from, to)| to - from > 0.05)
+        .map(|(from, to)| Part {
+            src: path.clone(),
+            range: Some((Duration::from_secs_f64(from), Duration::from_secs_f64(to))),
+        })
+        .collect();
+    let target = match parts.as_slice() {
+        [] => return Err("Nothing would be left".into()),
+        // One part needs no joining, and what can be copied as it is, is.
+        [part] => {
+            let target = beside(&path, "trimmed");
+            let options = ShareOptions {
+                range: part.range,
+                ..share_options(Level::Original, None, None, Tracks::All)
+            };
+            crystoleum_engine::share(&path, &target, &options, progress(&app))
+                .map_err(|e| failed("trim", &path, e))?;
+            target
+        }
+        _ => {
+            let target = beside(&path, "cut");
+            crystoleum_engine::join(&parts, false, &target, progress(&app)).map_err(|e| {
+                let _ = std::fs::remove_file(&target);
+                failed("join", &path, e)
+            })?;
+            target
+        }
     };
-    carry_names(&state, &kept.src, &target);
-    carry_kept(&state, &[kept], false, &target);
+    carry_names(&state, &path, &target);
+    carry_kept(&state, &parts, false, &target);
     Ok(target)
 }
 
@@ -519,6 +570,8 @@ fn carry_kept(state: &App, parts: &[Part], first_track: bool, target: &Path) {
 pub struct TrackFile {
     name: String,
     path: PathBuf,
+    /// For a microphone: the same track evened out as a voice.
+    voiced: Option<PathBuf>,
     /// Its loudest moments from start to end, 0 to 1, for drawing the waveform.
     peaks: Vec<f32>,
 }
@@ -531,6 +584,29 @@ pub struct TrackEdit {
     /// The part that's heard, in seconds.
     start: f64,
     end: f64,
+    /// Stretches inside that part that are silenced, in seconds.
+    #[serde(default)]
+    gaps: Vec<(f64, f64)>,
+    /// Even it out as a voice.
+    #[serde(default)]
+    voice: bool,
+}
+
+/// What's left of the stretch from `start` to `end` once `gaps` are taken out of it.
+fn without(start: f64, end: f64, gaps: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut gaps: Vec<(f64, f64)> = gaps.to_vec();
+    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut left = Vec::new();
+    let mut from = start;
+    for (gap_start, gap_end) in gaps {
+        if gap_start > from {
+            left.push((from, gap_start.min(end)));
+        }
+        from = from.max(gap_end);
+    }
+    left.push((from, end));
+    left.retain(|(from, to)| to - from > 0.01);
+    left
 }
 
 /// Splits a clip's sound tracks into one file each, so the player can play them side by side
@@ -551,6 +627,7 @@ pub fn clip_tracks(
         Some(tracks) => (tracks.mixed as usize, tracks.names.as_slice()),
         None => (0, [].as_slice()),
     };
+    let mics = known.as_ref().map_or([].as_slice(), |t| t.mics.as_slice());
     let name = |nth: usize| match names
         .get(nth - first)
         .filter(|_| first + names.len() == count)
@@ -588,10 +665,30 @@ pub fn clip_tracks(
                 crystoleum_engine::copy_audio_track(&path, nth, &part).map_err(|e| e.message())?;
                 std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
             }
+            let voiced = if mics.contains(&(nth - first)) {
+                let voiced = dir.join(format!("{nth}.voice.m4a"));
+                if !voiced.exists() {
+                    let part = dir.join(format!("{nth}.voice.part"));
+                    let alone: Vec<_> = (0..=nth)
+                        .map(|track| crystoleum_engine::TrackMix {
+                            gain: (track == nth) as u8 as f32,
+                            heard: Vec::new(),
+                            voice: true,
+                        })
+                        .collect();
+                    crystoleum_engine::mix_audio(&path, &alone, None, &part)
+                        .map_err(|e| e.message())?;
+                    std::fs::rename(&part, &voiced).map_err(|e| e.to_string())?;
+                }
+                Some(voiced)
+            } else {
+                None
+            };
             let peaks = crystoleum_engine::waveform(&path, nth, 600).map_err(|e| e.message())?;
             Ok(TrackFile {
                 name: name(nth),
                 path: file,
+                voiced,
                 peaks,
             })
         })
@@ -618,11 +715,24 @@ pub fn mix_clip(
         .is_some_and(|tracks| tracks.mixed);
     let skipped = mixed.then_some(crystoleum_engine::TrackMix {
         gain: 0.0,
-        range: None,
+        heard: Vec::new(),
+        voice: false,
     });
-    let edits = tracks.iter().map(|track| crystoleum_engine::TrackMix {
-        gain: track.gain.clamp(0.0, 2.0),
-        range: Some((seconds(track.start), seconds(track.end.max(track.start)))),
+    let edits = tracks.iter().map(|track| {
+        let heard: Vec<_> = without(track.start, track.end.max(track.start), &track.gaps)
+            .into_iter()
+            .map(|(from, to)| (seconds(from), seconds(to)))
+            .collect();
+        crystoleum_engine::TrackMix {
+            // With nothing left of it, the track is out altogether.
+            gain: if heard.is_empty() {
+                0.0
+            } else {
+                track.gain.clamp(0.0, 2.0)
+            },
+            heard,
+            voice: track.voice,
+        }
     });
     let tracks: Vec<_> = skipped.into_iter().chain(edits).collect();
     let sound = app
@@ -651,41 +761,6 @@ fn beside(path: &Path, what: &str) -> PathBuf {
         n += 1;
     }
     target
-}
-
-/// Saves a clip without the part between two times, as a new clip next to it. Returns its path.
-#[tauri::command(async)]
-pub fn cut_clip(
-    app: AppHandle,
-    state: State<'_, App>,
-    path: PathBuf,
-    start: f64,
-    end: f64,
-) -> Result<PathBuf, String> {
-    if !is_clip(&state, &path) {
-        return Err("Not a clip".into());
-    }
-    let length = media::duration(&path).map_err(|e| e.message())?;
-    let keep = [(0.0, start.max(0.0)), (end.min(length), length)];
-    let parts: Vec<Part> = keep
-        .into_iter()
-        .filter(|(from, to)| to - from > 0.05)
-        .map(|(from, to)| Part {
-            src: path.clone(),
-            range: Some((Duration::from_secs_f64(from), Duration::from_secs_f64(to))),
-        })
-        .collect();
-    if parts.is_empty() {
-        return Err("Nothing would be left".into());
-    }
-    let target = beside(&path, "cut");
-    crystoleum_engine::join(&parts, false, &target, progress(&app)).map_err(|e| {
-        let _ = std::fs::remove_file(&target);
-        failed("join", &parts[0].src, e)
-    })?;
-    carry_names(&state, &parts[0].src, &target);
-    carry_kept(&state, &parts, false, &target);
-    Ok(target)
 }
 
 /// Joins clips, in the order given, into a new clip next to the first. Returns its path.
@@ -988,4 +1063,24 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
         }
     });
     Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without;
+
+    #[test]
+    fn gaps_are_taken_out_of_a_stretch() {
+        assert_eq!(without(0.0, 10.0, &[]), [(0.0, 10.0)]);
+        assert_eq!(
+            without(0.0, 10.0, &[(6.0, 8.0), (2.0, 3.0)]),
+            [(0.0, 2.0), (3.0, 6.0), (8.0, 10.0)]
+        );
+        // Overlapping, and reaching past both ends.
+        assert_eq!(
+            without(1.0, 9.0, &[(0.0, 2.0), (4.0, 6.0), (5.0, 7.0), (8.5, 12.0)]),
+            [(2.0, 4.0), (7.0, 8.5)]
+        );
+        assert!(without(2.0, 5.0, &[(0.0, 9.0)]).is_empty());
+    }
 }

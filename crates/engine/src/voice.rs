@@ -20,18 +20,25 @@ const GAIN: (f32, f32) = (0.5, 8.0);
 const ROOM: f32 = 0.056;
 /// Nothing quieter than this is taken for speech at all (-50 dB).
 const FLOOR: f32 = 0.00316;
-/// How fast the level follows a voice that has become quieter, per second: 3 dB.
-const FALL: f32 = 0.708;
+/// How fast the level follows a voice that has become quieter: 3 dB a second, as the factor
+/// from one sample to the next.
+const FALL: f32 = 0.999_992_8;
 /// Peaks above this are compressed (-14 dB), three to one.
 const THRESHOLD: f32 = 0.2;
 const RATIO: f32 = 3.0;
 /// Nothing leaves louder than this (-1 dB).
 const CEILING: f32 = 0.89;
 
-/// A smoothing step that covers `seconds` at the sample rate.
-fn step(seconds: f32) -> f32 {
-    1.0 - (-1.0 / (seconds * RATE)).exp()
-}
+// Smoothing steps, each 1 - exp(-1 / (seconds * RATE)).
+/// The loudness window, 50 ms.
+const WINDOW: f32 = 0.000_416_58;
+/// The leveller's gain, 200 ms.
+const SETTLE: f32 = 0.000_104_16;
+/// The compressor coming in, 3 ms, and letting go, 120 ms.
+const ATTACK: f32 = 0.006_920_4;
+const RELEASE: f32 = 0.000_173_6;
+/// The limiter letting go, 50 ms.
+const RECOVER: f32 = 0.000_416_58;
 
 /// A second-order high-pass filter.
 struct HighPass {
@@ -97,53 +104,54 @@ impl Voice {
 
     /// Processes captured sound in place.
     pub(crate) fn process(&mut self, pcm: &mut [u8]) {
-        let (window, settle) = (step(0.05), step(0.2));
-        let (attack, release, recover) = (step(0.003), step(0.12), step(0.05));
-        let fall = FALL.powf(1.0 / RATE);
         for frame in pcm.as_chunks_mut::<BLOCK>().0 {
-            let x = i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32768.0;
-            let x = self.rumble.run(x);
-
-            // The leveller: follow the voice up at once and down slowly, and not at all into
-            // the room between sentences, which turning up would only make louder.
-            self.power += (x * x - self.power) * window;
-            let loudness = self.power.sqrt();
-            if loudness > self.speech.max(FLOOR) {
-                self.speech = loudness;
-            } else if loudness > self.speech * ROOM {
-                self.speech = (self.speech * fall).max(loudness);
-            }
-            let wanted = if self.speech > 0.0 {
-                (TARGET / self.speech).clamp(GAIN.0, GAIN.1)
-            } else {
-                1.0
-            };
-            self.gain += (wanted - self.gain) * settle;
-            let x = x * self.gain;
-
-            // The compressor: what rises above the threshold rises a third as far.
-            let size = x.abs();
-            self.peak += (size - self.peak) * if size > self.peak { attack } else { release };
-            let squeezed = if self.peak > THRESHOLD {
-                (self.peak / THRESHOLD).powf(1.0 / RATIO - 1.0)
-            } else {
-                1.0
-            };
-            let x = x * squeezed;
-
-            // The limiter: down at once for anything over the ceiling, and back up gently.
-            let size = x.abs();
-            self.limit = size.max(self.limit - self.limit * recover);
-            let x = if self.limit > CEILING {
-                x * CEILING / self.limit
-            } else {
-                x
-            };
-
-            let sample = ((x * 32768.0).round() as i16).to_le_bytes();
+            let x = i16::from_le_bytes([frame[0], frame[1]]);
+            let sample = self.sample(x).to_le_bytes();
             frame[..2].copy_from_slice(&sample);
             frame[2..].copy_from_slice(&sample);
         }
+    }
+
+    /// Takes the next sample of the voice and gives it back processed.
+    pub(crate) fn sample(&mut self, x: i16) -> i16 {
+        let x = self.rumble.run(x as f32 / 32768.0);
+
+        // The leveller: follow the voice up at once and down slowly, and not at all into the
+        // room between sentences, which turning up would only make louder.
+        self.power += (x * x - self.power) * WINDOW;
+        let loudness = self.power.sqrt();
+        if loudness > self.speech.max(FLOOR) {
+            self.speech = loudness;
+        } else if loudness > self.speech * ROOM {
+            self.speech = (self.speech * FALL).max(loudness);
+        }
+        let wanted = if self.speech > 0.0 {
+            (TARGET / self.speech).clamp(GAIN.0, GAIN.1)
+        } else {
+            1.0
+        };
+        self.gain += (wanted - self.gain) * SETTLE;
+        let x = x * self.gain;
+
+        // The compressor: what rises above the threshold rises a third as far.
+        let size = x.abs();
+        self.peak += (size - self.peak) * if size > self.peak { ATTACK } else { RELEASE };
+        let squeezed = if self.peak > THRESHOLD {
+            (self.peak / THRESHOLD).powf(1.0 / RATIO - 1.0)
+        } else {
+            1.0
+        };
+        let x = x * squeezed;
+
+        // The limiter: down at once for anything over the ceiling, and back up gently.
+        let size = x.abs();
+        self.limit = size.max(self.limit - self.limit * RECOVER);
+        let x = if self.limit > CEILING {
+            x * CEILING / self.limit
+        } else {
+            x
+        };
+        (x * 32768.0).round() as i16
     }
 }
 
@@ -178,6 +186,17 @@ mod tests {
 
     fn decibels(ratio: f32) -> f32 {
         20.0 * ratio.log10()
+    }
+
+    #[test]
+    fn the_steps_are_what_their_times_say() {
+        let step = |seconds: f32| 1.0 - (-1.0 / (seconds * RATE)).exp();
+        let close = |a: f32, b: f32| (a / b - 1.0).abs() < 1e-3;
+        assert!(close(WINDOW, step(0.05)) && close(SETTLE, step(0.2)));
+        assert!(close(ATTACK, step(0.003)) && close(RELEASE, step(0.12)));
+        assert!(close(RECOVER, step(0.05)));
+        // 3 dB down over a second of samples.
+        assert!((20.0 * FALL.powf(RATE).log10() + 3.0).abs() < 0.05);
     }
 
     #[test]

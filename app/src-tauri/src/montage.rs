@@ -7,10 +7,11 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crystoleum_engine::Tracks;
 use serde::Deserialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
 
 use crate::clips::{self, Level, Shared};
@@ -105,30 +106,26 @@ fn picture(fps: u32, boost: f32) -> String {
     )
 }
 
-/// The sound's part of the filter graph, or nothing for a silent copy. `levels` are for the
-/// tracks after the mix, when there is one.
-fn sound(tracks: usize, mixed: bool, levels: Option<&[f32]>) -> Option<String> {
-    let first = mixed as usize;
-    let inputs: Vec<(usize, f32)> = match levels {
-        Some(levels) => (first..tracks)
-            .zip(levels)
-            .map(|(track, level)| (track, level.clamp(0.0, 2.0)))
-            .filter(|(_, level)| *level > 0.0)
-            .collect(),
-        None if mixed || tracks == 1 => vec![(0, 1.0)],
-        None => (0..tracks).map(|track| (track, 1.0)).collect(),
+/// Where a copy's sound comes from.
+enum Sound<'a> {
+    /// The clip's own tracks: its mix if it has one, or all of them together.
+    Clip {
+        mixed: bool,
+    },
+    /// A file with the sound for exactly the part being copied.
+    Mixed(&'a Path),
+    Silent,
+}
+
+/// The filter graph for a clip's own sound, or nothing for a clip without any.
+fn sound(tracks: usize, mixed: bool) -> Option<String> {
+    let inputs = match tracks {
+        0 => return None,
+        _ if mixed => 1,
+        all => all,
     };
-    if inputs.is_empty() {
-        return None;
-    }
-    let mut graph = String::new();
-    for (track, level) in &inputs {
-        graph += &format!("[0:a:{track}]volume={level:.3}[a{track}];");
-    }
-    for (track, _) in &inputs {
-        graph += &format!("[a{track}]");
-    }
-    Some(graph + &format!("amix=inputs={}:normalize=0[a]", inputs.len()))
+    let sources: String = (0..inputs).map(|track| format!("[0:a:{track}]")).collect();
+    Some(format!("{sources}amix=inputs={inputs}:normalize=0[a]"))
 }
 
 /// Writes the copy of `clip` to `target`, reporting how far it has got as a fraction.
@@ -137,17 +134,22 @@ fn render(
     clip: &Path,
     target: &Path,
     range: Option<(f64, f64)>,
-    sound: impl FnOnce(usize) -> Option<String>,
+    sound: Sound,
     mut progress: impl FnMut(f64),
 ) -> Result<(), String> {
     let source = clips::share_options(Level::Original, range, None, Tracks::First);
     let plan = crystoleum_engine::plan_share(clip, &source).map_err(|e| e.message())?;
-    let tracks = crystoleum_engine::audio_tracks(clip).map_err(|e| e.message())?;
-    let sound = sound(tracks).filter(|_| tracks > 0);
     let boost = boost(saturation(ffmpeg, clip, plan.start, plan.seconds)?);
     let mut graph = picture(plan.fps, boost);
-    if let Some(sound) = &sound {
-        graph = format!("{graph};{sound}");
+    let own = match sound {
+        Sound::Clip { mixed } => {
+            let tracks = crystoleum_engine::audio_tracks(clip).map_err(|e| e.message())?;
+            self::sound(tracks, mixed)
+        }
+        _ => None,
+    };
+    if let Some(own) = &own {
+        graph = format!("{graph};{own}");
     }
 
     let mut command = Command::new(ffmpeg);
@@ -156,10 +158,14 @@ fn render(
     command.args(["-ss", &plan.start.to_string()]);
     command.args(["-t", &plan.seconds.to_string()]);
     command.arg("-i").arg(clip);
+    if let Sound::Mixed(file) = sound {
+        command.arg("-i").arg(file);
+    }
     command.args(["-filter_complex", &graph, "-map", "[v]"]);
-    match sound {
-        Some(_) => command.args(["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]),
-        None => command.arg("-an"),
+    match (sound, own) {
+        (Sound::Mixed(_), _) => command.args(["-map", "1:a:0", "-c:a", "copy"]),
+        (_, Some(_)) => command.args(["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]),
+        _ => command.arg("-an"),
     };
     command.args(["-c:v", "libx264", "-preset", "slow", "-crf", "17"]);
     command.args(["-colorspace", "bt709", "-color_primaries", "bt709"]);
@@ -212,16 +218,56 @@ pub fn montage_clip(
         levels,
     } = options;
     let ffmpeg = ffmpeg()?;
-    let mixed = lock(&state.settings)
-        .tracks
-        .get(&path)
-        .is_some_and(|tracks| tracks.mixed);
     let cut = range.map_or(String::new(), |(start, end)| {
         format!(", {start:.0}-{end:.0}s")
     });
     let target = clips::copy_target(&app, &state, &path, &format!("montage{cut}"), download)?;
-    let sound = |tracks| sound(tracks, mixed, levels.as_deref());
-    render(&ffmpeg, &path, &target, range, sound, clips::progress(&app))?;
+    let progress = clips::progress(&app);
+    let Some(levels) = levels else {
+        let mixed = lock(&state.settings)
+            .tracks
+            .get(&path)
+            .is_some_and(|tracks| tracks.mixed);
+        render(
+            &ffmpeg,
+            &path,
+            &target,
+            range,
+            Sound::Clip { mixed },
+            progress,
+        )?;
+        return finished(target);
+    };
+
+    // Tracks picked one by one are mixed the way a compressed copy mixes them.
+    let seconds = |value: f64| Duration::from_secs_f64(value.max(0.0));
+    let tracks: Vec<_> = clips::track_levels(&state, &path, &levels)
+        .into_iter()
+        .map(|(gain, voice)| crystoleum_engine::TrackMix {
+            gain,
+            heard: Vec::new(),
+            voice,
+        })
+        .collect();
+    if tracks.iter().all(|track| track.gain <= 0.0) {
+        render(&ffmpeg, &path, &target, range, Sound::Silent, progress)?;
+        return finished(target);
+    }
+    let mix = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join(format!("montage-{}.m4a", std::process::id()));
+    let window = range.map(|(start, end)| (seconds(start), seconds(end.max(start))));
+    let made = crystoleum_engine::mix_audio(&path, &tracks, window, &mix)
+        .map_err(|e| e.message())
+        .and_then(|()| render(&ffmpeg, &path, &target, range, Sound::Mixed(&mix), progress));
+    let _ = std::fs::remove_file(&mix);
+    made?;
+    finished(target)
+}
+
+fn finished(target: PathBuf) -> Result<Shared, String> {
     let bytes = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
     Ok(Shared::new(target, bytes))
 }
@@ -255,19 +301,18 @@ mod tests {
     #[test]
     fn the_mix_is_used_as_it_is() {
         assert_eq!(
-            sound(4, true, None).as_deref(),
-            Some("[0:a:0]volume=1.000[a0];[a0]amix=inputs=1:normalize=0[a]")
+            sound(4, true).as_deref(),
+            Some("[0:a:0]amix=inputs=1:normalize=0[a]")
         );
     }
 
     #[test]
-    fn muted_tracks_are_left_out_of_a_new_mix() {
-        let graph = sound(4, true, Some(&[1.0, 0.0, 0.5])).unwrap();
+    fn tracks_without_a_mix_are_all_mixed() {
         assert_eq!(
-            graph,
-            "[0:a:1]volume=1.000[a1];[0:a:3]volume=0.500[a3];[a1][a3]amix=inputs=2:normalize=0[a]"
+            sound(2, false).as_deref(),
+            Some("[0:a:0][0:a:1]amix=inputs=2:normalize=0[a]")
         );
-        assert_eq!(sound(3, true, Some(&[0.0, 0.0])), None);
+        assert_eq!(sound(0, false), None);
     }
 
     /// Needs a recording, and FFmpeg fetched by `npm run ffmpeg`:
@@ -286,21 +331,12 @@ mod tests {
             &clip,
             &target,
             Some((2.0, 8.0)),
-            |tracks| sound(tracks, false, None),
+            Sound::Clip { mixed: false },
             |fraction| reported.push(fraction),
         )
         .unwrap();
         assert!(reported.last().is_some_and(|last| *last > 0.9));
         assert!(std::fs::metadata(&target).unwrap().len() > 100_000);
         println!("{}", target.display());
-    }
-
-    #[test]
-    fn tracks_without_a_mix_are_all_mixed() {
-        assert!(
-            sound(2, false, None)
-                .unwrap()
-                .ends_with("[a0][a1]amix=inputs=2:normalize=0[a]")
-        );
     }
 }

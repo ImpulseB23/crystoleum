@@ -27,6 +27,8 @@ pub struct Capture {
     session: Option<Session>,
     /// The session is keeping an instant replay, not only writing a recording.
     replaying: bool,
+    /// The session evens out its microphones in the mix.
+    mic_compressor: bool,
     /// The replay saved last. One saved soon enough after it starts with all of it.
     last_replay: Option<PathBuf>,
     /// Where instant replay keeps its buffer files.
@@ -661,6 +663,12 @@ impl Capture {
         }
         let mics = sounds.iter().filter(|s| **s == Sound::Microphone).count();
         let mut mic = 0;
+        let named = sounds.iter().filter(|s| **s != Sound::Mix);
+        let microphones = named
+            .enumerate()
+            .filter(|(_, s)| **s == Sound::Microphone)
+            .map(|(index, _)| index)
+            .collect();
         let names = sounds
             .iter()
             .filter_map(|sound| match sound {
@@ -679,7 +687,12 @@ impl Capture {
                 }),
             })
             .collect();
-        Some(Tracks { mixed: true, names })
+        Some(Tracks {
+            mixed: true,
+            names,
+            mics: microphones,
+            compressed: self.mic_compressor,
+        })
     }
 
     /// Starts a recording, or stops the one in progress and returns the finished file. For the
@@ -959,6 +972,7 @@ impl Capture {
             video.rate(),
         );
         self.session = Some(session);
+        self.mic_compressor = settings.mic_compressor;
         self.source = Some(found.name);
         self.target = Some(found.target);
         self.game = found.game;
