@@ -48,6 +48,7 @@ pub struct Stored {
     len: u32,
 }
 
+#[derive(Clone)]
 pub struct Clip {
     pub formats: Formats,
     /// Time of the first video frame; everything is written relative to it.
@@ -80,6 +81,19 @@ impl Stored {
 }
 
 impl Clip {
+    /// This clip and `later`, cut from the same buffer further on, as the one stretch they
+    /// cover between them. `later` has to start before this one ends.
+    pub fn followed_by(mut self, later: Clip) -> Clip {
+        self.packets.retain(|p| p.time < later.base);
+        self.packets.extend(later.packets);
+        Clip {
+            formats: later.formats,
+            base: self.base,
+            end: later.end,
+            packets: self.packets,
+        }
+    }
+
     /// The program tracks something can be heard in, or with `unmuted` could have been if
     /// desktop audio hadn't been muted.
     pub fn programs(&self, unmuted: bool) -> Vec<usize> {
@@ -440,6 +454,47 @@ mod tests {
         }
         let held: usize = ring.audio[0].len() + ring.video.len();
         assert_eq!(ring.bytes, held as u64);
+    }
+
+    #[test]
+    fn two_clips_that_overlap_join_into_one_stretch() {
+        let mut r = ring(2, u64::MAX);
+        r.formats = Some(formats());
+        // Two seconds are kept, and the second clip is cut one second after the first.
+        for i in 0..40 {
+            r.push(&video(i)).unwrap();
+            r.push(&audio(i * 5)).unwrap();
+        }
+        let first = r.snapshot().unwrap();
+        for i in 40..50 {
+            r.push(&video(i)).unwrap();
+            r.push(&audio(i * 5)).unwrap();
+        }
+        let second = r.snapshot().unwrap();
+        assert!(second.base > first.base && second.base < first.end);
+
+        let (base, end, count) = (first.base, second.end, first.packets.len());
+        let joined = first.followed_by(second);
+        assert_eq!((joined.base, joined.end), (base, end));
+        assert!(joined.packets.len() > count);
+        // Every frame once, in order, with nothing missing in between.
+        let frames: Vec<i64> = joined
+            .packets
+            .iter()
+            .filter(|p| p.track == Track::Video)
+            .map(|p| p.time)
+            .collect();
+        assert!(
+            frames
+                .windows(2)
+                .all(|pair| pair[1] - pair[0] == frames[1] - frames[0])
+        );
+        assert!(
+            joined
+                .packets
+                .windows(2)
+                .all(|pair| pair[0].time <= pair[1].time)
+        );
     }
 
     #[test]

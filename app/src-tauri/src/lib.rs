@@ -730,6 +730,9 @@ fn allow_playback(app: &AppHandle, dir: &std::path::Path) {
 /// Remembers what belongs to a clip that was just saved: the moments bookmarked in it, and
 /// where its muted sound is kept and until when.
 fn keep_marks(app: &AppHandle, saved: &Saved) {
+    if let Some(earlier) = &saved.replaces {
+        clips::supersede(&app.state::<App>(), earlier, &saved.path);
+    }
     if saved.marks.is_empty() && saved.kept.is_none() && saved.tracks.is_none() {
         return;
     }

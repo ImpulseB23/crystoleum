@@ -10,7 +10,7 @@ use windows::core::{Error, Result};
 use crate::mux::Mp4Writer;
 use crate::pipeline::{Formats, Packet, Pipeline, Sound, Track};
 use crate::programs::Slots;
-use crate::ring::Ring;
+use crate::ring::{Clip, Ring};
 use crate::{CaptureOptions, RecordStats, Runtime, SessionInfo};
 
 /// One running capture. It always keeps the last `replay` of encoded video and audio on disk
@@ -35,6 +35,9 @@ pub struct Finished {
     pub tracks: Vec<Sound>,
     /// The same for the file with its muted sound, if that was kept.
     pub kept: Option<Vec<Sound>>,
+    /// A replay that starts with the whole of the replay saved before it, because that one
+    /// hadn't left the buffer yet. It takes the earlier one's place.
+    pub joined: bool,
 }
 
 struct State {
@@ -44,6 +47,9 @@ struct State {
     recording_error: Option<Error>,
     /// Time of the latest packet that arrived while desktop audio was muted.
     last_muted: Option<i64>,
+    /// The replay saved last, for as long as the buffer still reaches back to its end. One
+    /// saved in that time carries on from it. Holding it keeps its part of the buffer on disk.
+    last_replay: Option<Clip>,
 }
 
 struct Recording {
@@ -89,6 +95,7 @@ impl Session {
             recording: None,
             recording_error: None,
             last_muted: None,
+            last_replay: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let encoded = Arc::new(AtomicU64::new(0));
@@ -132,6 +139,12 @@ impl Session {
                             state.recording_error = Some(e);
                         }
                         state.ring.push(&packet)?;
+                        let reached = state.ring.span().map(|(base, _)| base);
+                        if let (Some(base), Some(last)) = (reached, &state.last_replay)
+                            && base > last.end
+                        {
+                            state.last_replay = None;
+                        }
                         Ok(())
                     })
                 }
@@ -176,14 +189,20 @@ impl Session {
     /// If desktop audio was muted during any of it and the session keeps muted sound, the sound
     /// as it would have been is written to `kept` as well.
     pub fn save_replay(&self, path: &Path, kept: Option<&Path>) -> Result<Finished> {
-        let (clip, muted) = {
+        let (clip, muted, joined) = {
             let state = lock(&self.state);
             let clip = state
                 .ring
                 .snapshot()
                 .ok_or_else(|| Error::new(E_FAIL, "replay buffer is empty"))?;
+            let (clip, joined) = match &state.last_replay {
+                Some(earlier) if earlier.end >= clip.base => {
+                    (earlier.clone().followed_by(clip), true)
+                }
+                _ => (clip, false),
+            };
             let muted = state.last_muted.is_some_and(|at| at >= clip.base);
-            (clip, muted)
+            (clip, muted, joined)
         };
 
         let mut writer = Mp4Writer::create(path, &clip.formats, &clip.programs(false))?;
@@ -202,11 +221,14 @@ impl Session {
         let kept = kept
             .map(|kept| kept.finish(clip.end, clip.base))
             .transpose()?;
-        Ok(Finished {
+        let finished = Finished {
             length: ticks(clip.end - clip.base),
             tracks: self.sounds(&clip.formats, &heard),
             kept: kept.map(|heard| self.sounds(&clip.formats, &heard)),
-        })
+            joined,
+        };
+        lock(&self.state).last_replay = Some(clip);
+        Ok(finished)
     }
 
     /// What the tracks of a file hold, given the program tracks in it.
@@ -302,6 +324,7 @@ impl Session {
             length: ticks(end - base),
             tracks: self.sounds(&formats, &heard),
             kept: kept.map(|heard| self.sounds(&formats, &heard)),
+            joined: false,
         })
     }
 

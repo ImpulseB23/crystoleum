@@ -27,6 +27,8 @@ pub struct Capture {
     session: Option<Session>,
     /// The session is keeping an instant replay, not only writing a recording.
     replaying: bool,
+    /// The replay saved last. One saved soon enough after it starts with all of it.
+    last_replay: Option<PathBuf>,
     /// Where instant replay keeps its buffer files.
     buffer_dir: PathBuf,
     /// Name of the monitor or program being captured.
@@ -119,6 +121,8 @@ pub struct Video {
 pub struct Saved {
     pub path: PathBuf,
     pub seconds: f64,
+    /// The replay this one starts with all of, and takes the place of.
+    pub replaces: Option<PathBuf>,
     /// Moments bookmarked during a recording, in seconds from its start.
     pub marks: Vec<f64>,
     /// The sound as it would have been without the desktop mute, if that was on during the
@@ -624,7 +628,11 @@ impl Capture {
         let finished = session
             .save_replay(&path, kept.as_deref())
             .map_err(|e| e.message())?;
-        Ok(self.saved(path, kept, Vec::new(), finished))
+        let earlier = self.last_replay.replace(path.clone());
+        let replaces = earlier.filter(|_| finished.joined);
+        let mut saved = self.saved(path, kept, Vec::new(), finished);
+        saved.replaces = replaces;
+        Ok(saved)
     }
 
     fn saved(
@@ -637,6 +645,7 @@ impl Capture {
         Saved {
             path,
             seconds: finished.length.as_secs_f64(),
+            replaces: None,
             marks,
             kept: kept.filter(|_| finished.kept.is_some()),
             tracks: self.tracks(&finished.tracks),

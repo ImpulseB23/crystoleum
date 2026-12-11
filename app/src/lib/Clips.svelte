@@ -458,12 +458,13 @@
     display: grid;
     gap: 1.1rem 0.9rem;
   }
-  /* Cards keep their size as the window grows; a wider window fits more of them. */
+  /* A wider window fits more cards, and what's left over is shared out among them, so a row
+     always reaches the right edge. */
   .large {
-    grid-template-columns: repeat(auto-fill, minmax(300px, 360px));
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   }
   .small {
-    grid-template-columns: repeat(auto-fill, minmax(190px, 224px));
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   }
 
   .none {

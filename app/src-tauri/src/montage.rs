@@ -39,8 +39,54 @@ fn ffmpeg() -> Result<PathBuf, String> {
     }
 }
 
-/// The picture's part of the filter graph, for footage recorded at `fps`.
-fn picture(fps: u32) -> String {
+/// Average saturation, on the 8-bit scale, up to which footage takes the whole of the look.
+/// A shooter with flat, pale colours measures around 5 to 10.
+const MUTED: f32 = 12.0;
+/// Average saturation from which footage is left as it is. A game drawn in strong colours
+/// measures a little over 30, and pushed further its reds turn into one flat glow.
+const VIVID: f32 = 30.0;
+
+/// How much of the look footage takes, from none to all of it, going by how colourful it
+/// already is.
+fn boost(saturation: f32) -> f32 {
+    ((VIVID - saturation) / (VIVID - MUTED)).clamp(0.0, 1.0)
+}
+
+/// How colourful the part of `clip` from `start` on for `seconds` is: the middle value of its
+/// frames' average saturation, on the 8-bit scale.
+fn saturation(ffmpeg: &Path, clip: &Path, start: f64, seconds: f64) -> Result<f32, String> {
+    let mut command = Command::new(ffmpeg);
+    // Keyframes are a second apart, which is plenty to judge colour by, and quick to decode.
+    command.args(["-v", "error", "-nostdin", "-skip_frame", "nokey"]);
+    command.args(["-ss", &start.to_string(), "-t", &seconds.to_string()]);
+    command.arg("-i").arg(clip);
+    command.args([
+        "-vf",
+        "scale=320:-2,format=yuv420p,signalstats,\
+         metadata=print:key=lavfi.signalstats.SATAVG:file=-",
+    ]);
+    command.args(["-an", "-f", "null", "-"]);
+    command.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+    let output = command.output().map_err(|e| e.to_string())?;
+    let mut frames: Vec<f32> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("lavfi.signalstats.SATAVG=")?.parse().ok())
+        .collect();
+    if frames.is_empty() {
+        log::warn!(
+            "no colour read from {}: {}",
+            clip.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        return Err("Couldn't make the copy".into());
+    }
+    frames.sort_by(f32::total_cmp);
+    Ok(frames[frames.len() / 2])
+}
+
+/// The picture's part of the filter graph, for footage recorded at `fps`, taking `boost` of
+/// the look's colours.
+fn picture(fps: u32, boost: f32) -> String {
     // Each frame is made of all the recorded ones that fall into it, which smooths motion the
     // way a longer exposure does. That needs them evenly apart, and recordings vary a little.
     let blend = (fps as f32 / FPS as f32).round() as u32;
@@ -51,7 +97,11 @@ fn picture(fps: u32) -> String {
     };
     // Nothing is sharpened: on blended frames it brings out every edge twice, as grain.
     format!(
-        "[0:v:0]{rate},vibrance=intensity=0.3,eq=contrast=1.05:saturation=1.04,format=yuv420p[v]"
+        "[0:v:0]{rate},vibrance=intensity={:.3},eq=contrast={:.3}:saturation={:.3},\
+         format=yuv420p[v]",
+        0.3 * boost,
+        1.0 + 0.05 * boost,
+        1.0 + 0.04 * boost,
     )
 }
 
@@ -94,7 +144,8 @@ fn render(
     let plan = crystoleum_engine::plan_share(clip, &source).map_err(|e| e.message())?;
     let tracks = crystoleum_engine::audio_tracks(clip).map_err(|e| e.message())?;
     let sound = sound(tracks).filter(|_| tracks > 0);
-    let mut graph = picture(plan.fps);
+    let boost = boost(saturation(ffmpeg, clip, plan.start, plan.seconds)?);
+    let mut graph = picture(plan.fps, boost);
     if let Some(sound) = &sound {
         graph = format!("{graph};{sound}");
     }
@@ -181,15 +232,24 @@ mod tests {
 
     #[test]
     fn high_frame_rates_are_blended_into_60() {
-        assert!(picture(120).starts_with("[0:v:0]fps=120,tmix=frames=2,fps=60,vibrance"));
-        assert!(picture(240).starts_with("[0:v:0]fps=240,tmix=frames=4,fps=60,vibrance"));
-        assert!(picture(119).contains("tmix=frames=2"));
-        assert!(!picture(120).contains("unsharp"));
+        assert!(picture(120, 1.0).starts_with("[0:v:0]fps=120,tmix=frames=2,fps=60,vibrance"));
+        assert!(picture(240, 1.0).starts_with("[0:v:0]fps=240,tmix=frames=4,fps=60,vibrance"));
+        assert!(picture(119, 1.0).contains("tmix=frames=2"));
+        assert!(!picture(120, 1.0).contains("unsharp"));
+    }
+
+    #[test]
+    fn colourful_footage_takes_less_of_the_look() {
+        assert_eq!(boost(5.0), 1.0);
+        assert_eq!(boost(32.0), 0.0);
+        assert!((boost(21.0) - 0.5).abs() < 1e-6);
+        assert!(picture(120, 1.0).contains("vibrance=intensity=0.300,eq=contrast=1.050"));
+        assert!(picture(120, 0.0).contains("vibrance=intensity=0.000,eq=contrast=1.000"));
     }
 
     #[test]
     fn footage_at_60_fps_keeps_its_rate() {
-        assert!(picture(60).starts_with("[0:v:0]fps=60,vibrance"));
+        assert!(picture(60, 1.0).starts_with("[0:v:0]fps=60,vibrance"));
     }
 
     #[test]

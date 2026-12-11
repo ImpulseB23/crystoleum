@@ -785,6 +785,25 @@ pub fn delete_clip(state: State<'_, App>, path: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts `clip` in the place of `earlier`, which it holds all of: the earlier file goes to the
+/// Recycle Bin, and being a favourite carries over.
+pub fn supersede(state: &App, earlier: &Path, clip: &Path) {
+    // It may have been renamed, moved or deleted since, and then it's left alone.
+    if !earlier.is_file() || recycle(earlier).is_err() {
+        return;
+    }
+    edit_notes(state, |settings| {
+        if settings.favourites.remove(earlier) {
+            settings.favourites.insert(clip.to_path_buf());
+        }
+        settings.bookmarks.remove(earlier);
+        settings.tracks.remove(earlier);
+        if let Some(kept) = settings.kept_audio.remove(earlier) {
+            let _ = std::fs::remove_file(kept.file);
+        }
+    });
+}
+
 /// Seconds since the Unix epoch.
 pub fn now() -> u64 {
     std::time::SystemTime::now()
