@@ -130,7 +130,7 @@
     </label>
   </section>
 
-  <StatsSettings stats={settings.stats} onchange={(stats) => onchange({ ...settings, stats })} />
+  <StatsSettings stats={settings.stats} games={settings.gameFeatures} onchange={(stats) => onchange({ ...settings, stats })} />
 
   <section>
     <h2>Shortcuts</h2>

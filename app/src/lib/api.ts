@@ -88,6 +88,8 @@ export interface Settings {
   /** The numbers shown over the game. */
   stats: {
     enabled: boolean;
+    /** Hide them while anything but a game is in front. */
+    onlyInGames: boolean;
     corner: Settings["notificationPosition"];
     /** Text size and opacity in percent. */
     size: number;

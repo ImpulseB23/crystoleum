@@ -345,6 +345,11 @@ impl Capture {
         }
     }
 
+    /// Whether a program is one of the games, going by what had a window open at the last check.
+    pub fn is_game(&self, process: u32) -> bool {
+        self.library.game_of(process).is_some()
+    }
+
     /// Bytes encoded since capture last started, while it runs.
     pub fn encoded_bytes(&self) -> Option<u64> {
         self.session.as_ref().map(Session::encoded_bytes)

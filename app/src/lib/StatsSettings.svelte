@@ -3,9 +3,11 @@
 
   interface Props {
     stats: Settings["stats"];
+    /** Games are being told apart from other programs. */
+    games: boolean;
     onchange: (stats: Settings["stats"]) => void;
   }
-  let { stats, onchange }: Props = $props();
+  let { stats, games, onchange }: Props = $props();
 
   const choices: { stat: Stat; label: string }[] = [
     { stat: "fps", label: "FPS" },
@@ -59,6 +61,17 @@
       onchange={(e) => onchange({ ...stats, enabled: e.currentTarget.checked })}
     />
   </label>
+  {#if games}
+    <label class="row">
+      <span>Only in games</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={stats.onlyInGames}
+        onchange={(e) => onchange({ ...stats, onlyInGames: e.currentTarget.checked })}
+      />
+    </label>
+  {/if}
   <div class="picks" role="group" aria-label="Statistics">
     {#each choices as { stat, label } (stat)}
       <button aria-pressed={stats.items.includes(stat)} onclick={() => toggle(stat)}>{label}</button>

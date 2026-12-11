@@ -1,6 +1,7 @@
 //! The numbers in the corner of the screen: frame rate, graphics card, and what's being recorded.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -15,10 +16,11 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_SEMI_BOLD, IDWriteTextLayout};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-    HWND_TOPMOST, KillTimer, MSG, PostMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer,
-    SetWindowPos, ShowWindow, WM_APP, WM_TIMER,
+    DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW,
+    GetWindowThreadProcessId, HWND_TOPMOST, KillTimer, MSG, PostMessageW, SW_HIDE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_APP, WM_TIMER,
 };
 use windows::core::{Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -31,6 +33,8 @@ use crate::{App, clock, lock};
 const REFRESH: u32 = WM_APP;
 const UPDATE: usize = 1;
 const EVERY_MS: u32 = 1000;
+/// Loads and bitrates measured over less time than this jump around too much to show.
+const SETTLED_MS: u128 = 500;
 
 // Sizes are in pixels at 100% scaling and 100% text size.
 const MARGIN: f32 = 14.0;
@@ -42,6 +46,9 @@ const EDGE: f32 = 3.0;
 const OUTLINE: f32 = 1.1;
 /// The widest a value gets, so the columns stay put while the numbers change.
 const WIDEST: &str = "000.0 GB";
+
+/// The window, for `switched` to reach it.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// Handle to the stats window, which lives on its own thread.
 #[derive(Clone, Copy)]
@@ -61,7 +68,8 @@ impl Stats {
                 }));
                 let hwnd = unsafe { canvas::window(w!("CrystoleumStats"), Some(window_proc)) };
                 let _ = tx.send(hwnd.as_ref().map(|h| h.0 as isize).map_err(Clone::clone));
-                if hwnd.is_ok() {
+                if let Ok(hwnd) = hwnd {
+                    WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
                     let mut msg = MSG::default();
                     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
                         unsafe { DispatchMessageW(&msg) };
@@ -88,19 +96,65 @@ struct State {
 
 /// What the numbers are read from. Only exists while they're on screen.
 struct Meters {
+    /// Tells the window when another program comes to the front.
+    switches: HWINEVENTHOOK,
     frames: Option<Frames>,
     /// Absent without an NVIDIA card.
     card: Option<Nvml>,
     /// The program in front, other than this app.
     process: u32,
-    /// Idle and total processor time at the last reading.
+    counted: Counters,
+    /// Share of the processor that's busy, in percent.
+    load: Option<f64>,
+    /// What the encoder puts out, in megabits per second.
+    bitrate: Option<f64>,
+}
+
+/// Totals that only ever grow. Two of them make a rate.
+struct Counters {
+    at: Instant,
+    /// Idle and total processor time.
     processor: (u64, u64),
-    /// Bytes encoded at the last reading.
-    encoded: Option<(u64, Instant)>,
+    encoded: Option<u64>,
+}
+
+impl Counters {
+    fn now(encoded: Option<u64>) -> Self {
+        Self {
+            at: Instant::now(),
+            processor: processor_times(),
+            encoded,
+        }
+    }
+
+    fn load(&self, before: &Self) -> Option<f64> {
+        let idle = self.processor.0.checked_sub(before.processor.0)?;
+        let total = self.processor.1.checked_sub(before.processor.1)?;
+        (total > 0).then(|| (1.0 - idle as f64 / total as f64) * 100.0)
+    }
+
+    fn bitrate(&self, before: &Self) -> Option<f64> {
+        // The encoder's count starts over when capture restarts.
+        let bytes = self.encoded?.checked_sub(before.encoded?)?;
+        let seconds = self.at.duration_since(before.at).as_secs_f64();
+        Some(bytes as f64 * 8.0 / 1_000_000.0 / seconds)
+    }
 }
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn switched(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    Stats(WINDOW.load(Ordering::Relaxed)).refresh();
 }
 
 unsafe extern "system" fn window_proc(
@@ -127,7 +181,11 @@ unsafe extern "system" fn window_proc(
 
 impl State {
     unsafe fn update(&mut self, hwnd: HWND) -> Result<()> {
-        let options = lock(&self.app.state::<App>().settings).stats.clone();
+        let app = self.app.state::<App>();
+        let (options, games) = {
+            let settings = lock(&app.settings);
+            (settings.stats.clone(), settings.game_features)
+        };
         if !options.enabled || options.items.is_empty() {
             if self.meters.take().is_some() {
                 self.graphics = None;
@@ -142,7 +200,16 @@ impl State {
             unsafe { SetTimer(Some(hwnd), UPDATE, EVERY_MS, None) };
             Meters::new()
         });
-        let lines = meters.read(&self.app, &options);
+        let mut front = 0;
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
+        if games && options.only_in_games && !lock(&app.capture).is_game(front) {
+            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+            return Ok(());
+        }
+        if front != 0 && front != std::process::id() {
+            meters.process = front;
+        }
+        let lines = meters.read(&app, &options);
         unsafe { self.draw(hwnd, &options, &lines) }
     }
 
@@ -247,31 +314,41 @@ impl State {
 impl Meters {
     fn new() -> Self {
         Self {
+            switches: unsafe {
+                SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    None,
+                    Some(switched),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            },
             // Denied until the account may read frame events; Settings offers to allow it.
             frames: Frames::start()
                 .inspect_err(|e| log::info!("no frame events: {}", e.message()))
                 .ok(),
             card: Nvml::init().ok(),
             process: 0,
-            processor: processor_times(),
-            encoded: None,
+            counted: Counters::now(None),
+            load: None,
+            bitrate: None,
         }
     }
 
     /// One line for each chosen number that has something to say.
-    fn read(&mut self, app: &AppHandle, options: &settings::Stats) -> Vec<(&'static str, String)> {
-        let mut front = 0;
-        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
-        if front != 0 && front != std::process::id() {
-            self.process = front;
-        }
-        let processor = self.processor_load();
+    fn read(&mut self, app: &App, options: &settings::Stats) -> Vec<(&'static str, String)> {
         let (status, encoded) = {
-            let state = app.state::<App>();
-            let capture = lock(&state.capture);
+            let capture = lock(&app.capture);
             (capture.status(), capture.encoded_bytes())
         };
-        let bitrate = self.bitrate(encoded);
+        if self.counted.at.elapsed().as_millis() >= SETTLED_MS {
+            let now = Counters::now(encoded);
+            self.load = now.load(&self.counted);
+            self.bitrate = now.bitrate(&self.counted);
+            self.counted = now;
+        }
         let rate = self.frames.as_ref().and_then(|f| f.rate(self.process));
         let card = self.card.as_ref().and_then(|n| n.device_by_index(0).ok());
 
@@ -293,9 +370,9 @@ impl Meters {
                 let milliwatts = card.as_ref()?.power_usage().ok()?;
                 Some(format!("{} W", (milliwatts + 500) / 1000))
             }
-            Stat::Cpu => Some(format!("{processor:.0}%")),
+            Stat::Cpu => self.load.map(|load| format!("{load:.0}%")),
             Stat::Memory => memory_used().map(gigabytes),
-            Stat::Bitrate => bitrate.map(|mbps| format!("{mbps:.0} Mbps")),
+            Stat::Bitrate => self.bitrate.map(|mbps| format!("{mbps:.0} Mbps")),
             Stat::Replay => status.replaying.then(|| clock(status.buffered_seconds)),
             Stat::Recording => status.recorded_seconds.map(clock),
         };
@@ -305,29 +382,11 @@ impl Meters {
             .filter_map(|&stat| Some((stat.label(), value(stat)?)))
             .collect()
     }
+}
 
-    /// Share of the processor that was busy since the last reading, in percent.
-    fn processor_load(&mut self) -> f64 {
-        let (idle, total) = processor_times();
-        let (old_idle, old_total) = std::mem::replace(&mut self.processor, (idle, total));
-        let passed = total.saturating_sub(old_total);
-        if passed == 0 {
-            return 0.0;
-        }
-        (1.0 - idle.saturating_sub(old_idle) as f64 / passed as f64) * 100.0
-    }
-
-    /// What the encoder put out since the last reading, in megabits per second.
-    fn bitrate(&mut self, encoded: Option<u64>) -> Option<f64> {
-        let now = Instant::now();
-        let before = self.encoded.take();
-        let bytes = encoded?;
-        self.encoded = Some((bytes, now));
-        let (old, at) = before?;
-        // Counting starts over when capture restarts.
-        let new = bytes.checked_sub(old)?;
-        let seconds = now.duration_since(at).as_secs_f64();
-        Some(new as f64 * 8.0 / 1_000_000.0 / seconds.max(0.001))
+impl Drop for Meters {
+    fn drop(&mut self) {
+        let _ = unsafe { UnhookWinEvent(self.switches) };
     }
 }
 
@@ -351,4 +410,34 @@ fn memory_used() -> Option<u64> {
     };
     unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
     Some(status.ullTotalPhys - status.ullAvailPhys)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn counters(at: Instant, processor: (u64, u64), encoded: Option<u64>) -> Counters {
+        Counters {
+            at,
+            processor,
+            encoded,
+        }
+    }
+
+    #[test]
+    fn rates_come_from_two_readings() {
+        let start = Instant::now();
+        let before = counters(start, (100, 1000), Some(1_000_000));
+        let now = counters(
+            start + Duration::from_secs(2),
+            (400, 1400),
+            Some(11_000_000),
+        );
+        assert!((now.load(&before).unwrap() - 25.0).abs() < 0.001);
+        assert!((now.bitrate(&before).unwrap() - 40.0).abs() < 0.001);
+        let restarted = counters(now.at + Duration::from_secs(1), (500, 1500), Some(10));
+        assert_eq!(restarted.bitrate(&now), None);
+    }
 }

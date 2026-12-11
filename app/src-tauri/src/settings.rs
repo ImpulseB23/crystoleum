@@ -77,6 +77,8 @@ pub struct Settings {
 #[serde(default, rename_all = "camelCase")]
 pub struct Stats {
     pub enabled: bool,
+    /// Hide them while anything but a game is in front.
+    pub only_in_games: bool,
     pub corner: Corner,
     /// Text size in percent.
     pub size: u32,
@@ -89,6 +91,7 @@ impl Default for Stats {
     fn default() -> Self {
         Self {
             enabled: false,
+            only_in_games: true,
             corner: Corner::TopLeft,
             size: 100,
             opacity: 90,
