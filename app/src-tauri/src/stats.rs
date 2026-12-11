@@ -28,7 +28,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::canvas::{self, Graphics};
 use crate::frames::{Frames, Rate};
 use crate::settings::{self, Stat};
-use crate::{App, clock, lock, panel};
+use crate::{App, clock, lock};
 
 const REFRESH: u32 = WM_APP;
 const UPDATE: usize = 1;
@@ -247,11 +247,7 @@ impl State {
             graphics.resize((width as u32, height as u32))?;
 
             let margin = MARGIN * dpi;
-            let panel = if self.app.state::<App>().panel.is_open() {
-                panel::WIDTH * dpi
-            } else {
-                0.0
-            };
+            let panel = self.app.state::<App>().panel.covers() as f32;
             let x = if options.corner.is_left() {
                 area.left as f32 + panel + margin
             } else {

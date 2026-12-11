@@ -23,10 +23,13 @@ use crate::{App, canvas, lock};
 
 pub const LABEL: &str = "overlay";
 
-// In pixels at 100% scaling; the page is laid out to match.
-pub const WIDTH: f32 = 400.0;
-/// The shadow the panel casts on the game.
-const SHADOW: f32 = 28.0;
+/// How wide the panel is for the height of the screen, so that it looks the same on every one,
+/// and the most of a narrow screen it may cover.
+const WIDTH: f32 = 4.0 / 9.0;
+const MOST: f32 = 0.45;
+/// The shadow the panel casts on the game, as a share of its width. overlay.css divides the
+/// window the same way.
+const SHADOW: f32 = 1.5 / 34.0;
 /// As long as the page takes to slide out.
 const LEAVE: Duration = Duration::from_millis(150);
 
@@ -43,6 +46,8 @@ struct State {
     /// The page has loaded, so it hears the events sent to it.
     loaded: bool,
     watch: Option<Watch>,
+    /// How wide the panel is on the screen it's on, in pixels.
+    width: i32,
     /// Counts openings, so that a late hide can't catch the next one.
     opened: u32,
 }
@@ -59,8 +64,14 @@ enum Phase {
 }
 
 impl Panel {
-    pub fn is_open(&self) -> bool {
-        matches!(lock(&self.state).phase, Phase::Opening | Phase::Shown)
+    /// How much of the left side of the screen it covers right now, in pixels.
+    pub fn covers(&self) -> i32 {
+        let state = lock(&self.state);
+        if state.phase == Phase::Shown {
+            state.width
+        } else {
+            0
+        }
     }
 }
 
@@ -110,9 +121,11 @@ fn create(app: &AppHandle) -> Result<(), String> {
 /// Puts the window down the left edge of the screen the game is on, still hidden. Returns the
 /// part of it that's the panel.
 fn place(hwnd: HWND) -> Result<RECT, String> {
-    let (screen, scale) = canvas::front_screen();
-    let width = ((WIDTH + SHADOW) * scale) as i32;
+    let (screen, _) = canvas::front_screen();
     let height = screen.bottom - screen.top;
+    let most = (screen.right - screen.left) as f32 * MOST;
+    let panel = (height as f32 * WIDTH).min(most);
+    let width = (panel * (1.0 + SHADOW)) as i32;
     // Twice, because moving to a screen with another scaling makes the window resize itself.
     for _ in 0..2 {
         unsafe {
@@ -129,7 +142,7 @@ fn place(hwnd: HWND) -> Result<RECT, String> {
         .map_err(|e| e.message())?;
     }
     Ok(RECT {
-        right: screen.left + (WIDTH * scale) as i32,
+        right: screen.left + panel as i32,
         ..screen
     })
 }
@@ -170,11 +183,12 @@ pub fn overlay_ready(app: AppHandle) -> Result<bool, String> {
     }
     let (_, hwnd) = window(&app).ok_or("The overlay is gone")?;
     let area = place(hwnd)?;
+    state.width = area.right - area.left;
     let handle = app.clone();
     let mut watch = Watch::start(area, move |input| {
         let name = match input {
             // Called from inside an input hook, which has to return right away.
-            Input::Outside | Input::Escape => {
+            Input::Outside => {
                 let app = handle.clone();
                 std::thread::spawn(move || leave(&app));
                 return;
@@ -184,6 +198,8 @@ pub fn overlay_ready(app: AppHandle) -> Result<bool, String> {
                 std::thread::spawn(move || hide(&app));
                 return;
             }
+            // Goes back a page, and closes the panel from the first one.
+            Input::Escape => "escape",
             Input::Up => "up",
             Input::Down => "down",
             Input::Left => "left",

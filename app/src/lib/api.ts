@@ -246,7 +246,7 @@ export const togglePause = () => invoke<void>("toggle_pause");
 export const toggleDesktopAudio = () => invoke<void>("toggle_desktop_audio");
 /** Says the panel has drawn itself. Answers whether it's on screen now and should slide in. */
 export const overlayReady = () => invoke<boolean>("overlay_ready");
-export type PanelKey = "up" | "down" | "left" | "right" | "enter";
+export type PanelKey = "escape" | "up" | "down" | "left" | "right" | "enter";
 export const onOverlayEnter = (handler: () => void) => listen("overlay-enter", handler);
 export const onOverlayLeave = (handler: () => void) => listen("overlay-leave", handler);
 /** Keys pressed while the panel is open. It never has the focus, so they're passed on to it. */

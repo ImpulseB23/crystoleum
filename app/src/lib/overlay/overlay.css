@@ -1,0 +1,173 @@
+/* The panel over the game. Everything is sized in rem, and a rem follows the window, which the
+   app makes as wide as suits the screen: the panel takes up the same share of every screen. */
+:root.over {
+  /* 34rem of panel and 1.5rem for its shadow; panel.rs sizes the window to match. */
+  font-size: calc(100vw / 35.5);
+  background: transparent;
+}
+.over body {
+  background: transparent;
+  overflow: hidden;
+}
+
+.over .page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.over .page header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.6rem;
+  height: 3.75rem;
+  padding: 0 0.9rem 0 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.over .page header h1 {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.over .page header .where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.over .page .body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.5rem 0;
+  overflow-y: auto;
+}
+
+.over .icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+}
+.over .icon:hover {
+  background: var(--raised);
+  color: var(--bone);
+}
+
+.over .row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1.1rem;
+  width: 100%;
+  min-height: 4rem;
+  padding: 0.5rem 1.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  text-align: left;
+}
+.over button.row:hover:not(:disabled),
+.over label.row:hover,
+.over .row[data-current] {
+  background: var(--raised);
+}
+.over .row[data-current] {
+  box-shadow: inset 3px 0 var(--amber);
+}
+.over button.row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.over .text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.over .text b {
+  color: var(--bone);
+  font-size: 1.0625rem;
+  font-weight: 500;
+}
+.over .text small {
+  font-size: 0.875rem;
+}
+.over .value {
+  color: var(--bone);
+}
+
+.over .stepper {
+  display: flex;
+  align-items: center;
+  color: var(--bone);
+}
+.over .stepper output {
+  min-width: 8rem;
+  text-align: center;
+}
+.over .stepper button {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+}
+.over .stepper button:hover:not(:disabled) {
+  background: var(--line);
+  color: var(--bone);
+}
+.over .stepper button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.over .grid {
+  display: grid;
+  flex: none;
+  gap: 0.6rem;
+  padding: 0 1.25rem;
+}
+.over .grid button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+  aspect-ratio: 16 / 9;
+}
+.over .grid img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.over .grid button:hover,
+.over .grid button[data-current] {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.over hr {
+  flex: none;
+  width: calc(100% - 2.5rem);
+  margin: 0.5rem 1.25rem;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.over .failure {
+  color: var(--coral);
+}
