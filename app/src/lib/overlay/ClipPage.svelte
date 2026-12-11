@@ -24,7 +24,6 @@
     fileSize,
     listCodecs,
     montageClip,
-    montageHeight,
     onShareProgress,
     openMain,
     setFavourite,
@@ -154,7 +153,7 @@
         progress = 0;
         const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
         const copy = montage
-          ? await montageClip(clip.path, null, false, montageHeight(), kept)
+          ? await montageClip(clip.path, null, false, kept)
           : await exportClip(clip.path, levels[level].value, null, codec, false, kept);
         await copyClip(copy.path);
       }
