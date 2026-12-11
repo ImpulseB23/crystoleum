@@ -5,6 +5,7 @@ mod clipboard;
 mod clips;
 mod frames;
 mod games;
+mod keyhook;
 mod matches;
 mod media;
 mod panel;
@@ -332,6 +333,9 @@ fn register_hotkeys(app: &AppHandle) {
     let _ = shortcuts.unregister_all();
 
     let mut errors = Vec::new();
+    // The ones Windows accepted are watched for by the keyboard hook too: some games keep
+    // Windows from delivering them.
+    let mut bound = Vec::new();
     for (keys, action) in [
         (hotkeys.save_replay, Action::SaveReplay),
         (hotkeys.toggle_recording, Action::ToggleRecording),
@@ -362,7 +366,10 @@ fn register_hotkeys(app: &AppHandle) {
             });
         // The plugin only reports failures as text.
         let message = match registered {
-            Ok(()) => continue,
+            Ok(()) => {
+                bound.extend(keyhook::Combo::parse(&keys).map(|combo| (combo, action)));
+                continue;
+            }
             Err(e) if e.to_lowercase().contains("already registered") => "In use by another app",
             Err(_) => "Not a usable shortcut",
         };
@@ -373,6 +380,7 @@ fn register_hotkeys(app: &AppHandle) {
             message: message.to_string(),
         });
     }
+    keyhook::bind(bound);
     *lock(&state.hotkey_errors) = errors;
 }
 
@@ -831,6 +839,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         stats: stats::Stats::start(handle.clone()).ok(),
         changes: tokio::sync::watch::Sender::new(()),
         toast: Toast::start(settings.notification_position).ok(),
+    });
+    keyhook::start({
+        let app = handle.clone();
+        move |action| {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || perform(&app, action));
+        }
     });
     register_hotkeys(&handle);
     allow_playback(&handle, &settings.output_dir);
