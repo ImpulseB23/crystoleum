@@ -7,6 +7,7 @@
     onShareProgress,
     copyClip,
     exportClip,
+    montageClip,
     listCodecs,
     sharePlan,
     type ShareInfo,
@@ -35,6 +36,16 @@
   });
   let format = $state<Codec>(localStorage.getItem(FORMAT_KEY) === "av1" ? "av1" : "h264");
   const codec = $derived<Codec>(av1 ? format : "h264");
+
+  const MONTAGE_KEY = "crystoleum.montage";
+  const STRENGTH_KEY = "crystoleum.montageStrength";
+  let montage = $state(localStorage.getItem(MONTAGE_KEY) === "on");
+  let strength = $state(Number(localStorage.getItem(STRENGTH_KEY) ?? 1));
+  $effect(() => {
+    localStorage.setItem(MONTAGE_KEY, montage ? "on" : "off");
+    localStorage.setItem(STRENGTH_KEY, String(strength));
+    done = null;
+  });
 
   function setFormat(next: Codec) {
     format = next;
@@ -118,7 +129,10 @@
     progress = 0;
     error = null;
     try {
-      const copy = await exportClip(clip.path, level, range, codec, destination === "downloads");
+      const download = destination === "downloads";
+      const copy = montage
+        ? await montageClip(clip.path, range, download, strength)
+        : await exportClip(clip.path, level, range, codec, download);
       if (destination === "clipboard") await copyClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
     } catch (message) {
@@ -133,6 +147,18 @@
   {#if clip}
     <h2 id="share-title">Share</h2>
 
+    <label class="field switch">
+      <span>Montage look</span>
+      <input type="checkbox" role="switch" bind:checked={montage} disabled={progress !== null} />
+    </label>
+    {#if montage}
+      <label class="field">
+        <span class="label">Strength</span>
+        <input type="range" min="0.5" max="1.5" step="0.1" bind:value={strength} disabled={progress !== null} />
+      </label>
+    {/if}
+
+    {#if !montage}
     <div class="field">
       <span class="label">Compression</span>
       <div class="options" role="radiogroup" aria-label="Compression">
@@ -145,6 +171,8 @@
         {/each}
       </div>
     </div>
+
+    {/if}
 
     <div class="field">
       <span class="label">Length</span>
@@ -164,7 +192,7 @@
       {/if}
     </div>
 
-    {#if av1}
+    {#if av1 && !montage}
       <div class="field">
         <span class="label">Format</span>
         <div class="options" role="radiogroup" aria-label="Format">
@@ -188,7 +216,7 @@
       {:else if progress !== null}
         <progress value={progress} max="1"></progress>
       {:else if info}
-        <span class="numeric">{info.height}p, {info.fps} fps, {clock(info.seconds)}</span>
+        <span class="numeric">{info.height}p, {montage ? Math.min(info.fps, 60) : info.fps} fps, {clock(info.seconds)}</span>
       {/if}
     </p>
 
@@ -221,5 +249,14 @@
 <style>
   dialog {
     width: min(34rem, calc(100vw - 3rem));
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--amber);
   }
 </style>

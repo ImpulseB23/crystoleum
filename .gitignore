@@ -1,4 +1,5 @@
 /target
+/app/src-tauri/binaries
 
 # wrangler files
 .wrangler

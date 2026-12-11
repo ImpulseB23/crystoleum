@@ -27,3 +27,5 @@ The installer ends up in `target/release/bundle/nsis`.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+The installer includes [FFmpeg](https://ffmpeg.org), a GPL build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), unchanged.

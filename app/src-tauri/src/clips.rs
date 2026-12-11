@@ -222,6 +222,12 @@ pub struct Shared {
     bytes: u64,
 }
 
+impl Shared {
+    pub fn new(path: PathBuf, bytes: u64) -> Self {
+        Self { path, bytes }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
@@ -263,7 +269,7 @@ fn one_track(state: &App, clip: &Path) -> Tracks {
 }
 
 /// `codec` is what the copy is encoded with; `None` keeps the clip's own.
-fn share_options(
+pub fn share_options(
     level: Level,
     range: Option<(f64, f64)>,
     codec: Option<Codec>,
@@ -310,6 +316,32 @@ pub fn share_plan(
     })
 }
 
+/// Where a copy of a clip goes: the Shared folder, or the user's Downloads folder under a
+/// name that isn't taken there. `kind` says what sets the copy apart from the clip.
+pub fn copy_target(
+    app: &AppHandle,
+    state: &App,
+    clip: &Path,
+    kind: &str,
+    download: bool,
+) -> Result<PathBuf, String> {
+    let dir = if download {
+        app.path().download_dir().map_err(|e| e.to_string())?
+    } else {
+        lock(&state.settings).output_dir.join(SHARED_DIR)
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem = clip.file_stem().unwrap_or_default().to_string_lossy();
+    let name = format!("{stem} ({kind})");
+    let mut target = dir.join(format!("{name}.mp4"));
+    let mut copy = 2;
+    while download && target.exists() {
+        target = dir.join(format!("{name} ({copy}).mp4"));
+        copy += 1;
+    }
+    Ok(target)
+}
+
 /// What a compressed copy of a clip should be.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -340,13 +372,6 @@ pub fn export_clip(
         download,
         levels,
     } = options;
-    let dir = if download {
-        app.path().download_dir().map_err(|e| e.to_string())?
-    } else {
-        lock(&state.settings).output_dir.join(SHARED_DIR)
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let cut = range.map_or(String::new(), |(start, end)| {
         format!(", {:.0}-{:.0}s", start, end)
     });
@@ -355,13 +380,8 @@ pub fn export_clip(
         crate::settings::Codec::Hevc => ", hevc",
         crate::settings::Codec::Av1 => ", av1",
     };
-    let name = format!("{stem} ({}{cut}{format})", level.name());
-    let mut target = dir.join(format!("{name}.mp4"));
-    let mut copy = 2;
-    while download && target.exists() {
-        target = dir.join(format!("{name} ({copy}).mp4"));
-        copy += 1;
-    }
+    let kind = format!("{}{cut}{format}", level.name());
+    let target = copy_target(&app, &state, &path, &kind, download)?;
 
     let tracks = match levels {
         Some(levels) => {
@@ -389,7 +409,7 @@ pub fn export_clip(
 }
 
 /// Reports how far a copy has got, as a fraction, to the window.
-fn progress(app: &AppHandle) -> impl FnMut(f64) + use<'_> {
+pub fn progress(app: &AppHandle) -> impl FnMut(f64) + use<'_> {
     let mut last_percent = -1;
     move |fraction| {
         // One event per percent is plenty for a progress bar.

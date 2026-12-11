@@ -12,6 +12,7 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
+    "ffmpeg": "node scripts/ffmpeg.mjs",
     "test:layout": "playwright test"
   },
   "license": "GPL-3.0-or-later",

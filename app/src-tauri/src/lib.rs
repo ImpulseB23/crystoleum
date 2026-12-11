@@ -9,6 +9,7 @@ mod ingame;
 mod keyhook;
 mod matches;
 mod media;
+mod montage;
 mod panel;
 mod panel_input;
 mod remote;
@@ -1029,6 +1030,7 @@ pub fn run() {
             clips::clip_seconds,
             clips::share_plan,
             clips::export_clip,
+            montage::montage_clip,
             clips::drag_clip,
             clips::trim_clip,
             clips::open_clip,
