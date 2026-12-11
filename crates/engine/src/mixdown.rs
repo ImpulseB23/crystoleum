@@ -170,7 +170,13 @@ pub fn mix_audio(
                 queue: VecDeque::new(),
                 done: false,
                 // It's made for what the recorder writes, which is 48 kHz.
-                voice: Chain::new(track.voice).filter(|_| rate == 48_000),
+                // What the speakers played isn't known any more, so no echo is taken out here:
+                // the recorder does that on the track itself.
+                voice: Chain::new(Processing {
+                    echo: false,
+                    ..track.voice
+                })
+                .filter(|_| rate == 48_000),
             });
         }
         let Some((format, rate, channels)) = shape else {
@@ -220,7 +226,7 @@ pub fn mix_audio(
                 if let Some(voice) = &mut input.voice {
                     // A microphone is recorded in the middle: the same on every channel.
                     for frame in samples.chunks_exact_mut(channels) {
-                        frame.fill(voice.sample(frame[0]));
+                        frame.fill(voice.sample(frame[0], 0));
                     }
                 }
                 for (i, (total, sample)) in sum.iter_mut().zip(samples).enumerate() {

@@ -21,6 +21,7 @@ use crate::encoder::{self, Encoder, EncoderConfig, Event};
 use crate::mux;
 use crate::programs::{Program, Programs, SLOTS, Slots};
 use crate::source::{self, CaptureTarget};
+use crate::voice::Processing;
 use crate::{AudioLayout, CaptureOptions, RecordStats, SessionInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,10 +206,14 @@ impl Pipeline {
         }
         if separate {
             // A microphone's own track is left as it came in, so that what's done to it in the
-            // mix can still be undone or redone afterwards.
+            // mix can still be undone or redone afterwards. All but the echo, which can only be
+            // taken out now, while what the speakers play is at hand.
             for mic in opts.audio.iter().filter(|input| is_mic(input)) {
                 groups.push(vec![AudioInput {
-                    voice: Default::default(),
+                    voice: Processing {
+                        echo: mic.voice.echo,
+                        ..Default::default()
+                    },
                     ..mic.clone()
                 }]);
                 sounds.push(Sound::Microphone);

@@ -41,6 +41,8 @@ pub struct Settings {
     pub mic_compressor: bool,
     /// Take the room out of the microphone as it's recorded.
     pub mic_suppression: bool,
+    /// Take what the speakers play out of the microphone as it's recorded.
+    pub mic_echo: bool,
     pub microphone: bool,
     /// Recording devices to use, by id. Empty means whichever one is the default.
     pub microphones: Vec<String>,
@@ -244,6 +246,7 @@ impl Tracks {
     /// What was done to the microphones in the mix.
     pub fn processing(&self) -> crystoleum_engine::Processing {
         crystoleum_engine::Processing {
+            echo: false,
             suppress: self.suppressed,
             compress: self.compressed,
         }
@@ -419,6 +422,7 @@ impl Default for Settings {
             mic_volume: 100,
             mic_compressor: true,
             mic_suppression: true,
+            mic_echo: false,
             microphone: false,
             microphones: Vec::new(),
             separate_tracks: false,
@@ -620,6 +624,7 @@ impl Settings {
                     s.mic_volume,
                     s.mic_compressor,
                     s.mic_suppression,
+                    s.mic_echo,
                 ),
                 (
                     s.stretch,

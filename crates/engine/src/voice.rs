@@ -1,5 +1,7 @@
 //! Makes a microphone ready to use as it's recorded, the way a channel strip does for a
-//! voice. The room behind the voice is taken out: fans, keys, hiss. Then the voice is evened
+//! voice. What the speakers play is taken out of it, so that a recording made without
+//! headphones doesn't have everything twice. The room behind the voice is taken out: fans,
+//! keys, hiss. Then the voice is evened
 //! out: rumble below it is cut, quiet speech is brought up to a steady level and loud speech
 //! down to it, the peaks left over are compressed, and nothing is let through that would clip.
 //!
@@ -9,6 +11,8 @@
 use std::collections::VecDeque;
 
 use nnnoiseless::DenoiseState;
+use sonora::config::EchoCanceller;
+use sonora::{AudioProcessing, Config, StreamConfig};
 
 use crate::audio::BLOCK;
 
@@ -84,6 +88,8 @@ impl HighPass {
 /// What's done to a microphone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Processing {
+    /// Take out what the speakers play.
+    pub echo: bool,
     /// Take out the room behind the voice.
     pub suppress: bool,
     /// Even the voice out.
@@ -92,12 +98,13 @@ pub struct Processing {
 
 impl Processing {
     pub fn any(self) -> bool {
-        self.suppress || self.compress
+        self.echo || self.suppress || self.compress
     }
 }
 
 /// The steps a microphone goes through, in order.
 pub(crate) struct Chain {
+    echo: Option<Echo>,
     denoise: Option<Denoise>,
     voice: Option<Voice>,
 }
@@ -106,23 +113,38 @@ impl Chain {
     /// Nothing if there's nothing to do.
     pub(crate) fn new(processing: Processing) -> Option<Self> {
         processing.any().then(|| Self {
+            echo: processing.echo.then(Echo::new),
             denoise: processing.suppress.then(Denoise::new),
             voice: processing.compress.then(Voice::new),
         })
     }
 
-    /// Processes captured sound in place.
-    pub(crate) fn process(&mut self, pcm: &mut [u8]) {
-        for frame in pcm.as_chunks_mut::<BLOCK>().0 {
+    /// Processes captured sound in place. `played` is what the speakers played over the same
+    /// frames, for taking it out; without it nothing is taken out.
+    pub(crate) fn process(&mut self, pcm: &mut [u8], played: Option<&[u8]>) {
+        let frames = pcm.as_chunks_mut::<BLOCK>().0;
+        let played = played.map_or([].as_slice(), |played| played.as_chunks::<BLOCK>().0);
+        for (index, frame) in frames.iter_mut().enumerate() {
             let x = i16::from_le_bytes([frame[0], frame[1]]);
-            let sample = self.sample(x).to_le_bytes();
+            // The middle of what came out of the left and the right speaker.
+            let heard = played.get(index).map_or(0, |played| {
+                let left = i16::from_le_bytes([played[0], played[1]]) as i32;
+                let right = i16::from_le_bytes([played[2], played[3]]) as i32;
+                ((left + right) / 2) as i16
+            });
+            let sample = self.sample(x, heard).to_le_bytes();
             frame[..2].copy_from_slice(&sample);
             frame[2..].copy_from_slice(&sample);
         }
     }
 
-    /// Takes the next sample of the microphone and gives one back processed.
-    pub(crate) fn sample(&mut self, x: i16) -> i16 {
+    /// Takes the next sample of the microphone, and of what the speakers played at that
+    /// moment, and gives one back processed.
+    pub(crate) fn sample(&mut self, x: i16, played: i16) -> i16 {
+        let x = match &mut self.echo {
+            Some(echo) => echo.sample(x, played),
+            None => x,
+        };
         let x = match &mut self.denoise {
             Some(denoise) => denoise.sample(x),
             None => x,
@@ -131,6 +153,67 @@ impl Chain {
             Some(voice) => voice.sample(x),
             None => x,
         }
+    }
+}
+
+/// Echo cancellation by WebRTC's canceller, the one calls in a browser go through. It learns
+/// how the speakers' sound arrives at the microphone, room and delay included, and takes
+/// that out.
+struct Echo {
+    canceller: AudioProcessing,
+    /// Samples waiting for a whole frame of them to have come in: the microphone's, and what
+    /// the speakers played.
+    near: Vec<i16>,
+    played: Vec<i16>,
+    /// Samples that are done. It works a frame at a time, so what comes out is a frame, 10 ms,
+    /// behind what goes in.
+    done: VecDeque<i16>,
+}
+
+impl Echo {
+    /// What it's given at a time: 10 ms.
+    const FRAME: usize = 480;
+
+    fn new() -> Self {
+        let format = StreamConfig::new(RATE as u32, 1);
+        let canceller = AudioProcessing::builder()
+            .config(Config {
+                echo_canceller: Some(EchoCanceller::default()),
+                ..Default::default()
+            })
+            .capture_config(format)
+            .render_config(format)
+            .build();
+        Self {
+            canceller,
+            near: Vec::with_capacity(Self::FRAME),
+            played: Vec::with_capacity(Self::FRAME),
+            done: VecDeque::from(vec![0; Self::FRAME]),
+        }
+    }
+
+    fn sample(&mut self, x: i16, played: i16) -> i16 {
+        self.near.push(x);
+        self.played.push(played);
+        if self.near.len() == Self::FRAME {
+            let mut out = [0i16; Self::FRAME];
+            // What was played goes in first, the way it reaches the room first. Both are
+            // stamped on one clock on their way here, so no delay has to be told: what's left
+            // of one is the way through the air, which it finds by itself. A frame it refuses
+            // is passed on as it came.
+            let _ = self.canceller.process_render_i16(&self.played, &mut out);
+            if self
+                .canceller
+                .process_capture_i16(&self.near, &mut out)
+                .is_err()
+            {
+                out.copy_from_slice(&self.near);
+            }
+            self.done.extend(out);
+            self.near.clear();
+            self.played.clear();
+        }
+        self.done.pop_front().expect("a frame is always ahead")
     }
 }
 
@@ -242,8 +325,8 @@ mod tests {
 
     fn compressor() -> Chain {
         Chain::new(Processing {
-            suppress: false,
             compress: true,
+            ..Default::default()
         })
         .unwrap()
     }
@@ -292,7 +375,7 @@ mod tests {
     fn quiet_speech_is_brought_up() {
         // -40 dB in: 18 dB is the most it's turned up.
         let mut pcm = tone(300.0, 0.01, 6.0);
-        compressor().process(&mut pcm);
+        compressor().process(&mut pcm, None);
         let (loudness, _) = measure(&pcm);
         assert!((decibels(loudness / 0.00707) - 18.0).abs() < 1.0);
     }
@@ -300,7 +383,7 @@ mod tests {
     #[test]
     fn loud_speech_is_brought_down_and_never_clips() {
         let mut pcm = tone(300.0, 0.9, 6.0);
-        compressor().process(&mut pcm);
+        compressor().process(&mut pcm, None);
         let (loudness, peak) = measure(&pcm);
         assert!(peak <= CEILING + 0.01);
         assert!(decibels(loudness / 0.636) < -6.0);
@@ -309,8 +392,8 @@ mod tests {
     #[test]
     fn two_distances_from_the_microphone_end_up_close_together() {
         let (mut near, mut far) = (tone(300.0, 0.4, 6.0), tone(300.0, 0.04, 6.0));
-        compressor().process(&mut near);
-        compressor().process(&mut far);
+        compressor().process(&mut near, None);
+        compressor().process(&mut far, None);
         // 20 dB apart going in.
         assert!(decibels(measure(&near).0 / measure(&far).0) < 6.0);
     }
@@ -331,12 +414,50 @@ mod tests {
         let (before, length) = (measure(&pcm).0, pcm.len());
         let mut chain = Chain::new(Processing {
             suppress: true,
-            compress: false,
+            ..Default::default()
         })
         .unwrap();
-        chain.process(&mut pcm);
+        chain.process(&mut pcm, None);
         assert_eq!(pcm.len(), length);
         assert!(decibels(measure(&pcm).0 / before) < -15.0);
+    }
+
+    #[test]
+    fn what_the_speakers_play_is_taken_out_of_the_microphone() {
+        // Ten seconds of noise from the speakers, in bursts the way sound in a game comes.
+        let mut seed = 0x9e37_79b9u32;
+        let played: Vec<i16> = (0..RATE as usize * 10)
+            .map(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let burst = (i / 9600) % 3 != 2;
+                if burst {
+                    (seed % 16000) as i16 - 8000
+                } else {
+                    0
+                }
+            })
+            .collect();
+        // The microphone hears it 20 ms later at a third of the level, and nothing else.
+        let delay = 960;
+        let heard = |i: usize| if i < delay { 0 } else { played[i - delay] / 3 };
+        let stereo = |x: i16| {
+            let sample = x.to_le_bytes();
+            [sample[0], sample[1], sample[0], sample[1]]
+        };
+        let mut pcm: Vec<u8> = (0..played.len()).flat_map(|i| stereo(heard(i))).collect();
+        let speakers: Vec<u8> = played.iter().flat_map(|x| stereo(*x)).collect();
+        let before = measure(&pcm[..pcm.len() - 2 * 9600 * BLOCK]).0;
+        let mut chain = Chain::new(Processing {
+            echo: true,
+            ..Default::default()
+        })
+        .unwrap();
+        chain.process(&mut pcm, Some(&speakers));
+        // Measured over a second in which the speakers were playing, once it has learned.
+        let after = measure(&pcm[..pcm.len() - 2 * 9600 * BLOCK]).0;
+        assert!(decibels(after / before) < -20.0);
     }
 
     #[test]
@@ -365,7 +486,7 @@ mod tests {
         // Speech, then five seconds of a room 40 dB below it.
         let mut pcm = tone(300.0, 0.1, 3.0);
         pcm.extend(tone(300.0, 0.001, 5.0));
-        compressor().process(&mut pcm);
+        compressor().process(&mut pcm, None);
         let (room, _) = measure(&pcm);
         // Still about as far below the speech as it came in.
         assert!(decibels(room / 0.000707) < 6.0);

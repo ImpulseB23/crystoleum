@@ -22,6 +22,7 @@ fn main() -> windows::core::Result<()> {
                     .map(|(from, to)| (seconds(from), seconds(to)))
                     .collect(),
                 voice: crystoleum_engine::Processing {
+                    echo: false,
                     suppress: voice,
                     compress: voice,
                 },

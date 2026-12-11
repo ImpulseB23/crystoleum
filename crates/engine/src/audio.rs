@@ -418,6 +418,10 @@ pub(crate) struct Input {
     /// `timeline.pos`.
     pub(crate) pcm: Vec<u8>,
     voice: Option<Chain>,
+    /// For a microphone that what the speakers play is taken out of: what they play, and
+    /// what the microphone has picked up that the speakers' side hasn't reached yet.
+    speakers: Option<Box<Input>>,
+    waiting: Vec<u8>,
 }
 
 impl Input {
@@ -427,8 +431,13 @@ impl Input {
             volume,
             voice,
         } = input;
+        let microphone = matches!(source, AudioSource::Microphone(_));
+        let speakers = (voice.echo && microphone)
+            .then(|| Box::new(Self::new(AudioSource::System.into(), start)));
         Self {
-            voice: Chain::new(voice).filter(|_| matches!(source, AudioSource::Microphone(_))),
+            voice: Chain::new(voice).filter(|_| microphone),
+            speakers,
+            waiting: Vec::new(),
             device: Device::open(&source),
             pid: source.program_pid(),
             last_check: Instant::now(),
@@ -460,7 +469,14 @@ impl Input {
             }
         }
         let volume = self.volume;
-        let (timeline, pcm, voice) = (&mut self.timeline, &mut self.pcm, &mut self.voice);
+        // With an echo to take out, what's captured waits for the speakers' side first.
+        let direct = self.speakers.is_none();
+        let (timeline, voice) = (&mut self.timeline, &mut self.voice);
+        let pcm = if direct {
+            &mut self.pcm
+        } else {
+            &mut self.waiting
+        };
         match &self.device {
             Ok(device) => {
                 let read = device.read(epoch, |time, frames, data| {
@@ -474,11 +490,13 @@ impl Input {
                             if matches!(self.source, AudioSource::Microphone(_)) {
                                 center(&mut pcm[from..]);
                             }
-                            if let Some(voice) = voice {
-                                voice.process(&mut pcm[from..]);
+                            if direct {
+                                if let Some(voice) = voice {
+                                    voice.process(&mut pcm[from..], None);
+                                }
+                                scale(&mut pcm[from..], volume);
+                                levels.raise(&self.source, &pcm[from..]);
                             }
-                            scale(&mut pcm[from..], volume);
-                            levels.raise(&self.source, &pcm[from..]);
                         }
                         None => pcm.resize(pcm.len() + keep, 0),
                     }
@@ -502,6 +520,21 @@ impl Input {
         }
         let silence = timeline.idle(frame_at(epoch.elapsed()));
         pcm.resize(pcm.len() + silence as usize * BLOCK, 0);
+
+        let Some(speakers) = &mut self.speakers else {
+            return;
+        };
+        // Its level isn't the desktop's to show, and it's heard whatever is muted.
+        speakers.poll(epoch, false, &AudioLevels::default());
+        let ready = self.waiting.len().min(speakers.pcm.len());
+        let from = self.pcm.len();
+        self.pcm.extend(self.waiting.drain(..ready));
+        if let Some(voice) = &mut self.voice {
+            voice.process(&mut self.pcm[from..], Some(&speakers.pcm[..ready]));
+        }
+        speakers.pcm.drain(..ready);
+        scale(&mut self.pcm[from..], volume);
+        levels.raise(&self.source, &self.pcm[from..]);
     }
 }
 

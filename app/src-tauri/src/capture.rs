@@ -897,6 +897,7 @@ impl Capture {
 
         let input = |source, percent: u8| AudioInput {
             voice: Processing {
+                echo: settings.mic_echo,
                 suppress: settings.mic_suppression,
                 compress: settings.mic_compressor,
             },
@@ -977,6 +978,7 @@ impl Capture {
         );
         self.session = Some(session);
         self.mic_processing = Processing {
+            echo: settings.mic_echo,
             suppress: settings.mic_suppression,
             compress: settings.mic_compressor,
         };

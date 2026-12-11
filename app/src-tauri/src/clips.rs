@@ -312,6 +312,7 @@ fn editor_processing(state: &App, clip: &Path) -> Processing {
         done
     } else {
         Processing {
+            echo: false,
             suppress: true,
             compress: true,
         }

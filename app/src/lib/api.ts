@@ -75,6 +75,8 @@ export interface Settings {
   micCompressor: boolean;
   /** Take the room out of the microphone as it's recorded. */
   micSuppression: boolean;
+  /** Take what the speakers play out of the microphone as it's recorded. */
+  micEcho: boolean;
   microphone: boolean;
   /** Recording devices to use, by id. Empty means the default one. */
   microphones: string[];

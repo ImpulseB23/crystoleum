@@ -397,6 +397,16 @@
         </span>
       </label>
       <label class="row device">
+        <span>Echo cancellation</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={settings.micEcho}
+          disabled={recording}
+          onchange={(e) => set("micEcho", e.currentTarget.checked)}
+        />
+      </label>
+      <label class="row device">
         <span>Noise suppression</span>
         <input
           type="checkbox"
