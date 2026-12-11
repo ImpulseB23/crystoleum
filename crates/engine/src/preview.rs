@@ -48,7 +48,7 @@ impl Preview {
     pub fn new(target: CaptureTarget, width: u32) -> Result<Self> {
         let runtime = Runtime::start()?;
         let gpu = Gpu::new()?;
-        let capture = ScreenCapture::new(&gpu.winrt, target, true, FPS)?;
+        let capture = ScreenCapture::new(&gpu.winrt, target, true)?;
         let source = capture.size();
         let height =
             (source.Height.max(1) as u64 * width as u64 / source.Width.max(1) as u64) as u32;

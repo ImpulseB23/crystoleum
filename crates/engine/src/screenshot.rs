@@ -100,7 +100,7 @@ pub fn screenshot(target: CaptureTarget, cursor: bool, path: &Path) -> Result<(u
 }
 
 fn first_frame(gpu: &Gpu, target: CaptureTarget, cursor: bool) -> Result<Frame> {
-    let mut capture = ScreenCapture::new(&gpu.winrt, target, cursor, 60)?;
+    let mut capture = ScreenCapture::new(&gpu.winrt, target, cursor)?;
     let deadline = Instant::now() + TIMEOUT;
     loop {
         if let Some(frame) = capture.next()? {

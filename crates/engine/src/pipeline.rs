@@ -154,7 +154,7 @@ impl Pipeline {
     /// `slots` is told which program has which track.
     pub fn new(opts: &CaptureOptions, slots: Arc<Slots>) -> Result<Self> {
         let gpu = Gpu::new()?;
-        let capture = ScreenCapture::new(&gpu.winrt, opts.target, opts.cursor, opts.fps)?;
+        let capture = ScreenCapture::new(&gpu.winrt, opts.target, opts.cursor)?;
 
         // Output size is fixed for the whole session; if a game changes the resolution, the
         // converter scales the new frames to it. A monitor counts at its desktop resolution
@@ -383,7 +383,7 @@ impl Pipeline {
     fn next_frame(&mut self, clock: &mut Clock, stats: &mut RecordStats) -> Result<IMFSample> {
         let sample = loop {
             stats.dropped += clock.wait();
-            match self.capture.next()? {
+            match self.capture.next_until(clock.due())? {
                 Some(frame) => {
                     let s = frame.size;
                     self.converter
@@ -464,6 +464,8 @@ pub fn packet(sample: &IMFSample, track: Track) -> Result<Packet> {
 /// rate no matter how irregularly the screen updates.
 struct Clock {
     start: Instant,
+    /// The epoch on the performance counter, the scale captured frames are stamped with.
+    origin: i64,
     fps: u64,
     next: u64,
     current: u64,
@@ -477,6 +479,7 @@ impl Clock {
         let next = (start.elapsed().as_nanos() * fps as u128 / 1_000_000_000) as u64 + 1;
         Self {
             start,
+            origin: epoch.qpc,
             fps,
             next,
             current: next,
@@ -496,6 +499,11 @@ impl Clock {
         self.current = self.next.max(due);
         self.next = self.current + 1;
         skipped
+    }
+
+    /// When the current tick was due, on the performance counter in 100 ns units.
+    fn due(&self) -> i64 {
+        self.origin + self.timestamp().0
     }
 
     /// Time and duration of the current tick in 100 ns units since the epoch.

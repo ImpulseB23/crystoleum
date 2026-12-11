@@ -31,7 +31,7 @@ use mux::Mp4Writer;
 use pipeline::{Pipeline, Track};
 
 pub use audio::{AudioInput, AudioLevels, AudioSource, Microphone, audio_programs, microphones};
-pub use capture::{source_lost, watch_capture};
+pub use capture::{delivery_times, source_lost, watch_capture};
 pub use encoder::{
     Codec, RateControl, codecs, encoder_inputs, encoder_settings, full_chroma_codecs,
     ten_bit_codecs,
