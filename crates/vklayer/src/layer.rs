@@ -333,11 +333,21 @@ unsafe extern "system" fn queue_present(
     let data = {
         let state = state();
         let owner = state.queues.get(&queue.as_raw());
-        owner.and_then(|owner| state.devices.get(owner).cloned())
+        match owner.and_then(|owner| state.devices.get(owner)) {
+            Some(data) => Some((data.clone(), true)),
+            // A queue that wasn't seen being handed out. With one device it can only be that
+            // one's, and the frame is passed on as it is.
+            None if state.devices.len() == 1 => state
+                .devices
+                .values()
+                .next()
+                .map(|data| (data.clone(), false)),
+            None => None,
+        }
     };
     match data {
-        Some(data) => unsafe { lock(&data.renderer).present(queue, info) },
-        // Every queue is noted as the game gets it, so there's no device to pass this on to.
+        Some((data, true)) => unsafe { lock(&data.renderer).present(queue, info) },
+        Some((data, false)) => unsafe { (data.swapchain.queue_present_khr)(queue, info) },
         None => vk::Result::ERROR_DEVICE_LOST,
     }
 }

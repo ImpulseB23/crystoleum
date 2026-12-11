@@ -56,6 +56,8 @@ pub struct Settings {
     /// Where on the screen it shows.
     pub notification_position: Corner,
     pub stats: Stats,
+    /// Draw the overlay inside Vulkan games, where its windows can't always be seen.
+    pub vulkan_overlay: bool,
     /// Everything to do with games: finding them, filing clips under them, their rules and
     /// recording only the game. Off for someone who just records their screen.
     pub game_features: bool,
@@ -381,6 +383,7 @@ impl Default for Settings {
             notifications: true,
             notification_position: Corner::TopRight,
             stats: Stats::default(),
+            vulkan_overlay: false,
             game_features: true,
             added_games: Vec::new(),
             storage_limit_gb: 0,

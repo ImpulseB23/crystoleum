@@ -19,17 +19,22 @@ use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, HWND_TOPMOST, KillTimer, MSG, PostMessageW, SW_HIDE, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_APP, WM_TIMER,
+    GetWindowThreadProcessId, HWND_TOPMOST, KillTimer, MSG, PostMessageW, SW_HIDE, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT,
+    WM_APP, WM_TIMER,
 };
 use windows::core::{Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
+
+use crystoleum_vklayer::surface::{Place, Surface};
 
 use crate::canvas::{self, Graphics};
 use crate::frames::{Frames, Rate};
 use crate::settings::{self, Stat};
 use crate::{App, clock, lock};
 
+/// Which of the pictures games can draw is the numbers'.
+const SLOT: usize = 0;
 const REFRESH: u32 = WM_APP;
 const UPDATE: usize = 1;
 const EVERY_MS: u32 = 1000;
@@ -65,6 +70,7 @@ impl Stats {
                     app,
                     graphics: None,
                     meters: None,
+                    picture: None,
                 }));
                 let hwnd = unsafe { canvas::window(w!("CrystoleumStats"), Some(window_proc)) };
                 let _ = tx.send(hwnd.as_ref().map(|h| h.0 as isize).map_err(Clone::clone));
@@ -92,6 +98,9 @@ struct State {
     app: AppHandle,
     graphics: Option<Graphics>,
     meters: Option<Meters>,
+    /// The numbers as a picture for a game to draw itself, where the window can't be seen.
+    /// Made the first time the setting for that is found on.
+    picture: Option<Surface>,
 }
 
 /// What the numbers are read from. Only exists while they're on screen.
@@ -182,11 +191,21 @@ unsafe extern "system" fn window_proc(
 impl State {
     unsafe fn update(&mut self, hwnd: HWND) -> Result<()> {
         let app = self.app.state::<App>();
-        let (options, games) = {
+        let (options, games, in_game) = {
             let settings = lock(&app.settings);
-            (settings.stats.clone(), settings.game_features)
+            (
+                settings.stats.clone(),
+                settings.game_features,
+                settings.vulkan_overlay,
+            )
         };
+        if in_game && self.picture.is_none() {
+            self.picture = Surface::create(SLOT);
+        }
         if !options.enabled || options.items.is_empty() {
+            if let Some(picture) = &self.picture {
+                picture.hide();
+            }
             if self.meters.take().is_some() {
                 self.graphics = None;
                 unsafe {
@@ -203,6 +222,9 @@ impl State {
         let mut front = 0;
         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
         if games && options.only_in_games && !lock(&app.capture).is_game(front) {
+            if let Some(picture) = &self.picture {
+                picture.hide();
+            }
             let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
             return Ok(());
         }
@@ -210,7 +232,15 @@ impl State {
             meters.process = front;
         }
         let lines = meters.read(&app, &options);
-        unsafe { self.draw(hwnd, &options, &lines) }
+        // A game that draws the picture itself doesn't need the window as well.
+        let picture = self.picture.as_ref().filter(|_| in_game);
+        let drawn = picture.is_some_and(|picture| picture.drawn_by(front));
+        let read = picture.is_some();
+        let made = unsafe { self.draw(hwnd, &options, &lines, !drawn, read) }?;
+        if let (Some(picture), Some((place, pixels))) = (&self.picture, made) {
+            picture.publish(front, place, &pixels);
+        }
+        Ok(())
     }
 
     unsafe fn draw(
@@ -218,7 +248,9 @@ impl State {
         hwnd: HWND,
         options: &settings::Stats,
         lines: &[(&str, String)],
-    ) -> Result<()> {
+        window: bool,
+        read: bool,
+    ) -> Result<Option<(Place, Vec<u8>)>> {
         unsafe {
             let (area, dpi) = canvas::screen(options.corner);
             let scale = dpi * options.size as f32 / 100.0;
@@ -265,10 +297,15 @@ impl State {
                 y as i32,
                 width as i32,
                 height as i32,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE
+                    | if window {
+                        SWP_SHOWWINDOW
+                    } else {
+                        SWP_HIDEWINDOW
+                    },
             )?;
 
-            graphics.frame(|g| {
+            let pixels = graphics.frame_read(read, |g| {
                 let black = g.brush((0.0, 0.0, 0.0), 1.0)?;
                 let white = g.brush((1.0, 1.0, 1.0), 1.0)?;
                 let put =
@@ -307,7 +344,16 @@ impl State {
                 }
                 g.context.PopLayer();
                 Ok(())
-            })
+            })?;
+            let place = Place {
+                x: x as i32 - area.left,
+                y: y as i32 - area.top,
+                width: width as u32,
+                height: height as u32,
+                screen_width: (area.right - area.left) as u32,
+                screen_height: (area.bottom - area.top) as u32,
+            };
+            Ok(pixels.map(|pixels| (place, pixels)))
         }
     }
 }

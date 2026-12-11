@@ -8,15 +8,16 @@ use std::mem::ManuallyDrop;
 
 use windows::Win32::Foundation::{HMODULE, HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_SIZE_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
     D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND,
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND,
-    D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory,
-    ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1SolidColorBrush, ID2D1StrokeStyle1,
+    D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_CAP_STYLE_ROUND, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_LINE_JOIN_ROUND, D2D1_MAP_OPTIONS_READ, D2D1_STROKE_STYLE_PROPERTIES1,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext,
+    ID2D1Factory1, ID2D1PathGeometry1, ID2D1SolidColorBrush, ID2D1StrokeStyle1,
 };
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
@@ -286,6 +287,16 @@ impl Graphics {
 
     /// Draws one frame through `paint` and puts it on screen.
     pub unsafe fn frame(&self, paint: impl FnOnce(&Self) -> Result<()>) -> Result<()> {
+        unsafe { self.frame_read(false, paint) }.map(drop)
+    }
+
+    /// Like `frame`. With `read`, also returns the frame's pixels, BGRA with the colours
+    /// multiplied by their alpha, for showing it somewhere a window can't be.
+    pub unsafe fn frame_read(
+        &self,
+        read: bool,
+        paint: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Option<Vec<u8>>> {
         unsafe {
             let surface: IDXGISurface = self.swap_chain.GetBuffer(0)?;
             let bitmap = self.context.CreateBitmapFromDxgiSurface(
@@ -309,7 +320,46 @@ impl Graphics {
             // The buffer can't be resized or presented while the context still holds it.
             self.context.SetTarget(None);
             painted.and(drawn)?;
-            self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()
+            let pixels = if read {
+                Some(self.pixels(&bitmap)?)
+            } else {
+                None
+            };
+            self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+            Ok(pixels)
+        }
+    }
+
+    /// The pixels of a bitmap that was drawn to, row by row.
+    unsafe fn pixels(&self, drawn: &ID2D1Bitmap1) -> Result<Vec<u8>> {
+        unsafe {
+            let (width, height) = self.size;
+            // What's drawn to lives on the graphics card; a copy of it can be read.
+            let copy = self.context.CreateBitmap(
+                D2D_SIZE_U { width, height },
+                None,
+                0,
+                &D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                    colorContext: ManuallyDrop::new(None),
+                },
+            )?;
+            copy.CopyFromBitmap(None, drawn, None)?;
+            let mapped = copy.Map(D2D1_MAP_OPTIONS_READ)?;
+            let row = width as usize * 4;
+            let mut pixels = Vec::with_capacity(row * height as usize);
+            for y in 0..height as usize {
+                let line = mapped.bits.add(y * mapped.pitch as usize);
+                pixels.extend_from_slice(std::slice::from_raw_parts(line, row));
+            }
+            copy.Unmap()?;
+            Ok(pixels)
         }
     }
 }

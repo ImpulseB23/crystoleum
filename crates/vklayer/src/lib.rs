@@ -21,11 +21,12 @@ pub fn manifest(library: &Path) -> String {
     let library = library.to_string_lossy().replace('\\', "\\\\");
     format!(
         r#"{{
-  "file_format_version": "1.1.0",
+  "file_format_version": "1.2.1",
   "layer": {{
     "name": "{NAME}",
     "type": "GLOBAL",
     "library_path": "{library}",
+    "library_arch": "64",
     "api_version": "1.3.281",
     "implementation_version": "1",
     "description": "Crystoleum overlay",

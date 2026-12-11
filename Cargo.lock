@@ -714,6 +714,7 @@ name = "crystoleum"
 version = "0.7.0"
 dependencies = [
  "crystoleum-engine",
+ "crystoleum-vklayer",
  "log",
  "nvml-wrapper",
  "serde",

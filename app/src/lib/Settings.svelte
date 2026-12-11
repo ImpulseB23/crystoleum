@@ -90,6 +90,18 @@
       />
     </label>
     <label class="row">
+      <span class="stack">
+        Draw inside Vulkan games
+        <small>For games that hide the overlay. Applies to games started afterwards.</small>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.vulkanOverlay}
+        onchange={(e) => onchange({ ...settings, vulkanOverlay: e.currentTarget.checked })}
+      />
+    </label>
+    <label class="row">
       <span>Notifications</span>
       <input
         type="checkbox"

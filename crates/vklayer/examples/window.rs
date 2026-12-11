@@ -186,7 +186,7 @@ unsafe fn run(length: Duration) -> Result<(), Box<dyn std::error::Error>> {
 
         // The app's part: a picture for this very program, as if the screen were the window.
         let picture_size = (200, 120);
-        let shared = Surface::create(0).ok_or("no shared picture")?;
+        let shared = Surface::create(2).ok_or("no shared picture")?;
         let place = Place {
             x: 40,
             y: 30,

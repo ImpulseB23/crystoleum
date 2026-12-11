@@ -5,6 +5,7 @@ mod clipboard;
 mod clips;
 mod frames;
 mod games;
+mod ingame;
 mod keyhook;
 mod matches;
 mod media;
@@ -524,6 +525,9 @@ fn set_settings(
     {
         stats.refresh();
     }
+    if old.vulkan_overlay != new.vulkan_overlay {
+        ingame::set(&app, new.vulkan_overlay)?;
+    }
     if old.hotkeys != new.hotkeys {
         register_hotkeys(&app);
     }
@@ -852,6 +856,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     register_hotkeys(&handle);
     allow_playback(&handle, &settings.output_dir);
     remote::serve(handle.clone());
+    // Again at every start: the app may have been moved or updated since.
+    if let Err(e) = ingame::set(&handle, settings.vulkan_overlay) {
+        log::warn!("vulkan overlay: {e}");
+    }
     if let Some(stats) = handle.state::<App>().stats {
         stats.refresh();
     }

@@ -96,6 +96,8 @@ export interface Settings {
     opacity: number;
     items: Stat[];
   };
+  /** Draw the overlay inside Vulkan games, where its windows can't always be seen. */
+  vulkanOverlay: boolean;
   /** Everything to do with games. Off for someone who only records their screen. */
   gameFeatures: boolean;
   hotkeys: Hotkeys;
