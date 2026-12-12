@@ -82,6 +82,8 @@ export interface Settings {
   microphones: string[];
   separateTracks: boolean;
   outputDir: string;
+  /** Where instant replay keeps what it's holding. */
+  bufferDir: string;
   /** What happens by itself while a game is open, by the game's name. */
   gameRules: Record<string, GameRule>;
   /** Games the launchers don't list, recognised by their program's file name. */

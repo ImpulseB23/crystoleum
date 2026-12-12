@@ -546,7 +546,12 @@ fn reset_settings(app: AppHandle, state: State<'_, App>) -> Result<Snapshot, Str
         .video_dir()
         .map_err(|e| e.to_string())?
         .join("Crystoleum");
-    let settings = lock(&state.settings).reset(default_output);
+    let default_buffer = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("buffer");
+    let settings = lock(&state.settings).reset(default_output, default_buffer);
     set_settings(app, state, settings)
 }
 
@@ -831,15 +836,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     );
     let handle = app.handle().clone();
     let settings_path = app.path().app_config_dir()?.join("settings.json");
-    let settings = Settings::load(&settings_path, app.path().video_dir()?.join("Crystoleum"));
+    let cache_dir = app.path().app_cache_dir()?;
+    let settings = Settings::load(
+        &settings_path,
+        app.path().video_dir()?.join("Crystoleum"),
+        cache_dir.join("buffer"),
+    );
     let levels = Arc::new(AudioLevels::default());
     app.manage(App {
         settings: Mutex::new(settings.clone()),
         settings_path,
-        capture: Mutex::new(Capture::new(
-            app.path().app_cache_dir()?.join("buffer"),
-            levels.clone(),
-        )),
+        capture: Mutex::new(Capture::new(cache_dir, levels.clone())),
         levels,
         hotkey_errors: Mutex::new(Vec::new()),
         preview: Mutex::new(None),

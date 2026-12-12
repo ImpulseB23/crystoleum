@@ -49,6 +49,9 @@ pub struct Settings {
     /// One audio track per source instead of a single mixed track.
     pub separate_tracks: bool,
     pub output_dir: PathBuf,
+    /// Where instant replay keeps what it's holding. It's written to the whole time, so this
+    /// decides which drive that lands on.
+    pub buffer_dir: PathBuf,
     /// What happens by itself while a particular game is open, by the game's name.
     pub game_rules: BTreeMap<String, GameRule>,
     /// Clips marked to keep. Automatic clean-up never removes them.
@@ -427,6 +430,7 @@ impl Default for Settings {
             microphones: Vec::new(),
             separate_tracks: false,
             output_dir: PathBuf::new(),
+            buffer_dir: PathBuf::new(),
             game_rules: BTreeMap::new(),
             favourites: BTreeSet::new(),
             bookmarks: BTreeMap::new(),
@@ -501,7 +505,7 @@ fn migrate(mut file: serde_json::Value) -> serde_json::Value {
 
 impl Settings {
     /// Reads the settings file, falling back to defaults for a missing file or missing fields.
-    pub fn load(path: &Path, default_output: PathBuf) -> Self {
+    pub fn load(path: &Path, default_output: PathBuf, default_buffer: PathBuf) -> Self {
         let mut settings: Self = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -510,14 +514,18 @@ impl Settings {
         if settings.output_dir.as_os_str().is_empty() {
             settings.output_dir = default_output;
         }
+        if settings.buffer_dir.as_os_str().is_empty() {
+            settings.buffer_dir = default_buffer;
+        }
         settings.sanitized()
     }
 
     /// Every choice back to how it comes, keeping what belongs to the clips and the setup
     /// already done.
-    pub fn reset(&self, default_output: PathBuf) -> Self {
+    pub fn reset(&self, default_output: PathBuf, default_buffer: PathBuf) -> Self {
         Self {
             output_dir: default_output,
+            buffer_dir: default_buffer,
             favourites: self.favourites.clone(),
             bookmarks: self.bookmarks.clone(),
             tracks: self.tracks.clone(),
@@ -609,6 +617,7 @@ impl Settings {
             (
                 (
                     s.replay_enabled,
+                    s.buffer_dir.clone(),
                     (s.resolution, s.fps, s.bitrate_mbps),
                     s.source.clone(),
                     s.codec,

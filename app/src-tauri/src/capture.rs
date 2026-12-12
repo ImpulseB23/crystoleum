@@ -31,8 +31,8 @@ pub struct Capture {
     mic_processing: Processing,
     /// The replay saved last. One saved soon enough after it starts with all of it.
     last_replay: Option<PathBuf>,
-    /// Where instant replay keeps its buffer files.
-    buffer_dir: PathBuf,
+    /// The app's own folder for what it keeps beside the clips, such as muted sound.
+    cache_dir: PathBuf,
     /// Name of the monitor or program being captured.
     source: Option<String>,
     /// What the running session is capturing.
@@ -243,10 +243,10 @@ fn replay_disk_limit(dir: &Path) -> windows::core::Result<u64> {
 }
 
 impl Capture {
-    pub fn new(buffer_dir: PathBuf, levels: Arc<AudioLevels>) -> Self {
+    pub fn new(cache_dir: PathBuf, levels: Arc<AudioLevels>) -> Self {
         Self {
             game_open: false,
-            buffer_dir,
+            cache_dir,
             levels,
             ..Default::default()
         }
@@ -798,7 +798,7 @@ impl Capture {
         if settings.keep_muted_hours == 0 {
             return None;
         }
-        let dir = self.buffer_dir.with_file_name(KEPT_DIR);
+        let dir = self.cache_dir.join(KEPT_DIR);
         std::fs::create_dir_all(&dir).ok()?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -965,9 +965,10 @@ impl Capture {
         };
         let sources = opts.audio.len();
         let failed = |e: windows::core::Error| StartError::Failed(e.message());
-        std::fs::create_dir_all(&self.buffer_dir).map_err(|e| failed(e.into()))?;
-        let limit = replay_disk_limit(&self.buffer_dir).map_err(failed)?;
-        let session = Session::start(opts, replay, &self.buffer_dir, limit).map_err(failed)?;
+        let buffer = &settings.buffer_dir;
+        std::fs::create_dir_all(buffer).map_err(|e| failed(e.into()))?;
+        let limit = replay_disk_limit(buffer).map_err(failed)?;
+        let session = Session::start(opts, replay, buffer, limit).map_err(failed)?;
         log::info!(
             "capturing {} at {}x{} {} fps, {codec:?}, {:?}, {sources} audio sources",
             found.name,

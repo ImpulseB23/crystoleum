@@ -47,9 +47,9 @@
     autostart = await isEnabled();
   }
 
-  async function browse() {
-    const folder = await open({ directory: true, defaultPath: settings.outputDir });
-    if (typeof folder === "string") onchange({ ...settings, outputDir: folder });
+  async function browse(key: "outputDir" | "bufferDir") {
+    const folder = await open({ directory: true, defaultPath: settings[key] });
+    if (typeof folder === "string") onchange({ ...settings, [key]: folder });
   }
 
   function setHotkey(key: keyof Settings["hotkeys"], value: string) {
@@ -74,7 +74,14 @@
         Output folder
         <small class="path">{settings.outputDir}</small>
       </span>
-      <button class="plain" aria-label="Browse" title="Browse" onclick={browse}><BrowseIcon size={17} /></button>
+      <button class="plain" aria-label="Browse" title="Browse" onclick={() => browse("outputDir")}><BrowseIcon size={17} /></button>
+    </div>
+    <div class="row">
+      <span class="stack">
+        Replay buffer folder
+        <small class="path">{settings.bufferDir}</small>
+      </span>
+      <button class="plain" aria-label="Browse" title="Browse" onclick={() => browse("bufferDir")}><BrowseIcon size={17} /></button>
     </div>
     <label class="row">
       <span>Game features</span>
