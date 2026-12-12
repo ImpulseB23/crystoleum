@@ -351,33 +351,35 @@ export interface Shared {
 
 export type ShareLevel = "original" | "high" | "balanced" | "small" | "smallest";
 
-/** Start and end of the part of a clip to keep, in seconds. */
+/** Start and end of a part of a clip, in seconds. */
 export type Range = [number, number];
 
-export const sharePlan = (path: string, level: ShareLevel, range: Range | null, codec: Codec) =>
-  invoke<ShareInfo>("share_plan", { path, level, range, codec });
+/** What a copy of the `keep` parts of a clip would be, or of all of it when there are none. */
+export const sharePlan = (path: string, level: ShareLevel, keep: Range[], codec: Codec) =>
+  invoke<ShareInfo>("share_plan", { path, level, keep, codec });
 /**
- * Writes a compressed copy into the Shared folder. `levels` says how loud each of the clip's
- * named sound tracks goes in, 1 as recorded and 0 left out, when not all of them should.
+ * Writes a compressed copy of the `keep` parts into the Shared folder. `levels` says how loud
+ * each of the clip's named sound tracks goes in, 1 as recorded and 0 left out, when not all of
+ * them should.
  */
 export const exportClip = (
   path: string,
   level: ShareLevel,
-  range: Range | null,
+  keep: Range[],
   codec: Codec,
   download: boolean,
   levels?: number[],
-) => invoke<Shared>("export_clip", { path, options: { level, range, codec, download, levels: levels ?? null } });
+) => invoke<Shared>("export_clip", { path, options: { level, keep, codec, download, levels: levels ?? null } });
 /**
  * Writes a copy with the montage look: vivid colours, high frame rates blended into a
  * smoother 60 fps, and a slow encode.
  */
 export const montageClip = (
   path: string,
-  range: Range | null,
+  keep: Range[],
   download: boolean,
   levels?: number[],
-) => invoke<Shared>("montage_clip", { path, options: { range, download, levels: levels ?? null } });
+) => invoke<Shared>("montage_clip", { path, options: { keep, download, levels: levels ?? null } });
 /** Puts back the sound a clip would have had with desktop audio unmuted. */
 export const recoverAudio = (path: string) => invoke<void>("recover_audio", { path });
 /** Replaces a clip with a smaller version of itself and returns the new size in bytes. */

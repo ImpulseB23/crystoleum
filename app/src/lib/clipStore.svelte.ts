@@ -27,11 +27,11 @@ export function saveView(view: ClipView) {
   localStorage.setItem(VIEW_KEY, view);
 }
 
-/** The clip the share dialog is open for, and the part of it picked in the player, if any. */
-export const share = $state<{ clip: Clip | null; range: Range | null }>({ clip: null, range: null });
+/** The clip the share dialog is open for, and the parts of it kept in the player, if any. */
+export const share = $state<{ clip: Clip | null; keep: Range[] | null }>({ clip: null, keep: null });
 
-export function openShare(clip: Clip, range: Range | null = null) {
-  share.range = range;
+export function openShare(clip: Clip, keep: Range[] | null = null) {
+  share.keep = keep;
   share.clip = clip;
 }
 

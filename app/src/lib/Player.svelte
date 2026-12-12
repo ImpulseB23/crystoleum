@@ -483,7 +483,7 @@
       class="action primary"
       disabled={saving !== null || !duration}
       aria-label="Share"
-      onclick={() => openShare(clip, trimmed ? [start, end] : null)}
+      onclick={() => openShare(clip, trimmed || cuts.length ? keep : null)}
     >
       <ShareIcon size={16} /><span class="label">Share</span>
     </button>

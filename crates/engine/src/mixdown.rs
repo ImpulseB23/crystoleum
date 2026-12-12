@@ -127,13 +127,14 @@ unsafe fn decode(src: &Path, nth: usize) -> Result<(IMFSourceReader, u32, IMFMed
 }
 
 /// Mixes the sound tracks of `src` into one and writes it to `dst` as a sound-only file.
-/// `tracks` says how each track goes in, in order; tracks past its end are left out. With a
-/// `window`, only that part of the file is mixed, and the result starts where it starts. The sum
-/// is clipped, not scaled down, so one track on its own comes out exactly as loud as it went in.
+/// `tracks` says how each track goes in, in order; tracks past its end are left out. With
+/// `windows`, only those parts of the file are mixed, one after another, and the result starts
+/// where the first starts. The sum is clipped, not scaled down, so one track on its own comes
+/// out exactly as loud as it went in.
 pub fn mix_audio(
     src: &Path,
     tracks: &[TrackMix],
-    window: Option<(Duration, Duration)>,
+    windows: &[(Duration, Duration)],
     dst: &Path,
 ) -> Result<()> {
     let _runtime = Runtime::start()?;
@@ -184,14 +185,13 @@ pub fn mix_audio(
         };
         let (rate, channels) = (rate as i64, channels as usize);
         let frames = |time: Duration| (time.as_secs_f64() * rate as f64).round() as i64;
-        let (first, last) = window.map_or((0, i64::MAX), |(from, to)| (frames(from), frames(to)));
-        if first > 0 {
-            let at = PROPVARIANT::from((first as i128 * 10_000_000 / rate as i128) as i64);
-            for input in &inputs {
-                // Lands at or before the frame asked for; anything earlier is skipped by `fill`.
-                input.reader.SetCurrentPosition(&GUID::zeroed(), &at)?;
-            }
-        }
+        let spans: Vec<(i64, i64)> = match windows {
+            [] => vec![(0, i64::MAX)],
+            windows => windows
+                .iter()
+                .map(|&(from, to)| (frames(from), frames(to)))
+                .collect(),
+        };
 
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 2)?;
@@ -204,55 +204,70 @@ pub fn mix_audio(
 
         let ticks = |frames: i64| (frames as i128 * 10_000_000 / rate as i128) as i64;
         let ramp = (RAMP.as_secs_f64() * rate as f64) as f32;
-        let mut cursor = first;
-        loop {
-            for input in &mut inputs {
-                input.fill(cursor, cursor + BLOCK as i64, rate, channels)?;
+        // Frames written so far: where in the result the next ones go.
+        let mut written = 0i64;
+        for (first, last) in spans {
+            if (first, written) != (0, 0) {
+                let at = PROPVARIANT::from(ticks(first));
+                for input in &mut inputs {
+                    // Lands at or before the frame asked for; anything earlier is skipped by
+                    // `fill`.
+                    input.reader.SetCurrentPosition(&GUID::zeroed(), &at)?;
+                    input.queue.clear();
+                    input.done = false;
+                }
             }
-            let frames = inputs
-                .iter()
-                .map(|input| input.queue.len() / channels)
-                .max()
-                .unwrap_or(0)
-                .min(BLOCK)
-                .min((last - cursor).max(0) as usize);
-            if frames == 0 {
-                break;
-            }
-            let mut sum = vec![0f32; frames * channels];
-            for input in &mut inputs {
-                let take = sum.len().min(input.queue.len());
-                let mut samples: Vec<i16> = input.queue.drain(..take).collect();
-                if let Some(voice) = &mut input.voice {
-                    // A microphone is recorded in the middle: the same on every channel.
-                    for frame in samples.chunks_exact_mut(channels) {
-                        frame.fill(voice.sample(frame[0], 0));
+            let mut cursor = first;
+            loop {
+                for input in &mut inputs {
+                    input.fill(cursor, cursor + BLOCK as i64, rate, channels)?;
+                }
+                let frames = inputs
+                    .iter()
+                    .map(|input| input.queue.len() / channels)
+                    .max()
+                    .unwrap_or(0)
+                    .min(BLOCK)
+                    .min((last - cursor).max(0) as usize);
+                if frames == 0 {
+                    break;
+                }
+                let mut sum = vec![0f32; frames * channels];
+                for input in &mut inputs {
+                    let take = sum.len().min(input.queue.len());
+                    let mut samples: Vec<i16> = input.queue.drain(..take).collect();
+                    if let Some(voice) = &mut input.voice {
+                        // A microphone is recorded in the middle: the same on every channel.
+                        for frame in samples.chunks_exact_mut(channels) {
+                            frame.fill(voice.sample(frame[0], 0));
+                        }
+                    }
+                    for (i, (total, sample)) in sum.iter_mut().zip(samples).enumerate() {
+                        let frame = cursor + (i / channels) as i64;
+                        // Up from nothing at the start of a part and down to nothing at its end.
+                        let edge = input
+                            .heard
+                            .iter()
+                            .map(|&(from, to)| {
+                                ((frame - from) as f32 / ramp).min((to - frame) as f32 / ramp)
+                            })
+                            .fold(0f32, f32::max);
+                        *total += sample as f32 * input.gain * edge.min(1.0);
                     }
                 }
-                for (i, (total, sample)) in sum.iter_mut().zip(samples).enumerate() {
-                    let frame = cursor + (i / channels) as i64;
-                    // Up from nothing at the start of a part and down to nothing at its end.
-                    let edge = input
-                        .heard
-                        .iter()
-                        .map(|&(from, to)| {
-                            ((frame - from) as f32 / ramp).min((to - frame) as f32 / ramp)
-                        })
-                        .fold(0f32, f32::max);
-                    *total += sample as f32 * input.gain * edge.min(1.0);
-                }
+                let bytes: Vec<u8> = sum
+                    .iter()
+                    .flat_map(|total| (total.round().clamp(-32768.0, 32767.0) as i16).to_le_bytes())
+                    .collect();
+                let sample = crate::mux::memory_sample(
+                    &bytes,
+                    ticks(written),
+                    ticks(written + frames as i64) - ticks(written),
+                )?;
+                writer.WriteSample(out, &sample)?;
+                cursor += frames as i64;
+                written += frames as i64;
             }
-            let bytes: Vec<u8> = sum
-                .iter()
-                .flat_map(|total| (total.round().clamp(-32768.0, 32767.0) as i16).to_le_bytes())
-                .collect();
-            let sample = crate::mux::memory_sample(
-                &bytes,
-                ticks(cursor - first),
-                ticks(cursor + frames as i64) - ticks(cursor),
-            )?;
-            writer.WriteSample(out, &sample)?;
-            cursor += frames as i64;
         }
         writer.Finalize()
     }

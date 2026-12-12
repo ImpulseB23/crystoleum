@@ -64,11 +64,11 @@
   const clip = $derived(share.clip);
   const length = $derived(clip ? durations[clip.path] : undefined);
   const info = $derived(plans[level]);
-  // A part picked in the player wins; otherwise the whole clip or its last few seconds.
-  const range = $derived.by((): Range | null => {
-    if (share.range) return share.range;
-    if (last === null || length === undefined) return null;
-    return [Math.max(0, length - last), length];
+  // What's kept in the player wins; otherwise the whole clip or its last few seconds.
+  const keep = $derived.by((): Range[] => {
+    if (share.keep) return share.keep;
+    if (last === null || length === undefined) return [];
+    return [[Math.max(0, length - last), length]];
   });
 
   $effect(() => {
@@ -87,13 +87,13 @@
 
   $effect(() => {
     if (!clip) return;
-    const request = { path: clip.path, range, codec };
+    const request = { path: clip.path, keep, codec };
     plans = {};
     error = null;
     for (const { value } of levels) {
-      sharePlan(request.path, value, request.range, request.codec).then(
+      sharePlan(request.path, value, request.keep, request.codec).then(
         (plan) => {
-          const current = share.clip?.path === request.path && range === request.range && codec === request.codec;
+          const current = share.clip?.path === request.path && keep === request.keep && codec === request.codec;
           if (current) plans[value] = plan;
         },
         (message) => (error = String(message)),
@@ -138,8 +138,8 @@
       const download = destination === "downloads";
       const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
       const copy = montage
-        ? await montageClip(clip.path, range, download, kept)
-        : await exportClip(clip.path, level, range, codec, download, kept);
+        ? await montageClip(clip.path, keep, download, kept)
+        : await exportClip(clip.path, level, keep, codec, download, kept);
       if (destination === "clipboard") await copyClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
     } catch (message) {
@@ -177,8 +177,8 @@
 
     <div class="field">
       <span class="label">Length</span>
-      {#if share.range}
-        <p class="numeric">Selection, {clock(share.range[1] - share.range[0])}</p>
+      {#if share.keep}
+        <p class="numeric">Selection, {clock(share.keep.reduce((total, [from, to]) => total + to - from, 0))}</p>
       {:else}
       <div class="options" role="radiogroup" aria-label="Length">
         <button role="radio" aria-checked={last === null} disabled={progress !== null} onclick={() => cut(null)}>

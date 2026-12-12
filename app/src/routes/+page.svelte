@@ -20,6 +20,7 @@
   import Clips from "$lib/Clips.svelte";
   import Loop from "$lib/Loop.svelte";
   import Meter from "$lib/Meter.svelte";
+  import MuteDialog from "$lib/MuteDialog.svelte";
   import Capture from "$lib/Capture.svelte";
   import GameIcon from "$lib/GameIcon.svelte";
   import Games from "$lib/Games.svelte";
@@ -64,6 +65,7 @@
   let clips = $state<Clip[]>([]);
   let view = $state<"clips" | "capture" | "games" | "settings">("clips");
   let busy = $state(false);
+  let muting = $state(false);
   let message = $state<{ text: string; failed: boolean } | null>(null);
   // The length of the recording as last reported, and when: the clock runs on from there.
   let recorded = $state<{ seconds: number; at: number; paused: boolean } | null>(null);
@@ -449,7 +451,7 @@
           {/if}
           {#if settings.systemAudio}
             {@const label = status.desktopMuted ? "Unmute desktop audio" : "Mute desktop audio"}
-            <button class:muted={status.desktopMuted} aria-label={label} title={label} aria-pressed={status.desktopMuted} onclick={() => run(toggleDesktopAudio)}>
+            <button class:muted={status.desktopMuted} aria-label={label} title={label} aria-pressed={status.desktopMuted} onclick={() => (status.desktopMuted ? run(toggleDesktopAudio) : (muting = true))}>
               {#if status.desktopMuted}<VolumeOffIcon size={18} />{:else}<VolumeIcon size={18} />{/if}
             </button>
           {/if}
@@ -583,6 +585,7 @@
       </div>
     </section>
   </main>
+  <MuteDialog bind:open={muting} onconfirm={() => run(toggleDesktopAudio)} />
 {/if}
 
 <style>

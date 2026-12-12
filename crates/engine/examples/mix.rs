@@ -35,7 +35,7 @@ fn main() -> windows::core::Result<()> {
         crystoleum_engine::copy_audio_track(&src, nth, &dir.join(format!("track-{nth}.m4a")))?;
     }
     let mixed = dir.join("mixed.m4a");
-    crystoleum_engine::mix_audio(&src, &tracks, None, &mixed)?;
+    crystoleum_engine::mix_audio(&src, &tracks, &[], &mixed)?;
     crystoleum_engine::replace_audio(&src, &mixed, &dir.join("mixed.mp4"))?;
     println!("wrote {}", dir.join("mixed.mp4").display());
     Ok(())

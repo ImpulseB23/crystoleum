@@ -41,14 +41,15 @@ fn main() {
             Some("av1") => Some(crystoleum_engine::Codec::Av1),
             _ => None,
         },
-        range: {
-            let seconds = |i: usize| {
-                args.get(i)
-                    .and_then(|s| s.parse().ok())
-                    .map(Duration::from_secs_f64)
-            };
-            seconds(3).zip(seconds(4))
-        },
+        keep: args[3.min(args.len())..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map_while(|pair| {
+                let seconds = |s: &String| s.parse().ok().map(Duration::from_secs_f64);
+                seconds(&pair[0]).zip(seconds(&pair[1]))
+            })
+            .collect(),
     };
 
     let started = Instant::now();

@@ -65,8 +65,9 @@ impl Compression {
 #[derive(Clone, Debug)]
 pub struct ShareOptions {
     pub compression: Compression,
-    /// Keep only the part of the clip between these two times.
-    pub range: Option<(Duration, Duration)>,
+    /// The parts of the clip to keep, one after another, each between two times. All of it
+    /// when empty.
+    pub keep: Vec<(Duration, Duration)>,
     /// The codec to encode the copy with, or `None` for the one the clip was recorded in.
     pub codec: Option<Codec>,
     pub tracks: Tracks,
@@ -134,6 +135,18 @@ pub fn share(
     let _runtime = Runtime::start()?;
     let source = probe(&open(src, None)?.0, src)?;
     let plan = plan(&source, opts)?;
+    let parts = kept(&source, opts);
+    let stretches = |tracks| -> Vec<Stretch> {
+        parts
+            .iter()
+            .map(|&(start, seconds)| Stretch {
+                src,
+                start,
+                seconds,
+                tracks,
+            })
+            .collect()
+    };
     if opts.tracks != Tracks::All && source.tracks > 1 {
         let scratch = Scratch(vec![
             dst.with_extension("picture.tmp"),
@@ -143,13 +156,7 @@ pub fn share(
         let video = if plan.copy {
             src
         } else {
-            let alone = Stretch {
-                src,
-                start: plan.start,
-                seconds: plan.seconds,
-                tracks: 0,
-            };
-            transcode(&[alone], picture, &plan, &mut progress)?;
+            transcode(&stretches(0), picture, &plan, &mut progress)?;
             picture.as_path()
         };
         let part = |gain, voice| TrackMix {
@@ -166,11 +173,16 @@ pub fn share(
             Tracks::First => vec![whole(1.0)],
             Tracks::All | Tracks::Mixed => vec![whole(1.0); source.tracks],
         };
-        let window = (
-            Duration::from_secs_f64(plan.start),
-            Duration::from_secs_f64(plan.start + plan.seconds),
-        );
-        mix_audio(src, &all, Some(window), sound)?;
+        let windows: Vec<_> = parts
+            .iter()
+            .map(|&(start, seconds)| {
+                (
+                    Duration::from_secs_f64(start),
+                    Duration::from_secs_f64(start + seconds),
+                )
+            })
+            .collect();
+        mix_audio(src, &all, &windows, sound)?;
         crate::remux::replace_audio(video, sound, dst)?;
         index_first(dst)?;
     } else if plan.copy {
@@ -180,13 +192,7 @@ pub fn share(
         });
         copied.map_err(|e| Error::new(E_FAIL, e.to_string()))?;
     } else {
-        let whole = Stretch {
-            src,
-            start: plan.start,
-            seconds: plan.seconds,
-            tracks: source.tracks,
-        };
-        transcode(&[whole], dst, &plan, &mut progress)?;
+        transcode(&stretches(source.tracks), dst, &plan, &mut progress)?;
         index_first(dst)?;
     }
     progress(1.0);
@@ -196,14 +202,31 @@ pub fn share(
     Ok((plan, bytes))
 }
 
+/// The parts of the source a copy keeps: where each starts and how long it is, in seconds.
+fn kept(source: &Source, opts: &ShareOptions) -> Vec<(f64, f64)> {
+    let parts: Vec<(f64, f64)> = if opts.keep.is_empty() {
+        vec![(0.0, source.seconds)]
+    } else {
+        opts.keep
+            .iter()
+            .map(|(start, end)| {
+                let start = start.as_secs_f64();
+                (start, end.as_secs_f64().min(source.seconds) - start)
+            })
+            .collect()
+    };
+    parts
+        .into_iter()
+        .filter(|(_, seconds)| *seconds > 0.0)
+        .collect()
+}
+
 fn plan(source: &Source, opts: &ShareOptions) -> Result<SharePlan> {
-    let (start, end) = opts.range.map_or((0.0, source.seconds), |(start, end)| {
-        (start.as_secs_f64(), end.as_secs_f64().min(source.seconds))
-    });
-    let seconds = end - start;
-    if seconds <= 0.0 {
+    let parts = kept(source, opts);
+    let Some(&(start, _)) = parts.first() else {
         return Err(Error::new(E_FAIL, "the clip is empty"));
-    }
+    };
+    let seconds: f64 = parts.iter().map(|(_, seconds)| seconds).sum();
     let trimmed = seconds < source.seconds - 0.05;
     let (max_height, max_fps, bits_per_pixel) = opts.compression.limits();
 
@@ -572,7 +595,7 @@ pub fn join(
         let source = probe(&open(&part.src, None)?.0, &part.src)?;
         let options = ShareOptions {
             compression: Compression::Original,
-            range: part.range,
+            keep: part.range.into_iter().collect(),
             codec: None,
             tracks: Tracks::All,
         };
@@ -846,10 +869,13 @@ mod tests {
     }
 
     fn at(compression: Compression, last: Option<u64>) -> SharePlan {
-        let range = last.map(|n| (Duration::from_secs(60 - n), Duration::from_secs(60)));
+        let keep = last
+            .map(|n| (Duration::from_secs(60 - n), Duration::from_secs(60)))
+            .into_iter()
+            .collect();
         let opts = ShareOptions {
             compression,
-            range,
+            keep,
             codec: Some(Codec::H264),
             tracks: Tracks::Mixed,
         };
@@ -913,7 +939,7 @@ mod tests {
         };
         let opts = ShareOptions {
             compression: Compression::High,
-            range: None,
+            keep: Vec::new(),
             codec: None,
             tracks: Tracks::Mixed,
         };
@@ -931,7 +957,7 @@ mod tests {
         };
         let options = |codec| ShareOptions {
             compression: Compression::Original,
-            range: None,
+            keep: Vec::new(),
             codec,
             tracks: Tracks::Mixed,
         };
@@ -944,7 +970,7 @@ mod tests {
         // The other way round, the same level comes out smaller in AV1.
         let level = |codec| ShareOptions {
             compression: Compression::Balanced,
-            range: None,
+            keep: Vec::new(),
             codec: Some(codec),
             tracks: Tracks::Mixed,
         };

@@ -61,7 +61,7 @@
     sizes = {};
     for (const { value } of levels) {
       for (const clip of request.clips) {
-        sharePlan(clip.path, value, null, request.codec).then(
+        sharePlan(clip.path, value, [], request.codec).then(
           (plan) => {
             if (compress.clips !== request.clips || codec !== request.codec) return;
             (sizes[value] ??= {})[clip.path] = plan.copy ? clip.bytes : plan.bytes;

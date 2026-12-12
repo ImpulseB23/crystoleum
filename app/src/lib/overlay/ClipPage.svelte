@@ -120,7 +120,7 @@
     const { value } = levels[level];
     bytes = null;
     let current = true;
-    sharePlan(path, value, null, codec).then(
+    sharePlan(path, value, [], codec).then(
       (plan) => {
         if (current) bytes = plan.bytes;
       },
@@ -154,8 +154,8 @@
         progress = 0;
         const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
         const copy = montage
-          ? await montageClip(clip.path, null, false, kept)
-          : await exportClip(clip.path, levels[level].value, null, codec, false, kept);
+          ? await montageClip(clip.path, [], false, kept)
+          : await exportClip(clip.path, levels[level].value, [], codec, false, kept);
         await copyClip(copy.path);
       }
       note = { text: "Copied to clipboard", failed: false };

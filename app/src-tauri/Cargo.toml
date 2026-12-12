@@ -19,6 +19,7 @@ crystoleum-engine = { path = "../../crates/engine" }
 crystoleum-vklayer = { path = "../../crates/vklayer" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 windows-registry = "0.6"
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart = "2"

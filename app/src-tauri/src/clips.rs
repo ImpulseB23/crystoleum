@@ -322,7 +322,7 @@ fn editor_processing(state: &App, clip: &Path) -> Processing {
 /// `codec` is what the copy is encoded with; `None` keeps the clip's own.
 pub fn share_options(
     level: Level,
-    range: Option<(f64, f64)>,
+    keep: &[(f64, f64)],
     codec: Option<Codec>,
     tracks: Tracks,
 ) -> ShareOptions {
@@ -336,13 +336,16 @@ pub fn share_options(
             Level::Smallest => Compression::Smallest,
         },
         codec,
-        range: range.map(|(start, end)| {
-            let start = start.max(0.0);
-            (
-                Duration::from_secs_f64(start),
-                Duration::from_secs_f64(end.max(start)),
-            )
-        }),
+        keep: keep
+            .iter()
+            .map(|&(start, end)| {
+                let start = start.max(0.0);
+                (
+                    Duration::from_secs_f64(start),
+                    Duration::from_secs_f64(end.max(start)),
+                )
+            })
+            .collect(),
     }
 }
 
@@ -351,11 +354,11 @@ pub fn share_plan(
     state: State<'_, App>,
     path: PathBuf,
     level: Level,
-    range: Option<(f64, f64)>,
+    keep: Vec<(f64, f64)>,
     codec: crate::settings::Codec,
 ) -> Result<ShareInfo, String> {
     let tracks = one_track(&state, &path);
-    let options = share_options(level, range, Some(codec.engine()), tracks);
+    let options = share_options(level, &keep, Some(codec.engine()), tracks);
     let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     Ok(ShareInfo {
         width: plan.width,
@@ -398,7 +401,8 @@ pub fn copy_target(
 #[serde(rename_all = "camelCase")]
 pub struct Export {
     level: Level,
-    range: Option<(f64, f64)>,
+    /// The parts of the clip to copy, in seconds and in order. All of it when empty.
+    keep: Vec<(f64, f64)>,
     codec: crate::settings::Codec,
     /// Into the user's Downloads folder, under a name that isn't taken there, instead of the
     /// Shared folder.
@@ -418,14 +422,12 @@ pub fn export_clip(
 ) -> Result<Shared, String> {
     let Export {
         level,
-        range,
+        keep,
         codec,
         download,
         levels,
     } = options;
-    let cut = range.map_or(String::new(), |(start, end)| {
-        format!(", {:.0}-{:.0}s", start, end)
-    });
+    let cut = cut_name(&keep);
     let format = match codec {
         crate::settings::Codec::H264 => "",
         crate::settings::Codec::Hevc => ", hevc",
@@ -441,7 +443,7 @@ pub fn export_clip(
     let (_, bytes) = crystoleum_engine::share(
         &path,
         &target,
-        &share_options(level, range, Some(codec.engine()), tracks),
+        &share_options(level, &keep, Some(codec.engine()), tracks),
         progress(&app),
     )
     .map_err(|e| failed("export", &path, e))?;
@@ -449,6 +451,15 @@ pub fn export_clip(
         path: target,
         bytes,
     })
+}
+
+/// What the name of a copy says about the parts of the clip it holds.
+pub fn cut_name(keep: &[(f64, f64)]) -> String {
+    match keep {
+        [] => String::new(),
+        [(start, end)] => format!(", {start:.0}-{end:.0}s"),
+        _ => ", cut".into(),
+    }
 }
 
 /// Reports how far a copy has got, as a fraction, to the window.
@@ -492,8 +503,8 @@ pub fn edit_clip(
         [part] => {
             let target = beside(&path, "trimmed");
             let options = ShareOptions {
-                range: part.range,
-                ..share_options(Level::Original, None, None, Tracks::All)
+                keep: part.range.into_iter().collect(),
+                ..share_options(Level::Original, &[], None, Tracks::All)
             };
             crystoleum_engine::share(&path, &target, &options, progress(&app))
                 .map_err(|e| failed("trim", &path, e))?;
@@ -693,7 +704,7 @@ pub fn clip_tracks(
                             voice: processing,
                         })
                         .collect();
-                    crystoleum_engine::mix_audio(&path, &alone, None, &part)
+                    crystoleum_engine::mix_audio(&path, &alone, &[], &part)
                         .map_err(|e| e.message())?;
                     std::fs::rename(&part, &voiced).map_err(|e| e.to_string())?;
                 }
@@ -763,7 +774,7 @@ pub fn mix_clip(
         .map_err(|e| e.to_string())?
         .join(format!("mix-{}.m4a", std::process::id()));
     let target = beside(&path, "mix");
-    let mixed = crystoleum_engine::mix_audio(&path, &tracks, None, &sound)
+    let mixed = crystoleum_engine::mix_audio(&path, &tracks, &[], &sound)
         .and_then(|()| crystoleum_engine::replace_audio(&path, &sound, &target))
         .map_err(|e| failed("mix", &path, e));
     let _ = std::fs::remove_file(&sound);
@@ -970,7 +981,7 @@ pub fn compress_clip(
     if !is_clip(&state, &path) {
         return Err("Not a clip".into());
     }
-    let options = share_options(level, None, Some(codec.engine()), Tracks::All);
+    let options = share_options(level, &[], Some(codec.engine()), Tracks::All);
     let before = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
     let plan = crystoleum_engine::plan_share(&path, &options).map_err(|e| e.message())?;
     if plan.copy || plan.bytes >= before {

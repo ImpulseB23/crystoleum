@@ -7,7 +7,6 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use crystoleum_engine::Tracks;
 use serde::Deserialize;
@@ -23,7 +22,8 @@ const FPS: u32 = 60;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Montage {
-    range: Option<(f64, f64)>,
+    /// As for a compressed copy.
+    keep: Vec<(f64, f64)>,
     download: bool,
     /// As for a compressed copy.
     levels: Option<Vec<f32>>,
@@ -53,41 +53,47 @@ fn boost(saturation: f32) -> f32 {
     ((VIVID - saturation) / (VIVID - MUTED)).clamp(0.0, 1.0)
 }
 
-/// How colourful the part of `clip` from `start` on for `seconds` is: the middle value of its
-/// frames' average saturation, on the 8-bit scale.
-fn saturation(ffmpeg: &Path, clip: &Path, start: f64, seconds: f64) -> Result<f32, String> {
-    let mut command = Command::new(ffmpeg);
-    // Keyframes are a second apart, which is plenty to judge colour by, and quick to decode.
-    command.args(["-v", "error", "-nostdin", "-skip_frame", "nokey"]);
-    command.args(["-ss", &start.to_string(), "-t", &seconds.to_string()]);
-    command.arg("-i").arg(clip);
-    command.args([
-        "-vf",
-        "scale=320:-2,format=yuv420p,signalstats,\
-         metadata=print:key=lavfi.signalstats.SATAVG:file=-",
-    ]);
-    command.args(["-an", "-f", "null", "-"]);
-    command.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
-    let output = command.output().map_err(|e| e.to_string())?;
-    let mut frames: Vec<f32> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.strip_prefix("lavfi.signalstats.SATAVG=")?.parse().ok())
-        .collect();
-    if frames.is_empty() {
-        log::warn!(
-            "no colour read from {}: {}",
-            clip.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
+/// How colourful the `parts` of `clip` are, each given as where it starts and how long it is:
+/// the middle value of their frames' average saturation, on the 8-bit scale.
+fn saturation(ffmpeg: &Path, clip: &Path, parts: &[(f64, f64)]) -> Result<f32, String> {
+    let mut frames: Vec<f32> = Vec::new();
+    let mut errors = String::new();
+    for (start, seconds) in parts {
+        let mut command = Command::new(ffmpeg);
+        // Keyframes are a second apart, which is plenty to judge colour by, and quick to decode.
+        command.args(["-v", "error", "-nostdin", "-skip_frame", "nokey"]);
+        command.args(["-ss", &start.to_string(), "-t", &seconds.to_string()]);
+        command.arg("-i").arg(clip);
+        command.args([
+            "-vf",
+            "scale=320:-2,format=yuv420p,signalstats,\
+             metadata=print:key=lavfi.signalstats.SATAVG:file=-",
+        ]);
+        command.args(["-an", "-f", "null", "-"]);
+        command.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+        let output = command.output().map_err(|e| e.to_string())?;
+        frames.extend(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| {
+                    line.strip_prefix("lavfi.signalstats.SATAVG=")?
+                        .parse::<f32>()
+                        .ok()
+                }),
         );
+        errors.push_str(String::from_utf8_lossy(&output.stderr).trim());
+    }
+    if frames.is_empty() {
+        log::warn!("no colour read from {}: {errors}", clip.display());
         return Err("Couldn't make the copy".into());
     }
     frames.sort_by(f32::total_cmp);
     Ok(frames[frames.len() / 2])
 }
 
-/// The picture's part of the filter graph, for footage recorded at `fps`, taking `boost` of
-/// the look's colours.
-fn picture(fps: u32, boost: f32) -> String {
+/// The picture's part of the filter graph, for footage that comes in at `input`, recorded at
+/// `fps`, taking `boost` of the look's colours.
+fn picture(input: &str, fps: u32, boost: f32) -> String {
     // Each frame is made of the recorded ones around it, the nearest counting most and the
     // outermost shared with the frames before and after. That smooths motion the way a longer
     // exposure does, and evens out what a game draws unevenly: on a recording of a game at
@@ -109,7 +115,7 @@ fn picture(fps: u32, boost: f32) -> String {
     };
     // Nothing is sharpened: on blended frames it brings out every edge twice, as grain.
     format!(
-        "[0:v:0]{rate},vibrance=intensity={:.3},eq=contrast={:.3}:saturation={:.3},\
+        "{input}{rate},vibrance=intensity={:.3},eq=contrast={:.3}:saturation={:.3},\
          format=yuv420p[v]",
         0.3 * boost,
         1.0 + 0.05 * boost,
@@ -128,34 +134,70 @@ enum Sound<'a> {
     Silent,
 }
 
-/// The filter graph for a clip's own sound, or nothing for a clip without any.
-fn sound(tracks: usize, mixed: bool) -> Option<String> {
+/// The filter graph for a clip's own sound, read as `parts` inputs to play one after another,
+/// or nothing for a clip without any.
+fn sound(parts: usize, tracks: usize, mixed: bool) -> Option<String> {
     let inputs = match tracks {
         0 => return None,
         _ if mixed => 1,
         all => all,
     };
-    let sources: String = (0..inputs).map(|track| format!("[0:a:{track}]")).collect();
-    Some(format!("{sources}amix=inputs={inputs}:normalize=0[a]"))
+    let mix = |part: usize, out: &str| {
+        let sources: String = (0..inputs)
+            .map(|track| format!("[{part}:a:{track}]"))
+            .collect();
+        format!("{sources}amix=inputs={inputs}:normalize=0{out}")
+    };
+    if parts == 1 {
+        return Some(mix(0, "[a]"));
+    }
+    let mixes: Vec<String> = (0..parts)
+        .map(|part| mix(part, &format!("[a{part}]")))
+        .collect();
+    let mixed: String = (0..parts).map(|part| format!("[a{part}]")).collect();
+    Some(format!(
+        "{};{mixed}concat=n={parts}:v=0:a=1[a]",
+        mixes.join(";")
+    ))
 }
 
-/// Writes the copy of `clip` to `target`, reporting how far it has got as a fraction.
+/// Writes the copy of the `keep` parts of `clip`, or of all of it, to `target`, reporting how
+/// far it has got as a fraction.
 fn render(
     ffmpeg: &Path,
     clip: &Path,
     target: &Path,
-    range: Option<(f64, f64)>,
+    keep: &[(f64, f64)],
     sound: Sound,
     mut progress: impl FnMut(f64),
 ) -> Result<(), String> {
-    let source = clips::share_options(Level::Original, range, None, Tracks::First);
+    let source = clips::share_options(Level::Original, keep, None, Tracks::First);
     let plan = crystoleum_engine::plan_share(clip, &source).map_err(|e| e.message())?;
-    let boost = boost(saturation(ffmpeg, clip, plan.start, plan.seconds)?);
-    let mut graph = picture(plan.fps, boost);
+    // Where each part starts and how long it is.
+    let parts: Vec<(f64, f64)> = match source.keep.as_slice() {
+        [] => vec![(plan.start, plan.seconds)],
+        keep => keep
+            .iter()
+            .map(|&(start, end)| (start.as_secs_f64(), (end - start).as_secs_f64()))
+            .filter(|(_, seconds)| *seconds > 0.0)
+            .collect(),
+    };
+    let boost = boost(saturation(ffmpeg, clip, &parts)?);
+    // Each part is its own input, read from where it starts.
+    let mut graph = match parts.len() {
+        1 => picture("[0:v:0]", plan.fps, boost),
+        count => {
+            let inputs: String = (0..count).map(|part| format!("[{part}:v:0]")).collect();
+            format!(
+                "{inputs}concat=n={count}:v=1:a=0[joined];{}",
+                picture("[joined]", plan.fps, boost)
+            )
+        }
+    };
     let own = match sound {
         Sound::Clip { mixed } => {
             let tracks = crystoleum_engine::audio_tracks(clip).map_err(|e| e.message())?;
-            self::sound(tracks, mixed)
+            self::sound(parts.len(), tracks, mixed)
         }
         _ => None,
     };
@@ -166,15 +208,17 @@ fn render(
     let mut command = Command::new(ffmpeg);
     command.args(["-v", "error", "-nostdin", "-y"]);
     command.args(["-progress", "pipe:1", "-nostats"]);
-    command.args(["-ss", &plan.start.to_string()]);
-    command.args(["-t", &plan.seconds.to_string()]);
-    command.arg("-i").arg(clip);
+    for (start, seconds) in &parts {
+        command.args(["-ss", &start.to_string(), "-t", &seconds.to_string()]);
+        command.arg("-i").arg(clip);
+    }
     if let Sound::Mixed(file) = sound {
         command.arg("-i").arg(file);
     }
     command.args(["-filter_complex", &graph, "-map", "[v]"]);
+    let mix = format!("{}:a:0", parts.len());
     match (sound, own) {
-        (Sound::Mixed(_), _) => command.args(["-map", "1:a:0", "-c:a", "copy"]),
+        (Sound::Mixed(_), _) => command.args(["-map", &mix, "-c:a", "copy"]),
         (_, Some(_)) => command.args(["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]),
         _ => command.arg("-an"),
     };
@@ -224,14 +268,12 @@ pub fn montage_clip(
     options: Montage,
 ) -> Result<Shared, String> {
     let Montage {
-        range,
+        keep,
         download,
         levels,
     } = options;
     let ffmpeg = ffmpeg()?;
-    let cut = range.map_or(String::new(), |(start, end)| {
-        format!(", {start:.0}-{end:.0}s")
-    });
+    let cut = clips::cut_name(&keep);
     let target = clips::copy_target(&app, &state, &path, &format!("montage{cut}"), download)?;
     let progress = clips::progress(&app);
     let Some(levels) = levels else {
@@ -243,7 +285,7 @@ pub fn montage_clip(
             &ffmpeg,
             &path,
             &target,
-            range,
+            &keep,
             Sound::Clip { mixed },
             progress,
         )?;
@@ -251,7 +293,6 @@ pub fn montage_clip(
     };
 
     // Tracks picked one by one are mixed the way a compressed copy mixes them.
-    let seconds = |value: f64| Duration::from_secs_f64(value.max(0.0));
     let tracks: Vec<_> = clips::track_levels(&state, &path, &levels)
         .into_iter()
         .map(|(gain, voice)| crystoleum_engine::TrackMix {
@@ -261,7 +302,7 @@ pub fn montage_clip(
         })
         .collect();
     if tracks.iter().all(|track| track.gain <= 0.0) {
-        render(&ffmpeg, &path, &target, range, Sound::Silent, progress)?;
+        render(&ffmpeg, &path, &target, &keep, Sound::Silent, progress)?;
         return finished(target);
     }
     let mix = app
@@ -269,10 +310,10 @@ pub fn montage_clip(
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join(format!("montage-{}.m4a", std::process::id()));
-    let window = range.map(|(start, end)| (seconds(start), seconds(end.max(start))));
-    let made = crystoleum_engine::mix_audio(&path, &tracks, window, &mix)
+    let windows = clips::share_options(Level::Original, &keep, None, Tracks::First).keep;
+    let made = crystoleum_engine::mix_audio(&path, &tracks, &windows, &mix)
         .map_err(|e| e.message())
-        .and_then(|()| render(&ffmpeg, &path, &target, range, Sound::Mixed(&mix), progress));
+        .and_then(|()| render(&ffmpeg, &path, &target, &keep, Sound::Mixed(&mix), progress));
     let _ = std::fs::remove_file(&mix);
     made?;
     finished(target)
@@ -290,14 +331,15 @@ mod tests {
     #[test]
     fn high_frame_rates_are_blended_into_60() {
         assert!(
-            picture(120, 1.0)
+            picture("[0:v:0]", 120, 1.0)
                 .starts_with("[0:v:0]fps=120,tmix=frames=3:weights='1 2 1',fps=60,vib")
         );
         assert!(
-            picture(240, 1.0).contains("fps=240,tmix=frames=7:weights='1 2 3 4 3 2 1',fps=60,")
+            picture("[0:v:0]", 240, 1.0)
+                .contains("fps=240,tmix=frames=7:weights='1 2 3 4 3 2 1',fps=60,")
         );
-        assert!(picture(119, 1.0).contains("tmix=frames=3"));
-        assert!(!picture(120, 1.0).contains("unsharp"));
+        assert!(picture("[0:v:0]", 119, 1.0).contains("tmix=frames=3"));
+        assert!(!picture("[0:v:0]", 120, 1.0).contains("unsharp"));
     }
 
     #[test]
@@ -305,19 +347,23 @@ mod tests {
         assert_eq!(boost(5.0), 1.0);
         assert_eq!(boost(32.0), 0.0);
         assert!((boost(21.0) - 0.5).abs() < 1e-6);
-        assert!(picture(120, 1.0).contains("vibrance=intensity=0.300,eq=contrast=1.050"));
-        assert!(picture(120, 0.0).contains("vibrance=intensity=0.000,eq=contrast=1.000"));
+        assert!(
+            picture("[0:v:0]", 120, 1.0).contains("vibrance=intensity=0.300,eq=contrast=1.050")
+        );
+        assert!(
+            picture("[0:v:0]", 120, 0.0).contains("vibrance=intensity=0.000,eq=contrast=1.000")
+        );
     }
 
     #[test]
     fn footage_at_60_fps_keeps_its_rate() {
-        assert!(picture(60, 1.0).starts_with("[0:v:0]fps=60,vibrance"));
+        assert!(picture("[0:v:0]", 60, 1.0).starts_with("[0:v:0]fps=60,vibrance"));
     }
 
     #[test]
     fn the_mix_is_used_as_it_is() {
         assert_eq!(
-            sound(4, true).as_deref(),
+            sound(1, 4, true).as_deref(),
             Some("[0:a:0]amix=inputs=1:normalize=0[a]")
         );
     }
@@ -325,10 +371,22 @@ mod tests {
     #[test]
     fn tracks_without_a_mix_are_all_mixed() {
         assert_eq!(
-            sound(2, false).as_deref(),
+            sound(1, 2, false).as_deref(),
             Some("[0:a:0][0:a:1]amix=inputs=2:normalize=0[a]")
         );
-        assert_eq!(sound(0, false), None);
+        assert_eq!(sound(1, 0, false), None);
+    }
+
+    #[test]
+    fn parts_are_mixed_one_by_one_and_then_joined() {
+        assert_eq!(
+            sound(2, 2, false).as_deref(),
+            Some(
+                "[0:a:0][0:a:1]amix=inputs=2:normalize=0[a0];\
+                 [1:a:0][1:a:1]amix=inputs=2:normalize=0[a1];\
+                 [a0][a1]concat=n=2:v=0:a=1[a]"
+            )
+        );
     }
 
     /// Needs a recording, and FFmpeg fetched by `npm run ffmpeg`:
@@ -346,7 +404,7 @@ mod tests {
             &ffmpeg,
             &clip,
             &target,
-            Some((2.0, 8.0)),
+            &[(2.0, 5.0), (7.0, 10.0)],
             Sound::Clip { mixed: false },
             |fraction| reported.push(fraction),
         )
