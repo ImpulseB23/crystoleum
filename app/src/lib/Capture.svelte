@@ -283,6 +283,16 @@
         onchange={(e) => set("cursor", e.currentTarget.checked)}
       />
     </label>
+    <label class="row">
+      <span>Skip duplicate frames</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.skipStill}
+        disabled={recording}
+        onchange={(e) => set("skipStill", e.currentTarget.checked)}
+      />
+    </label>
   </section>
 
   <section>

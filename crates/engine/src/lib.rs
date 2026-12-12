@@ -88,6 +88,9 @@ pub struct CaptureOptions {
     /// Keep recording desktop sound to a hidden track while it's muted, so that it can be put
     /// back into a clip afterwards.
     pub keep_muted: bool,
+    /// Send the encoder no frame for a moment in which the picture hasn't changed. The frame
+    /// before it stays up for longer instead, which looks the same and costs nothing.
+    pub skip_still: bool,
     /// Where the session reports how loud its audio sources are.
     pub levels: Arc<AudioLevels>,
 }
@@ -122,6 +125,8 @@ pub struct RecordStats {
     pub repeated: u64,
     /// Ticks skipped because the pipeline fell behind real time.
     pub dropped: u64,
+    /// Ticks no frame was sent for because the screen hadn't changed.
+    pub still: u64,
 }
 
 /// Records the primary monitor to an MP4 until `stop` is set. Blocks the calling thread.

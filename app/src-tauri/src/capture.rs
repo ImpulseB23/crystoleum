@@ -945,6 +945,7 @@ impl Capture {
             target: found.target,
             codec,
             keep_muted: settings.keep_muted_hours > 0,
+            skip_still: settings.skip_still,
             ten_bit: settings.ten_bit,
             full_chroma: false,
             fps: video.fps,

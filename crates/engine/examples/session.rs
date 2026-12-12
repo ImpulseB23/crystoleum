@@ -59,6 +59,7 @@ fn main() {
         mic_muted: Default::default(),
         desktop_muted: desktop_muted.clone(),
         keep_muted: true,
+        skip_still: false,
         levels: Default::default(),
     };
     let buffer = std::env::temp_dir().join("crystoleum-example");

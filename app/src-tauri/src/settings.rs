@@ -49,6 +49,8 @@ pub struct Settings {
     /// One audio track per source instead of a single mixed track.
     pub separate_tracks: bool,
     pub output_dir: PathBuf,
+    /// Record no frame for a moment in which the picture hasn't changed.
+    pub skip_still: bool,
     /// Where instant replay keeps what it's holding. It's written to the whole time, so this
     /// decides which drive that lands on.
     pub buffer_dir: PathBuf,
@@ -431,6 +433,7 @@ impl Default for Settings {
             separate_tracks: false,
             output_dir: PathBuf::new(),
             buffer_dir: PathBuf::new(),
+            skip_still: false,
             game_rules: BTreeMap::new(),
             favourites: BTreeSet::new(),
             bookmarks: BTreeMap::new(),
@@ -618,6 +621,7 @@ impl Settings {
                 (
                     s.replay_enabled,
                     s.buffer_dir.clone(),
+                    s.skip_still,
                     (s.resolution, s.fps, s.bitrate_mbps),
                     s.source.clone(),
                     s.codec,

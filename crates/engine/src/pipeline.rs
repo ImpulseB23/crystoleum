@@ -147,6 +147,8 @@ pub struct Pipeline {
     encoder: Encoder,
     allocator: IMFVideoSampleAllocatorEx,
     config: EncoderConfig,
+    /// What's needed to leave out frames of a picture that hasn't changed, if that's wanted.
+    still: Option<Still>,
     // Declared last so it's dropped after everything that uses the device.
     _gpu: Gpu,
 }
@@ -274,6 +276,7 @@ impl Pipeline {
             encoder,
             allocator,
             config,
+            still: opts.skip_still.then(Still::default),
             _gpu: gpu,
         })
     }
@@ -322,9 +325,31 @@ impl Pipeline {
                         draining = true;
                         continue;
                     }
-                    let sample = self.next_frame(&mut clock, &mut stats)?;
-                    self.encoder.push(&sample)?;
-                    stats.frames += 1;
+                    // A tick can pass without a frame. The sound that has come in is passed on
+                    // meanwhile, since the encoder won't say anything until it's given one.
+                    let sample = loop {
+                        if stop.load(Ordering::Relaxed) {
+                            break None;
+                        }
+                        if let Some(sample) = self.next_frame(&mut clock, &mut stats)? {
+                            break Some(sample);
+                        }
+                        if let Some(f) = &formats {
+                            for packet in self.sound() {
+                                sink(f, packet)?;
+                            }
+                        }
+                    };
+                    match sample {
+                        Some(sample) => {
+                            self.encoder.push(&sample)?;
+                            stats.frames += 1;
+                        }
+                        None => {
+                            self.encoder.drain()?;
+                            draining = true;
+                        }
+                    }
                 }
                 Some(Event::HaveOutput) => {
                     if let Some(sample) = self.encoder.pull()? {
@@ -388,36 +413,64 @@ impl Pipeline {
         })
     }
 
-    /// Waits for the next tick and renders the newest screen image (or the previous one again if
-    /// nothing changed) into a fresh encoder surface.
-    fn next_frame(&mut self, clock: &mut Clock, stats: &mut RecordStats) -> Result<IMFSample> {
-        let sample = loop {
-            stats.dropped += clock.wait();
-            match self.capture.next_until(clock.due())? {
-                Some(frame) => {
-                    let s = frame.size;
-                    self.converter
-                        .load(&frame.texture, (s.Width as u32, s.Height as u32))?;
+    /// Waits for the next tick and renders the screen image that was up at it into a fresh
+    /// encoder surface, or the one before it again if nothing changed. Gives nothing back for a
+    /// tick that gets no frame.
+    fn next_frame(
+        &mut self,
+        clock: &mut Clock,
+        stats: &mut RecordStats,
+    ) -> Result<Option<IMFSample>> {
+        stats.dropped += clock.wait();
+        let (time, duration) = clock.timestamp();
+        match self.capture.next_until(clock.due())? {
+            Some(frame) => {
+                let s = frame.size;
+                self.converter
+                    .load(&frame.texture, (s.Width as u32, s.Height as u32))?;
+            }
+            // Nothing to repeat yet: keep waiting for the very first frame.
+            None if !self.converter.has_input() => return Ok(None),
+            None => {
+                if self
+                    .still
+                    .as_ref()
+                    .is_some_and(|still| time - still.sent < STILL_EVERY)
+                {
+                    stats.still += 1;
+                    return Ok(None);
                 }
-                // Nothing to repeat yet: keep waiting for the very first frame.
-                None if !self.converter.has_input() => continue,
-                None => stats.repeated += 1,
+                stats.repeated += 1;
             }
-            match unsafe { self.allocator.AllocateSample() } {
-                Ok(sample) => break sample,
-                // Every surface is still queued in the encoder; skip this tick.
-                Err(e) if e.code() == MF_E_SAMPLEALLOCATOR_EMPTY => stats.dropped += 1,
-                Err(e) => return Err(e),
+        }
+        let sample = match unsafe { self.allocator.AllocateSample() } {
+            Ok(sample) => sample,
+            // Every surface is still queued in the encoder; skip this tick.
+            Err(e) if e.code() == MF_E_SAMPLEALLOCATOR_EMPTY => {
+                stats.dropped += 1;
+                return Ok(None);
             }
+            Err(e) => return Err(e),
         };
         let (texture, subresource) = sample_texture(&sample)?;
         self.converter.render(&texture, subresource)?;
-        let (time, duration) = clock.timestamp();
         unsafe {
             sample.SetSampleTime(time)?;
             sample.SetSampleDuration(duration)?;
         }
-        Ok(sample)
+        if let Some(still) = &mut self.still {
+            // The encoder starts a clip-able frame every so many frames, which with frames
+            // left out is no longer every second. It's asked for one when a second has passed.
+            still.frames += 1;
+            if still.frames >= self.config.fps || still.keyed.is_none() {
+                (still.frames, still.keyed) = (0, Some(time));
+            } else if still.keyed.is_some_and(|keyed| time - keyed >= SECOND) {
+                self.encoder.force_keyframe()?;
+                (still.frames, still.keyed) = (0, Some(time));
+            }
+            still.sent = time;
+        }
+        Ok(Some(sample))
     }
 
     /// The encoder's output type carries SPS/PPS on some drivers; otherwise they're taken from
@@ -468,6 +521,22 @@ pub fn packet(sample: &IMFSample, track: Track) -> Result<Packet> {
             muted: false,
         })
     }
+}
+
+/// A second on the session clock, in 100 ns units.
+const SECOND: i64 = 10_000_000;
+/// How often a frame is sent of a picture that isn't changing, so that a clip saved in the
+/// middle of it ends no more than this short of the moment it was saved.
+const STILL_EVERY: i64 = SECOND / 4;
+
+/// Where leaving out frames of a still picture stands.
+#[derive(Default)]
+struct Still {
+    /// When the last frame was sent.
+    sent: i64,
+    /// When the last frame a clip can start on was sent, and how many frames ago.
+    keyed: Option<i64>,
+    frames: u32,
 }
 
 /// Fixed-rate frame clock. Timestamps come from the tick index so the output is constant frame

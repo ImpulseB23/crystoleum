@@ -1,9 +1,12 @@
-//! cargo run --release -p crystoleum-vklayer --example motion -- [seconds]
+//! cargo run --release -p crystoleum-vklayer --example motion -- [seconds] [stops]
 //!
 //! Covers the main screen with a white bar that crosses it at a steady 3600 pixels a second,
 //! drawn the way a game draws: a new frame every 2.5 to 3.3 ms (300 to 400 a second, never
 //! the same twice), each showing where the bar is at that moment. In a recording of it, how
 //! far the bar moved between two frames says how much time really lies between them.
+//!
+//! With `stops`, the bar stands still for two seconds after every two seconds of moving, and
+//! nothing is drawn meanwhile: a screen that stops changing and starts again without warning.
 
 use std::time::{Duration, Instant};
 
@@ -29,6 +32,7 @@ fn main() -> Result<()> {
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(10.0);
+    let stops = std::env::args().nth(2).is_some();
     unsafe {
         let _ = SetProcessDPIAware();
         let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
@@ -71,12 +75,26 @@ fn main() -> Result<()> {
         let mut next = started;
         let mut seed = 0x2545f491u32;
         let mut last = 0;
+        // How long the bar has been moving, which with stops is less than how long it's been.
+        let mut moved = 0.0;
+        let mut before = started;
         while started.elapsed().as_secs_f64() < seconds {
             let mut message = MSG::default();
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 DispatchMessageW(&message);
             }
-            let at = (started.elapsed().as_secs_f64() * SPEED) as i64;
+            let now = Instant::now();
+            let still = stops && started.elapsed().as_secs() % 4 >= 2;
+            if !still {
+                moved += (now - before).as_secs_f64();
+            }
+            before = now;
+            if still {
+                std::thread::sleep(Duration::from_millis(1));
+                next = Instant::now();
+                continue;
+            }
+            let at = (moved * SPEED) as i64;
             let left = (at % (width + BAR) as i64) as i32 - BAR;
             FillRect(dc, &rect(last), black);
             FillRect(dc, &rect(left), white);
