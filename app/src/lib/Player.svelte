@@ -222,12 +222,19 @@
   }
 
   function key(event: KeyboardEvent) {
-    // Buttons and sliders keep their own keys.
-    if ((event.target as Element).closest("button, input, dialog")) return;
+    const target = event.target as Element;
+    if (target.closest("dialog")) return;
+    // Escape leaves full screen, or the clip, wherever the focus is: a button that was just
+    // clicked keeps the focus, and has no use for the key itself.
     if (event.key === "Escape") {
       if (full) setFull(false);
       else player.clip = null;
-    } else if (event.key === "f" || event.key === "F") setFull(!full);
+      event.preventDefault();
+      return;
+    }
+    // Buttons and sliders keep their other keys.
+    if (target.closest("button, input")) return;
+    if (event.key === "f" || event.key === "F") setFull(!full);
     else if (event.key === "ArrowUp" && previous) player.clip = previous;
     else if (event.key === "ArrowDown" && next) player.clip = next;
     else if (still) return;
