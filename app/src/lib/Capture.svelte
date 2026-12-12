@@ -459,7 +459,8 @@
     padding-left: 1.25rem;
     font-size: var(--step--1);
   }
-  .device input[type="checkbox"] {
+  /* The ticks that pick devices. A switch in one of these rows keeps its own shape. */
+  .device input[type="checkbox"]:not([role="switch"]) {
     width: 1rem;
     height: 1rem;
     accent-color: var(--amber);

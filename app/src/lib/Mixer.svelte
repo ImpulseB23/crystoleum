@@ -313,7 +313,8 @@
     flex: none;
     display: grid;
     gap: 0.5rem;
-    max-height: 16rem;
+    /* Three tracks, the usual number, fit without scrolling where the window is tall enough. */
+    max-height: min(19.5rem, 42vh);
     overflow-y: auto;
     padding: 0.6rem 0.75rem;
     border: 1px solid var(--line);
