@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.8.0](https://github.com/ImpulseB23/crystoleum/compare/v0.7.0...v0.8.0) (2026-12-12)
+
+
+### Features
+
+* back-to-back replays join into one clip, montage colours adapt to the footage, clip grid fills the width ([d973ddd](https://github.com/ImpulseB23/crystoleum/commit/d973ddd2b0c84c22e082f1cb006d4e9708225e16))
+* higher automatic bitrate, montage copies at 1080p ([641c73e](https://github.com/ImpulseB23/crystoleum/commit/641c73e074028909e3668f34e6624035ca20b47d))
+* log file, with a button in settings to find it ([3d7b357](https://github.com/ImpulseB23/crystoleum/commit/3d7b357e5b61eb3347aa8513a76566aec3477830))
+* microphone compressor ([91a6956](https://github.com/ImpulseB23/crystoleum/commit/91a69565de8079e58fd40909f3bfe07693c5a7e3))
+* microphone echo cancellation ([6756ec5](https://github.com/ImpulseB23/crystoleum/commit/6756ec57e971c7a30c6dbb5cde6186e4357b14b7))
+* microphone noise suppression ([d4292fc](https://github.com/ImpulseB23/crystoleum/commit/d4292fc984cc15340ca8ef10419c5aca48dbe54d))
+* montage look blends high frame rates again, without sharpening ([8a14414](https://github.com/ImpulseB23/crystoleum/commit/8a14414acdf047cd1f8c36d0bc6258b5e608b38c))
+* montage look for shared clips, ffmpeg bundled ([813af0e](https://github.com/ImpulseB23/crystoleum/commit/813af0e8fcb51aa771da7b2361bdc104f6bfdddf))
+* montage look in the overlay, tracks can be left out when sharing ([519d30b](https://github.com/ImpulseB23/crystoleum/commit/519d30b705db0f305825750ef15b3e266622177e))
+* overlay pages, with a clip gallery and player ([04a1e78](https://github.com/ImpulseB23/crystoleum/commit/04a1e781b2bd32105d08cc3b2cbaa5e58d2e0815))
+* overlay slides in, keeps its keys from the game and leaves with it ([431ea3b](https://github.com/ImpulseB23/crystoleum/commit/431ea3bb4744d35dd68e0c5792d9fa5d4f8f724e))
+* replay buffer folder setting ([3e9de38](https://github.com/ImpulseB23/crystoleum/commit/3e9de3829bd1cdf03aa62277a1d6cd6c8166b79e))
+* separate audio track for every program ([5b6cbf2](https://github.com/ImpulseB23/crystoleum/commit/5b6cbf2bbb935fc1e62a7ff2d5af52e9c94b7ab5))
+* several cuts per clip, volume by dragging a track, parts of a track silenced, compressor switch per microphone track ([6cfaeed](https://github.com/ImpulseB23/crystoleum/commit/6cfaeed4efec57c5f3c2b0199f3c6d74405f89fd))
+* skip duplicate frames while the screen stands still ([c3fbf2a](https://github.com/ImpulseB23/crystoleum/commit/c3fbf2a471f2ebb7b2e8d157cf52d25f96e9cba1))
+* smoother montage blend ([3d402a2](https://github.com/ImpulseB23/crystoleum/commit/3d402a29a1b05b39057a1da72f490b5fd1b5c30d))
+* snip, a part of the screen straight to the clipboard ([f66c386](https://github.com/ImpulseB23/crystoleum/commit/f66c38601caa5a97be7ef1611bcfad208cba4dc5))
+* statistics drawn inside vulkan games ([4519f80](https://github.com/ImpulseB23/crystoleum/commit/4519f8001931884a6ea56d3156bfd1470979c76a))
+* statistics overlay with fps, gpu and capture numbers ([92a7486](https://github.com/ImpulseB23/crystoleum/commit/92a74868b80ec69616e3acb2c40e4b4da366364b))
+* stats only show in games ([4fad995](https://github.com/ImpulseB23/crystoleum/commit/4fad9958bb4169affb1d0206814fa0464e48cc47))
+* stream deck plugin ([360b7e2](https://github.com/ImpulseB23/crystoleum/commit/360b7e2d9672c74d2db9764d4dfae1f3907512d4))
+* video and audio pages in the overlay, mute a program before copying a clip ([f3d5763](https://github.com/ImpulseB23/crystoleum/commit/f3d576387c0e1ca2af375bea13ff33ef3dfe8f1b))
+* vulkan layer that draws shared pictures onto a game's frames ([b542894](https://github.com/ImpulseB23/crystoleum/commit/b5428948ed8df0480914a6279c28990eca7ff306))
+
+
+### Bug Fixes
+
+* escape leaves full screen after a button was clicked ([c81d55e](https://github.com/ImpulseB23/crystoleum/commit/c81d55ed504e10a065059cca5df6ce56e0ebf1eb))
+* microphone only on the left with an audio interface ([05a8fbe](https://github.com/ImpulseB23/crystoleum/commit/05a8fbe5ab8022eef69288bd2acb257de9796b60))
+* microphone switches drawn as dots, mixer cut off at three tracks ([d82e07f](https://github.com/ImpulseB23/crystoleum/commit/d82e07f713b0475901ec91785081be4f4ec112a4))
+* montage look without the double image, strength slider removed ([b8072cf](https://github.com/ImpulseB23/crystoleum/commit/b8072cfec5cfae67cf867d195cd8b53435e10fef))
+* overlay never takes focus, so games don't mute when it opens ([2167163](https://github.com/ImpulseB23/crystoleum/commit/21671633080fecca06aa9331c9eb3a4eb1209553))
+* overlay no longer kicks a game out of exclusive fullscreen ([8b178a5](https://github.com/ImpulseB23/crystoleum/commit/8b178a58ff3bc76340ed8615d8d04a2918f69f13))
+* select mode closes after copy, delete, join or compress ([6e6851e](https://github.com/ImpulseB23/crystoleum/commit/6e6851e37f311e71f85d186fa2073e12817cdedb))
+* share applies cuts, vulkan layer ships in the installer, confirm desktop mute ([3089d41](https://github.com/ImpulseB23/crystoleum/commit/3089d41ae26279470d38741d505f4c9757a30ae7))
+* shortcuts work in games that block registered hotkeys ([294ca80](https://github.com/ImpulseB23/crystoleum/commit/294ca80fd3a94a369bd3b159d3518a886d81b3d5))
+* snip copies the saved file too, like the copy button ([a807a81](https://github.com/ImpulseB23/crystoleum/commit/a807a81b599d3ce29b8c65c2459ccfc7b11adb02))
+* **streamdeck:** plugin died when the app wasn't running yet ([8d4d12f](https://github.com/ImpulseB23/crystoleum/commit/8d4d12fff137a14504d6f011adc3e9c9dca4454a))
+* trim, cut and join keep every audio track, shared copies mix them into one ([a8bb84c](https://github.com/ImpulseB23/crystoleum/commit/a8bb84c70acd0ea1c5508e221b19d03bfe86dffd))
+* uneven frame pacing on high refresh screens, clip lengths shown like players do ([aa4d086](https://github.com/ImpulseB23/crystoleum/commit/aa4d086930cdc6edda8197d280869d4537c0d3c8))
+
 ## [0.7.0](https://github.com/ImpulseB23/crystoleum/compare/v0.6.0...v0.7.0) (2026-12-09)
 
 
