@@ -10,6 +10,7 @@
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SaveIcon from "@lucide/svelte/icons/save";
+  import RemoveIcon from "@lucide/svelte/icons/eraser";
   import CutIcon from "@lucide/svelte/icons/scissors";
   import FrameBackIcon from "@lucide/svelte/icons/step-back";
   import FrameForwardIcon from "@lucide/svelte/icons/step-forward";
@@ -110,6 +111,10 @@
   let end = $state(0);
   /** Parts taken out, in seconds. They're skipped when playing and left out when saving. */
   let cuts = $state<[number, number][]>([]);
+  /** Where the clip has been split, in seconds. A split only divides: nothing is taken out by it. */
+  let splits = $state<number[]>([]);
+  /** Earlier states of the edit, newest last, for undoing. */
+  let past: string[] = [];
   let dragging = $state<"start" | "end" | "playhead" | null>(null);
   /** How far a trim being saved has got, as a fraction. */
   let saving = $state<number | null>(null);
@@ -131,6 +136,27 @@
     return left.filter(([a, b]) => b - a > 0.05);
   });
   const kept = $derived(keep.reduce((total, [a, b]) => total + b - a, 0));
+  /** Every place the kept stretch is divided: its ends, the splits and the edges of what's out. */
+  const edges = $derived(
+    [...new Set([start, end, ...splits, ...cuts.flat()])].filter((at) => at >= start && at <= end).sort((a, b) => a - b),
+  );
+  /** The part the playhead is in, unless that part has been taken out. */
+  const part = $derived.by((): [number, number] | null => {
+    if (!duration || cuts.some(([from, to]) => time >= from && time < to)) return null;
+    let from = start;
+    let to = end;
+    for (const edge of edges) {
+      if (edge <= time) from = edge;
+      else {
+        to = edge;
+        break;
+      }
+    }
+    return [from, to];
+  });
+  const canSplit = $derived(saving === null && edges.every((edge) => Math.abs(edge - time) > SHORTEST) && part !== null);
+  // Removing the only part there is would leave nothing to save.
+  const canRemove = $derived(saving === null && part !== null && kept - (part[1] - part[0]) > SHORTEST);
   const canSave = $derived((trimmed || cuts.length > 0) && keep.length > 0 && saving === null);
   const canShare = $derived(saving === null && duration > 0);
   const percent = (seconds: number) => `${duration ? (seconds / duration) * 100 : 0}%`;
@@ -141,6 +167,8 @@
     start = 0;
     end = 0;
     cuts = [];
+    splits = [];
+    past = [];
     note = null;
     zoom = 1;
     offset = { x: 0, y: 0 };
@@ -218,8 +246,10 @@
     // A handle is grabbed from a few pixels either side of it.
     const reach = (10 / track!.getBoundingClientRect().width) * duration;
     if (Math.abs(seconds - start) <= reach && Math.abs(seconds - start) <= Math.abs(seconds - end)) {
+      remember();
       dragging = "start";
     } else if (Math.abs(seconds - end) <= reach) {
+      remember();
       dragging = "end";
     } else {
       dragging = "playhead";
@@ -259,6 +289,9 @@
     else if (event.key === "ArrowUp" && previous) player.clip = previous;
     else if (event.key === "ArrowDown" && next) player.clip = next;
     else if (still) return;
+    else if (event.key === "z" && event.ctrlKey) undo();
+    else if (event.key === "s" || event.key === "S") split();
+    else if (event.key === "Delete" || event.key === "Backspace") removePart();
     else if (event.key === " ") toggle();
     else if (event.key === ",") step(-1);
     else if (event.key === ".") step(1);
@@ -268,11 +301,38 @@
     event.preventDefault();
   }
 
-  /** Takes the selection out. Nothing is written until the clip is saved. */
-  function cut() {
-    cuts.push([start, end]);
-    start = 0;
-    end = duration;
+  /** Keeps the edit as it is now, to come back to. */
+  function remember() {
+    past.push(JSON.stringify({ start, end, cuts, splits }));
+  }
+
+  function undo() {
+    const last = past.pop();
+    if (!last) return;
+    ({ start, end, cuts, splits } = JSON.parse(last));
+  }
+
+  /** Divides the clip at the playhead. */
+  function split() {
+    if (!canSplit) return;
+    remember();
+    splits.push(time);
+  }
+
+  /** Takes out the part the playhead is in. Nothing is written until the clip is saved. */
+  function removePart() {
+    if (!canRemove || !part) return;
+    remember();
+    const [from, to] = part;
+    cuts.push([from, to]);
+    // The splits that marked it off have done their job.
+    splits = splits.filter((at) => at < from || at > to);
+    time = to < end ? to : from;
+  }
+
+  function restore(index: number) {
+    remember();
+    cuts.splice(index, 1);
   }
 
   /** Saves what's kept as a new clip. */
@@ -285,6 +345,8 @@
       await editClip(clip.path, keep);
       library.version++;
       cuts = [];
+      splits = [];
+      past = [];
       start = 0;
       end = duration;
       note = { text: `Saved ${clock(length)} as a new clip`, failed: false };
@@ -323,7 +385,10 @@
 
   function trackMenu(event: MouseEvent) {
     openMenu(event, [
-      { label: "Cut", icon: CutIcon, disabled: !trimmed || saving !== null, action: cut },
+      { label: "Split", icon: CutIcon, hint: "S", disabled: !canSplit, action: split },
+      { label: "Remove", icon: RemoveIcon, hint: "Del", disabled: !canRemove, action: removePart },
+      { label: "Undo", icon: RestoreIcon, hint: "Ctrl+Z", disabled: !past.length, action: undo },
+      "separator",
       { label: "Save", icon: SaveIcon, disabled: !canSave, action: save },
     ]);
   }
@@ -472,10 +537,16 @@
         aria-label="Bring back {clock(from)} to {clock(to)}"
         {@attach hint("Bring back")}
         onpointerdown={(event) => event.stopPropagation()}
-        onclick={() => cuts.splice(index, 1)}
+        onclick={() => restore(index)}
         oncontextmenu={(event) =>
-          openMenu(event, [{ label: "Bring back", icon: RestoreIcon, action: () => cuts.splice(index, 1) }])}
+          openMenu(event, [{ label: "Bring back", icon: RestoreIcon, action: () => restore(index) }])}
       ></button>
+    {/each}
+    {#if part && edges.length > 2}
+      <div class="part" style:left={percent(part[0])} style:width={percent(part[1] - part[0])}></div>
+    {/if}
+    {#each splits as at}
+      <span class="split" style:left={percent(at)}></span>
     {/each}
     {#each clip.marks as mark}
       <span class="mark" style:left={percent(mark)} {@attach hint(`Bookmark at ${clock(mark)}`)}></span>
@@ -500,13 +571,13 @@
     <button class="icon play" aria-label={paused ? "Play" : "Pause"} {@attach hint(paused ? "Play" : "Pause")} onclick={toggle}>
       {#if paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
     </button>
-    <button class="icon" aria-label="Previous frame" {@attach hint("Previous frame")} onclick={() => step(-1)}>
+    <button class="icon step" aria-label="Previous frame" {@attach hint("Previous frame")} onclick={() => step(-1)}>
       <FrameBackIcon size={16} />
     </button>
-    <button class="icon" aria-label="Next frame" {@attach hint("Next frame")} onclick={() => step(1)}>
+    <button class="icon step" aria-label="Next frame" {@attach hint("Next frame")} onclick={() => step(1)}>
       <FrameForwardIcon size={16} />
     </button>
-    <span class="time numeric">{clock(time)} / {clock(duration)}</span>
+    <span class="time numeric">{clock(time)}<span class="total"> / {clock(duration)}</span></span>
     <div class="sound" onwheel={turn}>
       <button class="icon" aria-label={muted ? "Unmute" : "Mute"} {@attach hint(muted ? "Unmute" : "Mute")} onclick={() => (muted = !muted)}>
         {#if muted || volume === 0}<MutedIcon size={17} />{:else}<VolumeIcon size={17} />{/if}
@@ -540,24 +611,19 @@
         <progress value={saving} max="1"></progress>
       {:else if note}
         {note.text}
-      {:else if trimmed}
-        <span class="numeric">Selection {clock(end - start)}</span>
-      {:else if cuts.length}
+      {:else if trimmed || cuts.length}
         <span class="numeric">{clock(kept)} left</span>
       {/if}
     </span>
 
-    <button
-      class="action"
-      disabled={!trimmed || saving !== null}
-      aria-label="Cut"
-      {@attach hint("Take the selection out")}
-      onclick={cut}
-    >
-      <CutIcon size={16} /><span class="label">Cut</span>
+    <button class="action" disabled={!canSplit} aria-label="Split" {@attach hint("Split at the playhead (S)")} onclick={split}>
+      <CutIcon size={16} /><span class="label">Split</span>
+    </button>
+    <button class="action" disabled={!canRemove} aria-label="Remove" {@attach hint("Remove this part (Delete)")} onclick={removePart}>
+      <RemoveIcon size={16} /><span class="label">Remove</span>
     </button>
     <button
-      class="action"
+      class="action named"
       disabled={!canSave}
       aria-label="Save"
       {@attach hint("Save as a new clip")}
@@ -565,7 +631,7 @@
     >
       <SaveIcon size={16} /><span class="label">Save</span>
     </button>
-    <button class="action primary" disabled={!canShare} aria-label="Share" onclick={share}>
+    <button class="action named primary" disabled={!canShare} aria-label="Share" {@attach hint("Share")} onclick={share}>
       <ShareIcon size={16} /><span class="label">Share</span>
     </button>
   </div>
@@ -775,6 +841,23 @@
     background: var(--amber);
     cursor: ew-resize;
   }
+  /* The part the playhead is in, once the clip has more than one. */
+  .part {
+    position: absolute;
+    top: 0.5rem;
+    bottom: 0.5rem;
+    background: color-mix(in srgb, var(--amber) 26%, transparent);
+    pointer-events: none;
+  }
+  .split {
+    position: absolute;
+    top: 0.3rem;
+    bottom: 0.3rem;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--amber);
+    pointer-events: none;
+  }
   .mark {
     position: absolute;
     top: 0;
@@ -859,9 +942,26 @@
       width: 7rem;
     }
   }
-  @container (max-width: 520px) {
+  /* Save and Share give up their names first: their icons are the familiar ones, and what's
+     left of the clip has to stay readable beside them. */
+  @container (max-width: 900px) {
+    .action.named .label {
+      display: none;
+    }
+  }
+  @container (max-width: 700px) {
     .action .label {
       display: none;
+    }
+  }
+  /* The narrowest the window goes: stepping by frames is still on the comma and full stop keys. */
+  @container (max-width: 540px) {
+    .step,
+    .total {
+      display: none;
+    }
+    .action {
+      padding-inline: 0.45rem;
     }
   }
   .time {
