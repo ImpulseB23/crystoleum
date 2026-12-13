@@ -1,6 +1,8 @@
 <script lang="ts">
   import { hint } from "./hints.svelte";
   import JoinIcon from "@lucide/svelte/icons/combine";
+  import AllIcon from "@lucide/svelte/icons/list-checks";
+  import MoreIcon from "@lucide/svelte/icons/ellipsis";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import SearchIcon from "@lucide/svelte/icons/search";
   import CompressIcon from "@lucide/svelte/icons/shrink";
@@ -16,6 +18,7 @@
   import Player from "./Player.svelte";
   import CompressDialog from "./CompressDialog.svelte";
   import ExportDialog from "./ExportDialog.svelte";
+  import { menu, openMenuAt, type MenuEntry } from "./menu.svelte";
   import ExportIcon from "@lucide/svelte/icons/folder-output";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
@@ -48,6 +51,29 @@
   const videos = $derived(clips.filter((clip) => selected.has(clip.path) && clip.kind !== "screenshot"));
 
   let joining = $state(false);
+
+  let barWidth = $state(0);
+  /** How much of the toolbar fits: every button with its name, icons alone, or only the menu. */
+  const room = $derived(barWidth >= 580 ? "wide" : barWidth >= 430 ? "icons" : "tight");
+
+  function toggleAll() {
+    if (all) selected.clear();
+    else for (const clip of shown) selected.add(clip.path);
+  }
+
+  /** What's done less often with the ticked clips, and whatever the toolbar has no room for. */
+  function more(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: MenuEntry[] = [];
+    if (room === "tight") {
+      items.push({ label: "Copy", icon: CopyIcon, action: copySelected });
+      if (videos.length) items.push({ label: "Export", icon: ExportIcon, action: () => (exporting.clips = videos) });
+    }
+    if (videos.length) items.push({ label: "Compress", icon: CompressIcon, action: () => (compress.clips = videos) });
+    if (videos.length > 1) items.push({ label: "Join", icon: JoinIcon, disabled: joining, action: joinSelected });
+    if (room === "tight") items.push("separator", { label: "Delete", icon: DeleteIcon, action: deleteSelected });
+    openMenuAt(box.left, box.bottom + 4, items);
+  }
 
   /** Joins the ticked clips into one, oldest first. */
   async function joinSelected() {
@@ -131,6 +157,8 @@
     shared: ofGame.filter((c) => c.kind === "shared"),
   });
   const shown = $derived(sets[filter]);
+  const all = $derived(shown.length > 0 && shown.every((clip) => selected.has(clip.path)));
+  const allLabel = $derived(all ? "Select none" : "Select all");
   const groups = $derived.by(() => {
     const byDay = new Map<string, Clip[]>();
     for (const clip of shown) {
@@ -153,6 +181,8 @@
 
 <svelte:window
   onkeydown={(event) => {
+    // A key pressed in a menu or a dialog is that one's to handle.
+    if (menu.at || (event.target as Element).closest("dialog")) return;
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
     if (event.key === "Delete" && selected.size && !player.clip && !typing) deleteSelected();
     if (event.key === "Escape" && picking.on && !player.clip) stopPicking();
@@ -181,31 +211,25 @@
 {:else}
   <header data-one-line>
     {#if picking.on}
-      <div class="chosen" role="toolbar" aria-label="Selected clips">
-        <span class="numeric">{selected.size} selected</span>
-        <button
-          onclick={() => {
-            if (shown.every((clip) => selected.has(clip.path))) selected.clear();
-            else for (const clip of shown) selected.add(clip.path);
-          }}
-        >
-          {shown.length && shown.every((clip) => selected.has(clip.path)) ? "Select none" : "Select all"}
+      <div class="chosen" class:brief={room !== "wide"} role="toolbar" aria-label="Selected clips" bind:clientWidth={barWidth}>
+        <span class="numeric">{selected.size}{room === "wide" ? " selected" : ""}</span>
+        <button aria-label={allLabel} {@attach hint(room === "wide" ? undefined : allLabel)} onclick={toggleAll}>
+          {#if room === "wide"}{allLabel}{:else}<AllIcon size={15} />{/if}
         </button>
-        <button {@attach hint("Copy")} disabled={!selected.size} onclick={copySelected}><CopyIcon size={15} /><span>Copy</span></button>
-        {#if videos.length}
-          <button {@attach hint("Export")} onclick={() => (exporting.clips = videos)}>
-            <ExportIcon size={15} /><span>Export</span>
-          </button>
-          <button {@attach hint("Compress")} onclick={() => (compress.clips = videos)}>
-            <CompressIcon size={15} /><span>Compress</span>
+        {#if room !== "tight"}
+          <button {@attach hint("Copy")} disabled={!selected.size} onclick={copySelected}><CopyIcon size={15} /><span>Copy</span></button>
+          {#if videos.length}
+            <button {@attach hint("Export")} onclick={() => (exporting.clips = videos)}>
+              <ExportIcon size={15} /><span>Export</span>
+            </button>
+          {/if}
+          <button {@attach hint("Delete")} disabled={!selected.size} onclick={deleteSelected}>
+            <DeleteIcon size={15} /><span>Delete</span>
           </button>
         {/if}
-        {#if videos.length > 1}
-          <button {@attach hint("Join")} disabled={joining} onclick={joinSelected}><JoinIcon size={15} /><span>Join</span></button>
+        {#if videos.length || room === "tight"}
+          <button aria-label="More" {@attach hint("More")} aria-haspopup="menu" disabled={!selected.size} onclick={more}><MoreIcon size={15} /></button>
         {/if}
-        <button {@attach hint("Delete")} disabled={!selected.size} onclick={deleteSelected}>
-          <DeleteIcon size={15} /><span>Delete</span>
-        </button>
         <button class="done" onclick={stopPicking}>Done</button>
       </div>
     {:else}
@@ -337,8 +361,10 @@
     align-items: center;
     gap: 0.4rem;
   }
+  .chosen.brief button span {
+    display: none;
+  }
   @container (max-width: 36rem) {
-    .chosen button span,
     .select span {
       display: none;
     }
