@@ -1,13 +1,13 @@
 <script lang="ts">
   import ClipActions from "./ClipActions.svelte";
+  import { clipMenu } from "./clipMenu";
+  import { openMenu } from "./menu.svelte";
   import { clock, dragClip, fileSize, type Clip } from "./api";
   import { durations, kindOf, loadDuration, picking, player, selected, togglePicked, whenVisible } from "./clipStore.svelte";
 
   let { clips }: { clips: Clip[] } = $props();
 
   type Column = "name" | "game" | "date" | "kind" | "length" | "size";
-  /** The clip whose menu a right-click opened. */
-  let menu = $state<string | null>(null);
   let sort = $state<{ column: Column; descending: boolean }>({ column: "date", descending: true });
 
   const hasGames = $derived(clips.some((c) => c.game));
@@ -93,10 +93,7 @@
       <tr
         class:picked={selected.has(clip.path)}
         use:lazyLength={clip}
-        oncontextmenu={(event) => {
-          event.preventDefault();
-          menu = clip.path;
-        }}
+        oncontextmenu={(event) => openMenu(event, clipMenu(clip))}
       >
         <td class="name">
           <button
@@ -122,7 +119,7 @@
         <td class="numeric right">{durations[clip.path] === undefined ? "" : clock(durations[clip.path])}</td>
         <td class="numeric right">{fileSize(clip.bytes)}</td>
         <td class="tools">
-          <ClipActions {clip} bind:open={() => menu === clip.path, (open) => (menu = open ? clip.path : null)} />
+          <ClipActions {clip} />
         </td>
       </tr>
     {/each}

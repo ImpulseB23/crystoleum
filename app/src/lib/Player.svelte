@@ -14,6 +14,7 @@
   import FrameForwardIcon from "@lucide/svelte/icons/step-forward";
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import DeleteIcon from "@lucide/svelte/icons/trash";
+  import RestoreIcon from "@lucide/svelte/icons/undo-2";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
   import MixerIcon from "@lucide/svelte/icons/sliders-horizontal";
@@ -32,6 +33,7 @@
   import { smooth } from "./smooth";
   import Mixer from "./Mixer.svelte";
   import { kindOf, library, openShare, player } from "./clipStore.svelte";
+  import { menu, openMenu, type MenuEntry } from "./menu.svelte";
 
   interface Props {
     clip: Clip;
@@ -78,14 +80,30 @@
   let duration = $state(0);
   let time = $state(0);
   let paused = $state(true);
-  let volume = $state(1);
+  const lastVolume = Number(localStorage.getItem("volume") ?? 1);
+  let volume = $state(lastVolume >= 0 && lastVolume <= 1 ? lastVolume : 1);
   let muted = $state(false);
+  /** The level shows over the picture for a moment after the wheel changes it. */
+  let levelShown = $state(false);
+  let levelTimer: ReturnType<typeof setTimeout> | undefined;
   let mixerOpen = $state(false);
   /** The sound tracks are playing through the mixer, so the video's own sound stays off. */
   let mixing = $state(false);
   $effect(() => {
     if (video) video.volume = volume;
   });
+  $effect(() => localStorage.setItem("volume", String(volume)));
+  $effect(() => () => clearTimeout(levelTimer));
+
+  function turn(event: WheelEvent) {
+    event.preventDefault();
+    const next = volume + (event.deltaY < 0 ? 0.05 : -0.05);
+    volume = Math.min(1, Math.max(0, Math.round(next * 100) / 100));
+    muted = false;
+    levelShown = true;
+    clearTimeout(levelTimer);
+    levelTimer = setTimeout(() => (levelShown = false), 900);
+  }
   // The part to keep. It's the whole clip until a handle is moved.
   let start = $state(0);
   let end = $state(0);
@@ -112,6 +130,8 @@
     return left.filter(([a, b]) => b - a > 0.05);
   });
   const kept = $derived(keep.reduce((total, [a, b]) => total + b - a, 0));
+  const canSave = $derived((trimmed || cuts.length > 0) && keep.length > 0 && saving === null);
+  const canShare = $derived(saving === null && duration > 0);
   const percent = (seconds: number) => `${duration ? (seconds / duration) * 100 : 0}%`;
 
   // A different clip starts from scratch.
@@ -223,7 +243,7 @@
 
   function key(event: KeyboardEvent) {
     const target = event.target as Element;
-    if (target.closest("dialog")) return;
+    if (menu.at || target.closest("dialog")) return;
     // Escape leaves full screen, or the clip, wherever the focus is: a button that was just
     // clicked keeps the focus, and has no use for the key itself.
     if (event.key === "Escape") {
@@ -274,6 +294,39 @@
     }
   }
 
+  function share() {
+    openShare(clip, trimmed || cuts.length ? keep : null);
+  }
+
+  function screenMenu(event: MouseEvent) {
+    const items: MenuEntry[] = [];
+    if (!still) {
+      items.push({ label: paused ? "Play" : "Pause", icon: paused ? PlayIcon : PauseIcon, hint: "Space", action: toggle });
+    }
+    items.push({
+      label: full ? "Exit full screen" : "Full screen",
+      icon: full ? WindowedIcon : FullIcon,
+      hint: "F",
+      action: () => setFull(!full),
+    });
+    if (!still) items.push({ label: "Audio tracks", icon: MixerIcon, action: () => (mixerOpen = !mixerOpen) });
+    items.push("separator", { label: "Copy", icon: CopyIcon, action: copy });
+    if (!still) items.push({ label: "Share", icon: ShareIcon, disabled: !canShare, action: share });
+    items.push(
+      { label: "Show in folder", icon: FolderIcon, action: () => revealClip(clip.path) },
+      "separator",
+      { label: "Delete", icon: DeleteIcon, action: remove },
+    );
+    openMenu(event, items);
+  }
+
+  function trackMenu(event: MouseEvent) {
+    openMenu(event, [
+      { label: "Cut", icon: CutIcon, disabled: !trimmed || saving !== null, action: cut },
+      { label: "Save", icon: SaveIcon, disabled: !canSave, action: save },
+    ]);
+  }
+
   async function copy() {
     try {
       await copyClip(clip.path);
@@ -298,7 +351,13 @@
 <svelte:window onkeydown={key} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="player" class:full class:idle={full && idle && !paused} onpointermove={wake} onkeydown={wake}>
+<div
+  class="player"
+  class:full
+  class:idle={full && idle && !paused && !mixerOpen && !menu.at}
+  onpointermove={wake}
+  onkeydown={wake}
+>
   <header>
     <button class="icon" aria-label="Back to clips" title="Back to clips" onclick={() => (player.clip = null)}>
       <BackIcon size={18} />
@@ -332,6 +391,7 @@
       aria-label={clip.name}
       onwheel={magnify}
       ondblclick={() => setFull(!full)}
+      oncontextmenu={screenMenu}
       onpointerdown={(event) => {
         if (zoom === 1) return;
         (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -349,13 +409,15 @@
         style:scale={zoom}
       />
     </div>
-    <div class="bar">
-      <span class="time numeric">{Math.round(zoom * 100)}%</span>
-      <span class="note" class:failed={note?.failed} role="status">{note?.text ?? ""}</span>
-      <button class="action primary" onclick={copy}><CopyIcon size={16} />Copy</button>
+    <div class="controls">
+      <div class="bar">
+        <span class="time numeric">{Math.round(zoom * 100)}%</span>
+        <span class="note" class:failed={note?.failed} role="status">{note?.text ?? ""}</span>
+        <button class="action primary" onclick={copy}><CopyIcon size={16} />Copy</button>
+      </div>
     </div>
   {:else}
-  <div class="screen">
+  <div class="screen" onwheel={turn} oncontextmenu={screenMenu}>
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
     bind:this={video}
@@ -371,8 +433,14 @@
     preload="auto"
   ></video>
   <canvas bind:this={picture} hidden></canvas>
+  {#if levelShown}
+    <div class="level numeric" aria-hidden="true">
+      {#if volume === 0}<MutedIcon size={16} />{:else}<VolumeIcon size={16} />{/if}{Math.round(volume * 100)}%
+    </div>
+  {/if}
   </div>
 
+  <div class="controls">
   <div
     class="track"
     class:dragging
@@ -388,6 +456,7 @@
     onpointermove={move}
     onpointerup={() => (dragging = null)}
     onpointercancel={() => (dragging = null)}
+    oncontextmenu={trackMenu}
   >
     <div class="rail"></div>
     <div class="kept" style:left={percent(start)} style:width={percent(end - start)}>
@@ -403,6 +472,8 @@
         title="Bring back"
         onpointerdown={(event) => event.stopPropagation()}
         onclick={() => cuts.splice(index, 1)}
+        oncontextmenu={(event) =>
+          openMenu(event, [{ label: "Bring back", icon: RestoreIcon, action: () => cuts.splice(index, 1) }])}
       ></button>
     {/each}
     {#each clip.marks as mark}
@@ -435,10 +506,24 @@
       <FrameForwardIcon size={16} />
     </button>
     <span class="time numeric">{clock(time)} / {clock(duration)}</span>
-    <button class="icon" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
-      {#if muted || volume === 0}<MutedIcon size={17} />{:else}<VolumeIcon size={17} />{/if}
-    </button>
-    <input class="volume" type="range" min="0" max="1" step="0.05" aria-label="Volume" bind:value={volume} />
+    <div class="sound" onwheel={turn}>
+      <button class="icon" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
+        {#if muted || volume === 0}<MutedIcon size={17} />{:else}<VolumeIcon size={17} />{/if}
+      </button>
+      <span class="slide">
+        <input
+          class="volume"
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          aria-label="Volume"
+          aria-valuetext="{Math.round(volume * 100)}%"
+          bind:value={volume}
+          oninput={() => (muted = false)}
+        />
+      </span>
+    </div>
     <button
       class="icon"
       aria-label="Audio tracks"
@@ -472,21 +557,17 @@
     </button>
     <button
       class="action"
-      disabled={(!trimmed && !cuts.length) || !keep.length || saving !== null}
+      disabled={!canSave}
       aria-label="Save"
       title="Save as a new clip"
       onclick={save}
     >
       <SaveIcon size={16} /><span class="label">Save</span>
     </button>
-    <button
-      class="action primary"
-      disabled={saving !== null || !duration}
-      aria-label="Share"
-      onclick={() => openShare(clip, trimmed || cuts.length ? keep : null)}
-    >
+    <button class="action primary" disabled={!canShare} aria-label="Share" onclick={share}>
       <ShareIcon size={16} /><span class="label">Share</span>
     </button>
+  </div>
   </div>
   {/if}
 </div>
@@ -514,8 +595,7 @@
     border-radius: 0;
   }
   .player.full header,
-  .player.full .track,
-  .player.full .bar {
+  .player.full .controls {
     position: absolute;
     z-index: 2;
     transition: opacity 200ms;
@@ -525,35 +605,35 @@
     padding: 0.9rem 1.25rem 2rem;
     background: linear-gradient(rgb(0 0 0 / 0.7), transparent);
   }
-  .player.full .track {
-    inset: auto 1.25rem 3.75rem;
+  /* Everything that edits the clip stays within reach, laid over the bottom of the picture. */
+  .controls {
+    display: contents;
   }
-  .player.full .bar {
+  .player.full .controls {
     inset: auto 0 0;
-    padding: 0.75rem 1.25rem 0.9rem;
-  }
-  .player.full::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 0;
-    z-index: 1;
-    height: 9rem;
-    background: linear-gradient(transparent, rgb(0 0 0 / 0.75));
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 3rem 1.25rem 0.9rem;
+    background: linear-gradient(transparent, rgb(0 0 0 / 0.8) 3rem);
     pointer-events: none;
-    transition: opacity 200ms;
   }
-  .player.full .action {
-    display: none;
+  .player.full .controls > :global(*) {
+    pointer-events: auto;
+  }
+  .player.full :global(.lanes) {
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
   }
   .player.idle,
   .player.idle video {
     cursor: none;
   }
   .player.idle header,
-  .player.idle .track,
-  .player.idle .bar,
-  .player.idle::after {
+  .player.idle .controls {
     opacity: 0;
+  }
+  .player.idle header,
+  .player.idle .controls > :global(*) {
     pointer-events: none;
   }
   .icon:disabled {
@@ -630,6 +710,21 @@
   }
   .screen canvas {
     background: #000;
+    pointer-events: none;
+  }
+  .level {
+    position: absolute;
+    top: 1rem;
+    left: 50%;
+    z-index: 1;
+    translate: -50% 0;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 8px;
+    background: rgb(23 19 28 / 0.85);
+    font-size: var(--step--1);
     pointer-events: none;
   }
   .still {
@@ -721,20 +816,52 @@
     gap: 0.6rem;
     container-type: inline-size;
   }
-  /* A narrow player keeps every control on one line: the volume slider goes, then the labels. */
+  .sound {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex: none;
+  }
+  .slide {
+    display: flex;
+  }
+  /* A narrow player keeps every control on one line: the slider comes up over the button. */
   @container (max-width: 640px) {
+    .slide {
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 50%;
+      translate: -50% 0;
+      padding: 0.55rem 0.7rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--raised);
+      box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 120ms;
+    }
+    /* Bridges the gap, so that the pointer can travel from the button to the slider. */
+    .slide::after {
+      content: "";
+      position: absolute;
+      inset: 100% 0 auto;
+      height: 8px;
+    }
+    .sound:hover .slide,
+    .sound:has(:focus-visible) .slide {
+      opacity: 1;
+      pointer-events: auto;
+    }
     .volume {
-      display: none;
+      width: 7rem;
     }
   }
   @container (max-width: 520px) {
     .action .label {
       display: none;
     }
-  }
-  /* In full screen only the picture and the transport show. */
-  .player.full :global(.lanes) {
-    display: none;
   }
   .time {
     flex: none;

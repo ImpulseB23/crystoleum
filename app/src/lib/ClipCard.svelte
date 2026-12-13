@@ -2,6 +2,8 @@
   import SelectedIcon from "@lucide/svelte/icons/check";
   import StarIcon from "@lucide/svelte/icons/star";
   import ClipActions from "./ClipActions.svelte";
+  import { clipMenu } from "./clipMenu";
+  import { openMenu } from "./menu.svelte";
   import GameIcon from "./GameIcon.svelte";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
   import { clipThumbnail, clipUrl, clock, deleteClip, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
@@ -37,7 +39,6 @@
   });
 
   const picked = $derived(selected.has(clip.path));
-  let menu = $state(false);
 
   async function remove(event: KeyboardEvent) {
     if (event.key !== "Delete" || selected.size) return;
@@ -92,10 +93,7 @@
   onclick={(event) => {
     if (picking.on && !(event.target as HTMLElement).closest(".tools, .marks button")) togglePicked(clip.path);
   }}
-  oncontextmenu={(event) => {
-    event.preventDefault();
-    menu = true;
-  }}
+  oncontextmenu={(event) => openMenu(event, clipMenu(clip))}
   onkeydown={remove}
 >
   <button
@@ -145,7 +143,7 @@
     {/if}
     <span class="size numeric">{fileSize(clip.bytes)}</span>
   </div>
-  <div class="tools"><ClipActions {clip} overlay={!row} bind:open={menu} /></div>
+  <div class="tools"><ClipActions {clip} overlay={!row} /></div>
   <div class="marks">
     <button class="mark" class:on={clip.favourite} aria-pressed={clip.favourite} aria-label="Favourite" title="Favourite" onclick={star}>
       <StarIcon size={15} fill={clip.favourite ? "currentColor" : "none"} />
@@ -253,8 +251,7 @@
     opacity: 0;
   }
   article:hover .tools,
-  .tools:focus-within,
-  .tools:has(:global([aria-expanded="true"])) {
+  .tools:focus-within {
     opacity: 1;
   }
 
