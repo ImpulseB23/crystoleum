@@ -16,8 +16,8 @@ use windows::core::Result;
 
 use crate::Runtime;
 use crate::audio::{
-    AAC_FRAMES, AacEncoder, AudioInput, AudioLevels, AudioSource, BLOCK, Input, POLL, Playing,
-    aligned_frame, audio_programs, time_at,
+    AAC_FRAMES, AacEncoder, AudioInput, AudioLevels, AudioSource, BLOCK, Input, Playing, Sessions,
+    aligned_frame, time_at,
 };
 use crate::pipeline::{Epoch, Packet, Track};
 use crate::source;
@@ -30,6 +30,8 @@ const FORGOTTEN: i64 = 21 * 60 * 10_000_000;
 /// How often to look for programs that have started playing sound. A program's own track
 /// misses what it plays until it's found, so this is short.
 const LOOK: Duration = Duration::from_millis(100);
+/// How long a recorder waits on a program that plays nothing before it looks up again.
+const QUIET: Duration = Duration::from_millis(100);
 /// Samples quieter than this (about -60 dB) count as silence.
 const AUDIBLE: u16 = 32;
 /// Blocks still sent after the last audible one, so a fading sound isn't cut off.
@@ -214,7 +216,8 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn start(program: Program, input: AudioInput, session: &Session) -> Self {
+    /// `found` marks a program picked up because it played sound, not one that was asked for.
+    fn start(program: Program, input: AudioInput, found: bool, session: &Session) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let exe = program.exe.clone();
         let worker = thread::Builder::new()
@@ -223,7 +226,7 @@ impl Recorder {
                 let (stop, session) = (stop.clone(), session.clone());
                 move || {
                     let exe = program.exe.clone();
-                    if let Err(e) = record(program, input, &session, &stop) {
+                    if let Err(e) = record(program, input, found, &session, &stop) {
                         log::warn!("{exe} has no track: {}", e.message());
                     }
                 }
@@ -263,18 +266,27 @@ fn watch(wanted: &Wanted, session: &Session, stop: &AtomicBool) {
                 .iter()
                 .any(|r| r.exe.eq_ignore_ascii_case(&program.exe))
         {
-            recorders.push(Recorder::start(program, input.clone(), session));
+            recorders.push(Recorder::start(program, input.clone(), false, session));
         }
     }
 
+    let mut sessions = Sessions::new().ok();
     let mut known = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         thread::sleep(LOOK);
+        // A program that quit has ended its recorder. It's found again once it's back.
+        let (ended, running): (Vec<_>, Vec<_>) = recorders
+            .into_iter()
+            .partition(|recorder| recorder.worker.is_finished());
+        recorders = running;
+        let changed = !ended.is_empty();
+        ended.into_iter().for_each(Recorder::finish);
+
         // Only a change in what plays is worth a look at every process. With programs that
         // mustn't be recorded it's always worth it: another one may have started them.
         if let Some((except, volume)) = &wanted.all_but
-            && let Ok(programs) = audio_programs()
-            && (programs != known || !except.is_empty())
+            && let Some(Ok(programs)) = sessions.as_mut().map(Sessions::programs)
+            && (changed || programs != known || !except.is_empty())
         {
             known.clone_from(&programs);
             let playing = Playing::now(programs, except);
@@ -300,7 +312,7 @@ fn watch(wanted: &Wanted, session: &Session, stop: &AtomicBool) {
                     volume: *volume,
                     voice: Default::default(),
                 };
-                recorders.push(Recorder::start(Program { exe, pid }, input, session));
+                recorders.push(Recorder::start(Program { exe, pid }, input, true, session));
             }
         }
     }
@@ -321,6 +333,7 @@ fn audible(pcm: &[u8]) -> bool {
 fn record(
     mut program: Program,
     input: AudioInput,
+    found: bool,
     session: &Session,
     stop: &AtomicBool,
 ) -> Result<()> {
@@ -338,9 +351,10 @@ fn record(
     let mut gone = false;
 
     while !stop.load(Ordering::Relaxed) && !gone {
-        thread::sleep(POLL);
+        input.wait(QUIET);
         let muted = session.desktop_muted.load(Ordering::Relaxed);
         input.poll(session.epoch, muted && !session.keep_muted, &levels);
+        gone = found && input.pid.is_none();
         program.pid = input.pid.unwrap_or(program.pid);
 
         let ready = input.pcm.len() / block;

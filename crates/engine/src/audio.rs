@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -6,17 +7,17 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_FAIL, HANDLE};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
-    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, DEVICE_STATE_ACTIVE,
-    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    ActivateAudioInterfaceAsync, DEVICE_STATE_ACTIVE, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
     VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture, eConsole,
     eRender,
 };
@@ -31,8 +32,9 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::{Error, HRESULT, HSTRING, Interface, Ref, Result, implement};
+use windows::core::{Error, HRESULT, HSTRING, Interface, Owned, Ref, Result, implement};
 
 use crate::Runtime;
 use crate::encoder;
@@ -103,40 +105,87 @@ impl From<AudioSource> for AudioInput {
     }
 }
 
+/// How often the list of sound devices is read again.
+const DEVICES: Duration = Duration::from_secs(2);
+
+/// Asks which programs play sound, cheaply enough to do it many times a second: the devices are
+/// only listed again now and then, and a process is asked its name once.
+pub(crate) struct Sessions {
+    enumerator: IMMDeviceEnumerator,
+    managers: Vec<IAudioSessionManager2>,
+    listed: Option<Instant>,
+    names: HashMap<u32, Option<String>>,
+}
+
+impl Sessions {
+    pub(crate) fn new() -> Result<Self> {
+        Ok(Self {
+            enumerator: unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? },
+            managers: Vec::new(),
+            listed: None,
+            names: HashMap::new(),
+        })
+    }
+
+    /// File names of the programs with a sound session on any output, sorted.
+    pub(crate) fn programs(&mut self) -> Result<Vec<String>> {
+        unsafe {
+            if self.listed.is_none_or(|at| at.elapsed() >= DEVICES) {
+                let devices = self
+                    .enumerator
+                    .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+                // One that's just been unplugged has no sessions to list.
+                self.managers = (0..devices.GetCount()?)
+                    .filter_map(|i| {
+                        devices
+                            .Item(i)
+                            .and_then(|device| {
+                                device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)
+                            })
+                            .ok()
+                    })
+                    .collect();
+                self.listed = Some(Instant::now());
+            }
+            let mut pids = Vec::new();
+            for manager in &self.managers {
+                let Ok(sessions) = manager.GetSessionEnumerator() else {
+                    continue;
+                };
+                pids.extend((0..sessions.GetCount()?).filter_map(|i| {
+                    let session = sessions.GetSession(i).ok()?;
+                    session
+                        .cast::<IAudioSessionControl2>()
+                        .ok()?
+                        .GetProcessId()
+                        .ok()
+                }));
+            }
+            pids.sort_unstable();
+            pids.dedup();
+            // A process id is given out again once its process has gone.
+            self.names.retain(|pid, _| pids.binary_search(pid).is_ok());
+            let mut names: Vec<String> = pids
+                .into_iter()
+                .filter_map(|pid| {
+                    self.names
+                        .entry(pid)
+                        .or_insert_with(|| source::program_name(pid))
+                        .clone()
+                })
+                .collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            Ok(names)
+        }
+    }
+}
+
 /// File names of the programs that have played sound since they started, whichever output
 /// device they use.
 pub fn audio_programs() -> Result<Vec<String>> {
     let _runtime = Runtime::start()?;
-    unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
-        let mut pids = Vec::new();
-        for i in 0..devices.GetCount()? {
-            // One that's just been unplugged has no sessions to list.
-            let Ok(sessions) = devices
-                .Item(i)
-                .and_then(|device| device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
-                .and_then(|manager| manager.GetSessionEnumerator())
-            else {
-                continue;
-            };
-            pids.extend((0..sessions.GetCount()?).filter_map(|i| {
-                let session = sessions.GetSession(i).ok()?;
-                session
-                    .cast::<IAudioSessionControl2>()
-                    .ok()?
-                    .GetProcessId()
-                    .ok()
-            }));
-        }
-        pids.sort_unstable();
-        pids.dedup();
-        let mut names: Vec<String> = pids.into_iter().filter_map(source::program_name).collect();
-        names.sort_by_key(|name| name.to_lowercase());
-        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        Ok(names)
-    }
+    Sessions::new()?.programs()
 }
 
 /// The programs that play sound right now, and how they relate to ones that mustn't be recorded.
@@ -457,15 +506,26 @@ impl Input {
         }
     }
 
+    /// Waits until there's sound to collect with `poll`, for `limit` at most.
+    pub(crate) fn wait(&self, limit: Duration) {
+        match &self.device {
+            Ok(device) => device.wait(limit),
+            Err(_) => thread::sleep(limit),
+        }
+    }
+
     pub(crate) fn poll(&mut self, epoch: Epoch, muted: bool, levels: &AudioLevels) {
         // A program that was closed and opened again is a new process to record from.
         if self.last_check.elapsed() >= RECHECK {
             self.last_check = Instant::now();
-            let pid = self.source.program_pid();
-            if pid != self.pid {
-                self.pid = pid;
-                self.device = Device::open(&self.source);
-                self.last_open = Instant::now();
+            // Finding it means going through every process, so only once its own has gone.
+            if !self.pid.is_some_and(source::running) {
+                let pid = self.source.program_pid();
+                if pid != self.pid {
+                    self.pid = pid;
+                    self.device = Device::open(&self.source);
+                    self.last_open = Instant::now();
+                }
             }
         }
         let volume = self.volume;
@@ -552,14 +612,14 @@ impl Mixer {
     /// With an `AllExcept` source in the mix: starts recording any program that has begun to
     /// play sound and isn't one of the excepted ones, and drops any that has started one since:
     /// nothing an excepted program plays may reach the mix by way of another.
-    fn add_newcomers(&mut self) {
+    fn add_newcomers(&mut self, sessions: &mut Sessions) {
         let Some((except, volume)) = self.inputs.iter().find_map(|input| match &input.source {
             AudioSource::AllExcept(except) => Some((except.clone(), input.volume)),
             _ => None,
         }) else {
             return;
         };
-        let Ok(programs) = audio_programs() else {
+        let Ok(programs) = sessions.programs() else {
             return;
         };
         let playing = Playing::now(programs, &except);
@@ -596,12 +656,13 @@ impl Mixer {
         let packet_bytes = AAC_FRAMES * BLOCK;
         let mut block = vec![0u8; packet_bytes];
 
+        let mut sessions = Sessions::new()?;
         let mut looked = Instant::now() - NEWCOMERS;
         while !stop.load(Ordering::Relaxed) {
             thread::sleep(POLL);
             if looked.elapsed() >= NEWCOMERS {
                 looked = Instant::now();
-                self.add_newcomers();
+                self.add_newcomers(&mut sessions);
             }
             let mic_muted = mic_muted.load(Ordering::Relaxed);
             let desktop_muted = desktop_muted.load(Ordering::Relaxed);
@@ -766,6 +827,9 @@ impl Timeline {
 struct Device {
     client: IAudioClient,
     capture: IAudioCaptureClient,
+    /// Set whenever a program's stream has sound to collect. It holds too little to be left
+    /// waiting, and says nothing while the program is quiet.
+    ready: Option<Owned<HANDLE>>,
 }
 
 impl Device {
@@ -796,8 +860,20 @@ impl Device {
                 wBitsPerSample: 16,
                 cbSize: 0,
             };
+            let ready = match source {
+                AudioSource::App(_) | AudioSource::Program(_) => {
+                    Some(Owned::new(CreateEventW(None, false, false, None)?))
+                }
+                _ => None,
+            };
+            let signalled = if ready.is_some() {
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+            } else {
+                0
+            };
             // The audio engine converts from the device's mix format for us.
             let flags = loopback
+                | signalled
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
             client.Initialize(
@@ -808,9 +884,26 @@ impl Device {
                 &format,
                 None,
             )?;
+            if let Some(ready) = &ready {
+                client.SetEventHandle(**ready)?;
+            }
             let capture: IAudioCaptureClient = client.GetService()?;
             client.Start()?;
-            Ok(Self { client, capture })
+            Ok(Self {
+                client,
+                capture,
+                ready,
+            })
+        }
+    }
+
+    /// Waits for sound to collect, for `limit` at most.
+    fn wait(&self, limit: Duration) {
+        match &self.ready {
+            Some(ready) => unsafe {
+                WaitForSingleObject(**ready, limit.as_millis() as u32);
+            },
+            None => thread::sleep(limit.min(POLL)),
         }
     }
 

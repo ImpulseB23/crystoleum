@@ -56,8 +56,9 @@
   import { library, player } from "$lib/clipStore.svelte";
   import { scheduleUpdateChecks, updates } from "$lib/updates.svelte";
 
-  // A build run from source has nothing to update to.
-  $effect(() => {
+  // A build run from source has nothing to update to. Once, when the page starts: an effect would
+  // run again each time the check changes its own status.
+  onMount(() => {
     if (!import.meta.env.DEV) return scheduleUpdateChecks();
   });
 
@@ -94,15 +95,21 @@
         levels = { desktop: 0, microphone: 0 };
         return;
     }
+    // Each step is drawn as it is: a glide between them would have the window redrawn at the
+    // screen's full rate for as long as there's sound.
     const timer = setInterval(async () => {
       if (document.hidden) return;
       const [desktop, microphone] = await audioLevels();
       // Peaks fall back gradually so short ones can still be read.
-      levels = {
-        desktop: Math.max(desktop, levels.desktop * 0.8),
-        microphone: Math.max(microphone, levels.microphone * 0.8),
+      const next = {
+        desktop: Math.max(desktop, levels.desktop * 0.85),
+        microphone: Math.max(microphone, levels.microphone * 0.85),
       };
-    }, 60);
+      // Nothing is written while it stays silent, so nothing is redrawn.
+      const silent = next.desktop < 1e-4 && next.microphone < 1e-4;
+      if (!silent) levels = next;
+      else if (levels.desktop || levels.microphone) levels = { desktop: 0, microphone: 0 };
+    }, 40);
     return () => clearInterval(timer);
   });
 

@@ -8,7 +8,9 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo,
     GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_SUCCESS, HWND, LPARAM, POINT, RECT, STILL_ACTIVE,
+};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_REGISTRY_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
@@ -22,8 +24,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    GetCurrentProcessId, GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
@@ -385,6 +387,20 @@ pub(crate) fn program_root(exe: &str) -> Option<u32> {
         .find(|(_, parent)| !same.iter().any(|(pid, _)| pid == parent))
         .or(same.first())
         .map(|(pid, _)| *pid)
+}
+
+/// Whether a process is still running. One that won't say counts as running.
+pub(crate) fn running(pid: u32) -> bool {
+    unsafe {
+        let process = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(process) => process,
+            Err(e) => return e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+        };
+        let mut code = 0;
+        let asked = GetExitCodeProcess(process, &mut code);
+        let _ = CloseHandle(process);
+        asked.is_err() || code == STILL_ACTIVE.0 as u32
+    }
 }
 
 /// File name of the program behind a process id.

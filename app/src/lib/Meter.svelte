@@ -37,7 +37,6 @@
     height: 100%;
     background: var(--amber);
     transform-origin: left;
-    transition: scale 70ms linear;
   }
   .hot span {
     background: var(--coral);
