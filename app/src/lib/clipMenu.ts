@@ -7,8 +7,8 @@ import ShareIcon from "@lucide/svelte/icons/share-2";
 import CompressIcon from "@lucide/svelte/icons/shrink";
 import DeleteIcon from "@lucide/svelte/icons/trash";
 import RecoverIcon from "@lucide/svelte/icons/volume-2";
-import { copyClip, deleteClip, exportTracks, recoverAudio, revealClip, type Clip } from "./api";
-import { compress, library, openShare, player, rename } from "./clipStore.svelte";
+import { copyClip, deleteClip, recoverAudio, revealClip, type Clip } from "./api";
+import { compress, exporting, library, openShare, player, rename } from "./clipStore.svelte";
 import type { MenuEntry } from "./menu.svelte";
 
 async function report(work: Promise<unknown>, notice?: string) {
@@ -28,8 +28,6 @@ const recover = (clip: Clip) =>
     "Audio recovered",
   );
 
-const exportFiles = (clip: Clip) => report(exportTracks(clip.path).then(revealClip), "Exported to Downloads");
-
 const remove = (clip: Clip) => report(deleteClip(clip.path).then(() => library.version++));
 
 /** What can be done with a clip in the list. */
@@ -41,7 +39,7 @@ export function clipMenu(clip: Clip): MenuEntry[] {
   if (clip.keptUntil) items.push({ label: "Recover audio", icon: RecoverIcon, action: () => recover(clip) });
   items.push({ label: "Rename", icon: RenameIcon, action: () => (rename.clip = clip) });
   if (video) items.push({ label: "Compress", icon: CompressIcon, action: () => (compress.clips = [clip]) });
-  if (clip.tracks.length) items.push({ label: "Export tracks", icon: ExportIcon, action: () => exportFiles(clip) });
+  if (video) items.push({ label: "Export", icon: ExportIcon, action: () => (exporting.clips = [clip]) });
   items.push(
     { label: "Show in folder", icon: FolderIcon, action: () => revealClip(clip.path) },
     "separator",

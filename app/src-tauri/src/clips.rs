@@ -652,83 +652,143 @@ fn track_name(names: &[String], first: usize, count: usize, nth: usize) -> Strin
     }
 }
 
-/// Saves a clip for an editor, in a folder of its own in Downloads: the picture in one file and
-/// each sound track in another, named after what it holds, since an editor shows file names and
-/// not the names of tracks. Nothing is encoded again. Returns the picture's file.
+/// What an exported copy of a clip holds.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exported {
+    /// The sound tracks to keep, by what they're called.
+    tracks: Vec<String>,
+    /// Keep the track with everything mixed together as well.
+    mix: bool,
+    /// Each sound track in a file of its own next to the picture, since an editor shows file
+    /// names and not the names of tracks.
+    separate: bool,
+    /// Where to, in place of Downloads.
+    folder: Option<PathBuf>,
+}
+
+/// A name in `dir` nothing has yet, numbered if it must be.
+fn free(dir: &Path, stem: &str, extension: &str) -> PathBuf {
+    let dot = if extension.is_empty() { "" } else { "." };
+    let mut path = dir.join(format!("{stem}{dot}{extension}"));
+    let mut copy = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({copy}){dot}{extension}"));
+        copy += 1;
+    }
+    path
+}
+
+/// Copies clips out for an editor with the sound tracks that were asked for. Nothing is encoded
+/// again. Returns the first file written.
 #[tauri::command(async)]
-pub fn export_tracks(
+pub fn export_clips(
     app: AppHandle,
     state: State<'_, App>,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
+    options: Exported,
 ) -> Result<PathBuf, String> {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
 
-    if !is_clip(&state, &path)
-        || !path
-            .extension()
+    let video = |path: &PathBuf| {
+        path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    };
+    if paths.is_empty()
+        || !paths
+            .iter()
+            .all(|path| is_clip(&state, path) && video(path))
     {
         return Err("Not a clip".into());
     }
     let ffmpeg = crate::montage::ffmpeg()?;
-    let count = crystoleum_engine::audio_tracks(&path).map_err(|e| e.message())?;
-    let known = lock(&state.settings).tracks.get(&path).cloned();
-    let (first, names) = match &known {
-        Some(tracks) => (tracks.mixed as usize, tracks.names.as_slice()),
-        None => (0, [].as_slice()),
+    let folder = match options.folder {
+        Some(folder) => folder,
+        None => app.path().download_dir().map_err(|e| e.to_string())?,
     };
-    // The mix is the others at once, so it only goes out when it's all there is.
-    let first = if first < count { first } else { 0 };
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
 
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
-    let mut dir = downloads.join(&*stem);
-    let mut copy = 2;
-    while dir.exists() {
-        dir = downloads.join(format!("{stem} ({copy})"));
-        copy += 1;
-    }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-
-    let picture = dir.join(format!("{stem}.mp4"));
-    let mut command = std::process::Command::new(ffmpeg);
-    command.args(["-v", "error", "-nostdin", "-i"]).arg(&path);
-    command.args(["-map", "0:v:0", "-c", "copy", "-movflags", "+faststart"]);
-    command.arg(&picture);
-    let mut taken = std::collections::HashSet::new();
-    for nth in first..count {
-        let name: String = track_name(names, first, count, nth)
-            .chars()
-            .map(|c| {
-                if r#"<>:"/\|?*"#.contains(c) || c.is_control() {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let mut file = format!("{stem} - {name}.m4a");
-        let mut same = 2;
-        while !taken.insert(file.to_lowercase()) {
-            file = format!("{stem} - {name} {same}.m4a");
-            same += 1;
+    let mut first_written = None;
+    for path in &paths {
+        let count = crystoleum_engine::audio_tracks(path).map_err(|e| e.message())?;
+        let known = lock(&state.settings).tracks.get(path).cloned();
+        let (first, names) = match &known {
+            Some(tracks) => (tracks.mixed as usize, tracks.names.as_slice()),
+            None => (0, [].as_slice()),
+        };
+        // With nothing after it, the first track is the clip's only sound and not a mix.
+        let first = if first < count { first } else { 0 };
+        let mut kept: Vec<(usize, String)> = Vec::new();
+        if first == 1 && options.mix {
+            kept.push((0, "Mix".into()));
         }
-        command.args(["-map", &format!("0:a:{nth}"), "-c", "copy"]);
-        command.arg(dir.join(file));
-    }
-    command.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
-    let output = command.output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        let _ = std::fs::remove_dir_all(&dir);
-        log::warn!(
-            "export of {} failed: {}",
-            path.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
+        kept.extend(
+            (first..count)
+                .map(|nth| (nth, track_name(names, first, count, nth)))
+                .filter(|(_, name)| options.tracks.contains(name)),
         );
-        return Err("Couldn't export the clip".into());
+
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut command = std::process::Command::new(&ffmpeg);
+        command.args(["-v", "error", "-nostdin", "-i"]).arg(path);
+        command.args(["-map", "0:v:0"]);
+        let separate = options.separate && !kept.is_empty();
+        let (made, picture) = if separate {
+            let dir = free(&folder, &stem, "");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let picture = dir.join(format!("{stem}.mp4"));
+            command.args(["-c", "copy", "-movflags", "+faststart"]);
+            command.arg(&picture);
+            let mut taken = std::collections::HashSet::new();
+            for (nth, name) in &kept {
+                let name: String = name
+                    .chars()
+                    .map(|c| {
+                        if r#"<>:"/\|?*"#.contains(c) || c.is_control() {
+                            '_'
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                let mut file = format!("{stem} - {name}.m4a");
+                let mut same = 2;
+                while !taken.insert(file.to_lowercase()) {
+                    file = format!("{stem} - {name} {same}.m4a");
+                    same += 1;
+                }
+                command.args(["-map", &format!("0:a:{nth}"), "-c", "copy"]);
+                command.arg(dir.join(file));
+            }
+            (dir, picture)
+        } else {
+            let picture = free(&folder, &stem, "mp4");
+            for (nth, _) in &kept {
+                command.args(["-map", &format!("0:a:{nth}")]);
+            }
+            command.args(["-c", "copy", "-movflags", "+faststart"]);
+            command.arg(&picture);
+            (picture.clone(), picture)
+        };
+        command.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+        let output = command.output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            let _ = if made.is_dir() {
+                std::fs::remove_dir_all(&made)
+            } else {
+                std::fs::remove_file(&made)
+            };
+            log::warn!(
+                "export of {} failed: {}",
+                path.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            return Err("Couldn't export the clip".into());
+        }
+        first_written.get_or_insert(picture);
     }
-    Ok(picture)
+    first_written.ok_or_else(|| "Nothing to export".into())
 }
 
 /// Splits a clip's sound tracks into one file each, so the player can play them side by side

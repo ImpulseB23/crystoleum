@@ -15,10 +15,12 @@
   import ClipTable from "./ClipTable.svelte";
   import Player from "./Player.svelte";
   import CompressDialog from "./CompressDialog.svelte";
+  import ExportDialog from "./ExportDialog.svelte";
+  import ExportIcon from "@lucide/svelte/icons/folder-output";
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import { copyClips, deleteClip, fileSize, joinClips, openFolder, type Clip } from "./api";
-  import { compress, library, picking, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
+  import { compress, exporting, library, picking, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -159,6 +161,7 @@
 
 <ShareDialog />
 <CompressDialog />
+<ExportDialog />
 <RenameDialog />
 
 {#if player.clip}
@@ -190,6 +193,9 @@
         </button>
         <button {@attach hint("Copy")} disabled={!selected.size} onclick={copySelected}><CopyIcon size={15} /><span>Copy</span></button>
         {#if videos.length}
+          <button {@attach hint("Export")} onclick={() => (exporting.clips = videos)}>
+            <ExportIcon size={15} /><span>Export</span>
+          </button>
           <button {@attach hint("Compress")} onclick={() => (compress.clips = videos)}>
             <CompressIcon size={15} /><span>Compress</span>
           </button>

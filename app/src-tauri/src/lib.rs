@@ -1050,7 +1050,7 @@ pub fn run() {
             updates::update_status,
             updates::check_for_update,
             updates::install_update,
-            clips::export_tracks,
+            clips::export_clips,
             clips::open_folder,
             open_logs,
             get_stream_deck_plugin,
