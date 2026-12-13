@@ -1,3 +1,4 @@
+use crate::priority::{OnTime, Work};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -112,6 +113,7 @@ impl Session {
                 let encoded = encoded.clone();
                 let slots = slots.clone();
                 move || {
+                    let _on_time = OnTime::enter(Work::Video);
                     let pipeline = match Pipeline::new(&opts, slots) {
                         Ok(p) => {
                             let _ = ready_tx.send(Ok(p.info()));

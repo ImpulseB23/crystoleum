@@ -9,6 +9,7 @@ mod mux;
 mod pipeline;
 mod poster;
 mod preview;
+mod priority;
 mod programs;
 mod remux;
 mod ring;

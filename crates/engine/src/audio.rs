@@ -1,3 +1,4 @@
+use crate::priority::{OnTime, Work};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
@@ -389,6 +390,7 @@ impl AudioTrack {
             .spawn({
                 let stop = stop.clone();
                 move || {
+                    let _on_time = OnTime::enter(Work::Sound);
                     let _runtime = Runtime::start()?;
                     let (encoder, format) = match AacEncoder::new() {
                         Ok(e) => e,

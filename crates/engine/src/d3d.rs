@@ -48,6 +48,7 @@ impl Gpu {
         };
 
         let dxgi = device.cast::<IDXGIDevice>()?;
+        crate::priority::gpu(&dxgi);
         let luid = unsafe { dxgi.GetAdapter()?.GetDesc()? }.AdapterLuid;
         let adapter_luid = ((luid.HighPart as u32 as u64) << 32) | luid.LowPart as u64;
 

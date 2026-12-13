@@ -5,6 +5,7 @@
 //! heard. Only what can be heard is sent on: the file writer fills the rest with silence, and
 //! leaves out slots nothing was heard in.
 
+use crate::priority::{OnTime, Work};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -225,6 +226,7 @@ impl Recorder {
             .spawn({
                 let (stop, session) = (stop.clone(), session.clone());
                 move || {
+                    let _on_time = OnTime::enter(Work::Sound);
                     let exe = program.exe.clone();
                     if let Err(e) = record(program, input, found, &session, &stop) {
                         log::warn!("{exe} has no track: {}", e.message());
