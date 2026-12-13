@@ -55,13 +55,9 @@
     type Settings,
   } from "$lib/api";
   import { library, player } from "$lib/clipStore.svelte";
-  import { scheduleUpdateChecks, updates } from "$lib/updates.svelte";
+  import { updates, watchUpdates } from "$lib/updates.svelte";
 
-  // A build run from source has nothing to update to. Once, when the page starts: an effect would
-  // run again each time the check changes its own status.
-  onMount(() => {
-    if (!import.meta.env.DEV) return scheduleUpdateChecks();
-  });
+  onMount(watchUpdates);
 
   let app = $state<AppState | null>(null);
   let clips = $state<Clip[]>([]);

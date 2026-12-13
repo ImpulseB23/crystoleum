@@ -7,7 +7,7 @@
   import { openMenu } from "./menu.svelte";
   import GameIcon from "./GameIcon.svelte";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
-  import { clipThumbnail, clipUrl, clock, deleteClip, dragClip, fileSize, setFavourite, timeLeft, type Clip } from "./api";
+  import { clipThumbnail, clipUrl, clock, deleteClip, dragClips, fileSize, setFavourite, timeLeft, type Clip } from "./api";
   import { smooth } from "./smooth";
   import {
     durations,
@@ -17,6 +17,7 @@
     picking,
     player,
     selected,
+    dragged,
     togglePicked,
     whenVisible,
   } from "./clipStore.svelte";
@@ -104,7 +105,7 @@
       // The browser's own drag only works inside the window; Windows takes over to carry the file.
       event.preventDefault();
       leave();
-      dragClip(clip.path).catch(() => {});
+      dragClips(dragged(clip.path)).catch(() => {});
     }}
     onpointerenter={enter}
     onpointerleave={leave}

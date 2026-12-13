@@ -7,6 +7,9 @@ export const selected = new SvelteSet<string>();
 /** While on, clicking a clip ticks it instead of opening it. */
 export const picking = $state({ on: false });
 
+/** What dragging a clip carries: every selected clip when it's one of them, else just itself. */
+export const dragged = (path: string) => (picking.on && selected.has(path) ? [...selected] : [path]);
+
 export function togglePicked(path: string) {
   if (selected.has(path)) selected.delete(path);
   else selected.add(path);

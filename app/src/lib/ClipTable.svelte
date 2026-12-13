@@ -3,8 +3,8 @@
   import ClipActions from "./ClipActions.svelte";
   import { clipMenu } from "./clipMenu";
   import { openMenu } from "./menu.svelte";
-  import { clock, dragClip, fileSize, type Clip } from "./api";
-  import { durations, kindOf, loadDuration, picking, player, selected, togglePicked, whenVisible } from "./clipStore.svelte";
+  import { clock, dragClips, fileSize, type Clip } from "./api";
+  import { durations, kindOf, loadDuration, picking, player, selected, dragged, togglePicked, whenVisible } from "./clipStore.svelte";
 
   let { clips }: { clips: Clip[] } = $props();
 
@@ -101,7 +101,7 @@
             draggable="true"
             ondragstart={(event) => {
               event.preventDefault();
-              dragClip(clip.path).catch(() => {});
+              dragClips(dragged(clip.path)).catch(() => {});
             }}
             onclick={(event) => {
               if (picking.on || event.ctrlKey) {

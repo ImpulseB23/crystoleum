@@ -388,7 +388,7 @@ export const recoverAudio = (path: string) => invoke<void>("recover_audio", { pa
 export const compressClip = (path: string, level: ShareLevel, codec: Codec) =>
   invoke<number>("compress_clip", { path, level, codec });
 /** Starts dragging a clip out of the window as a file. Resolves once it's dropped or given up. */
-export const dragClip = (path: string) => invoke<void>("drag_clip", { path });
+export const dragClips = (paths: string[]) => invoke<void>("drag_clips", { paths });
 /** Joins clips in the order given into a new clip next to the first, and returns its path. */
 export const joinClips = (paths: string[]) => invoke<string>("join_clips", { paths });
 /**

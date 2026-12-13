@@ -11,9 +11,11 @@ use tauri_plugin_opener::OpenerExt;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{IBindCtx, IDataObject};
 use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_DataObject, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-    IShellItem, SHCreateItemFromParsingName, SHDoDragDrop, SHFILEOPSTRUCTW, SHFileOperationW,
+    ILFree, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHFILEOPSTRUCTW, SHFileOperationW,
+    SHParseDisplayName,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -1104,15 +1106,15 @@ pub fn copy_clips(state: State<'_, App>, paths: Vec<PathBuf>) -> Result<(), Stri
     clipboard::copy_files(&paths).map_err(|e| e.message())
 }
 
-/// Starts dragging a clip out of the window as a file, to be dropped into another program.
-/// Returns once it's been dropped or the drag was given up.
+/// Starts dragging clips out of the window as files, to be dropped into another program.
+/// Returns once they've been dropped or the drag was given up.
 #[tauri::command(async)]
-pub fn drag_clip(
+pub fn drag_clips(
     window: tauri::WebviewWindow,
     state: State<'_, App>,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
 ) -> Result<(), String> {
-    if !is_clip(&state, &path) {
+    if paths.is_empty() || !paths.iter().all(|path| is_clip(&state, path)) {
         return Err("Not a clip".into());
     }
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
@@ -1120,7 +1122,7 @@ pub fn drag_clip(
     let (done, dropped) = std::sync::mpsc::channel();
     window
         .run_on_main_thread(move || {
-            let _ = done.send(drag(hwnd, &path));
+            let _ = done.send(drag(hwnd, &paths));
         })
         .map_err(|e| e.to_string())?;
     dropped
@@ -1129,13 +1131,42 @@ pub fn drag_clip(
         .map_err(|e| e.message())
 }
 
-/// Hands the file to the shell's own drag and drop, which also draws the picture that follows
-/// the pointer.
-fn drag(hwnd: isize, path: &Path) -> windows::core::Result<()> {
+/// The shell's names for a set of files, freed when dropped.
+struct Ids(Vec<*const ITEMIDLIST>);
+
+impl Drop for Ids {
+    fn drop(&mut self) {
+        for id in &self.0 {
+            unsafe { ILFree(Some(*id)) };
+        }
+    }
+}
+
+/// The files as the shell hands them to another program, wherever each one lives.
+fn as_files(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
     unsafe {
-        let item: IShellItem =
-            SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>)?;
-        let data: IDataObject = item.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)?;
+        let mut ids = Ids(Vec::with_capacity(paths.len()));
+        for path in paths {
+            let mut id = std::ptr::null_mut();
+            SHParseDisplayName(
+                &HSTRING::from(path.as_os_str()),
+                None::<&IBindCtx>,
+                &mut id,
+                0,
+                None,
+            )?;
+            ids.0.push(id);
+        }
+        SHCreateShellItemArrayFromIDLists(&ids.0)?
+            .BindToHandler(None::<&IBindCtx>, &BHID_DataObject)
+    }
+}
+
+/// Hands the files to the shell's own drag and drop, which also draws the picture that follows
+/// the pointer.
+fn drag(hwnd: isize, paths: &[PathBuf]) -> windows::core::Result<()> {
+    let data = as_files(paths)?;
+    unsafe {
         SHDoDragDrop(
             Some(HWND(hwnd as _)),
             &data,
@@ -1185,7 +1216,47 @@ pub fn rename_clip(state: State<'_, App>, path: PathBuf, name: String) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::without;
+    use super::{as_files, without};
+
+    #[test]
+    fn a_drag_carries_every_file() {
+        use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Ole::{
+            CF_HDROP, OleInitialize, OleUninitialize, ReleaseStgMedium,
+        };
+        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+        // In two folders, the way clips of different games are.
+        let root = std::env::temp_dir().join(format!("crystoleum-drag-{}", std::process::id()));
+        let paths: Vec<_> = [("a", "one.mp4"), ("a", "two.mp4"), ("b", "three.mp4")]
+            .iter()
+            .map(|(folder, name)| root.join(folder).join(name))
+            .collect();
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        let carried = unsafe {
+            OleInitialize(None).unwrap();
+            let data = as_files(&paths).unwrap();
+            let mut held = data
+                .GetData(&FORMATETC {
+                    cfFormat: CF_HDROP.0,
+                    ptd: std::ptr::null_mut(),
+                    dwAspect: DVASPECT_CONTENT.0,
+                    lindex: -1,
+                    tymed: TYMED_HGLOBAL.0 as u32,
+                })
+                .unwrap();
+            let count = DragQueryFileW(HDROP(held.u.hGlobal.0), u32::MAX, None);
+            ReleaseStgMedium(&mut held);
+            drop(data);
+            OleUninitialize();
+            count
+        };
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(carried, 3);
+    }
 
     #[test]
     fn gaps_are_taken_out_of_a_stretch() {

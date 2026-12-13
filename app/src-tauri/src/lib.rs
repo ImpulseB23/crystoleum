@@ -17,6 +17,7 @@ mod settings;
 mod snip;
 mod stats;
 mod toast;
+mod updates;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -153,7 +154,7 @@ fn notify(app: &AppHandle) {
     app.state::<App>().changes.send_replace(());
 }
 
-fn toast(app: &AppHandle, title: &str, detail: &str, tone: Tone) {
+pub(crate) fn toast(app: &AppHandle, title: &str, detail: &str, tone: Tone) {
     let state = app.state::<App>();
     if !lock(&state.settings).notifications {
         return;
@@ -843,6 +844,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         cache_dir.join("buffer"),
     );
     let levels = Arc::new(AudioLevels::default());
+    app.manage(updates::Updates::default());
     app.manage(App {
         settings: Mutex::new(settings.clone()),
         settings_path,
@@ -937,6 +939,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if startup_action.is_none() && !args.iter().any(|arg| arg == "--hidden") {
         show_window(&handle);
     }
+    updates::start(app.handle());
     Ok(())
 }
 
@@ -1005,7 +1008,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         // Started with Windows, it goes straight to the tray.
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -1041,10 +1043,13 @@ pub fn run() {
             clips::share_plan,
             clips::export_clip,
             montage::montage_clip,
-            clips::drag_clip,
+            clips::drag_clips,
             clips::edit_clip,
             clips::open_clip,
             clips::reveal_clip,
+            updates::update_status,
+            updates::check_for_update,
+            updates::install_update,
             clips::export_tracks,
             clips::open_folder,
             open_logs,
