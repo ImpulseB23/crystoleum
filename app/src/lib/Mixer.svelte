@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import CompressorIcon from "@lucide/svelte/icons/audio-waveform";
   import CutIcon from "@lucide/svelte/icons/scissors";
   import VolumeIcon from "@lucide/svelte/icons/volume-2";
@@ -233,13 +234,13 @@
             >
               {#if line.muted || line.level === 0}<MutedIcon size={15} />{:else}<VolumeIcon size={15} />{/if}
             </button>
-            <span class="name" title={line.name}>{line.name}</span>
+            <span class="name" {@attach hint(line.name)}>{line.name}</span>
             <span class="part numeric">{clock(line.start)} to {clock(endOf(line))}</span>
             {#if line.voiced}
               <button
                 class="tool switch"
                 aria-label="Voice processing"
-                title="Voice processing"
+                {@attach hint("Voice processing")}
                 aria-pressed={line.processing}
                 onclick={() => (line.processing = !line.processing)}
               >
@@ -249,7 +250,7 @@
             <button
               class="tool"
               aria-label="Silence the selection in {line.name}"
-              title="Silence the selection"
+              {@attach hint("Silence the selection")}
               disabled={!selection}
               onclick={() => cut(line)}
             >
@@ -292,7 +293,7 @@
                 style:left={percent(from)}
                 style:width={percent(to - from)}
                 aria-label="Bring back {clock(from)} to {clock(to)} of {line.name}"
-                title="Bring back"
+                {@attach hint("Bring back")}
                 onpointerdown={(event) => event.stopPropagation()}
                 onclick={() => line.gaps.splice(gap, 1)}
               ></button>

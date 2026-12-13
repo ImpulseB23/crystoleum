@@ -348,7 +348,7 @@
               <button
                 class="chip"
                 disabled={recording}
-                title="Unmute {appName(exe)}"
+                {@attach hint(`Unmute ${appName(exe)}`)}
                 onclick={() => set("audioBlocked", settings.audioBlocked.filter((blocked) => blocked !== exe))}
               >
                 {appName(exe)}<RemoveIcon size={13} />

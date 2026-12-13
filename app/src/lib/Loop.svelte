@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import { clock, fileSize, replayLengths, span } from "./api";
 
   interface Props {
@@ -251,7 +252,7 @@
     class:holding={hold > 0}
     style:--hold={hold}
     disabled={busy}
-    title={locked ? undefined : capturing || waiting ? "Hold to turn off" : "Hold to turn on"}
+    {@attach hint(locked ? undefined : capturing || waiting ? "Hold to turn off" : "Hold to turn on")}
     onpointerdown={(e) => {
       if (e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);

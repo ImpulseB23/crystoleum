@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import BackIcon from "@lucide/svelte/icons/arrow-left";
   import PreviousIcon from "@lucide/svelte/icons/chevron-left";
   import NextIcon from "@lucide/svelte/icons/chevron-right";
@@ -359,7 +360,7 @@
   onkeydown={wake}
 >
   <header>
-    <button class="icon" aria-label="Back to clips" title="Back to clips" onclick={() => (player.clip = null)}>
+    <button class="icon" aria-label="Back to clips" {@attach hint("Back to clips")} onclick={() => (player.clip = null)}>
       <BackIcon size={18} />
     </button>
     <div class="title">
@@ -367,19 +368,19 @@
       <small class="numeric">{clip.game ?? kindOf(clip)}, {date.format(clip.modified)}, {fileSize(clip.bytes)}</small>
     </div>
     <div class="tools">
-      <button class="icon" aria-label="Previous" title="Previous" disabled={!previous} onclick={() => (player.clip = previous ?? clip)}>
+      <button class="icon" aria-label="Previous" {@attach hint("Previous")} disabled={!previous} onclick={() => (player.clip = previous ?? clip)}>
         <PreviousIcon size={18} />
       </button>
-      <button class="icon" aria-label="Next" title="Next" disabled={!next} onclick={() => (player.clip = next ?? clip)}>
+      <button class="icon" aria-label="Next" {@attach hint("Next")} disabled={!next} onclick={() => (player.clip = next ?? clip)}>
         <NextIcon size={18} />
       </button>
-      <button class="icon" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onclick={() => setFull(!full)}>
+      <button class="icon" aria-label={full ? "Exit full screen" : "Full screen"} {@attach hint(full ? "Exit full screen" : "Full screen")} onclick={() => setFull(!full)}>
         {#if full}<WindowedIcon size={17} />{:else}<FullIcon size={17} />{/if}
       </button>
-      <button class="icon" aria-label="Show in folder" title="Show in folder" onclick={() => revealClip(clip.path)}>
+      <button class="icon" aria-label="Show in folder" {@attach hint("Show in folder")} onclick={() => revealClip(clip.path)}>
         <FolderIcon size={17} />
       </button>
-      <button class="icon" aria-label="Delete" title="Delete" onclick={remove}><DeleteIcon size={17} /></button>
+      <button class="icon" aria-label="Delete" {@attach hint("Delete")} onclick={remove}><DeleteIcon size={17} /></button>
     </div>
   </header>
 
@@ -469,7 +470,7 @@
         style:left={percent(from)}
         style:width={percent(to - from)}
         aria-label="Bring back {clock(from)} to {clock(to)}"
-        title="Bring back"
+        {@attach hint("Bring back")}
         onpointerdown={(event) => event.stopPropagation()}
         onclick={() => cuts.splice(index, 1)}
         oncontextmenu={(event) =>
@@ -477,7 +478,7 @@
       ></button>
     {/each}
     {#each clip.marks as mark}
-      <span class="mark" style:left={percent(mark)} title="Bookmark at {clock(mark)}"></span>
+      <span class="mark" style:left={percent(mark)} {@attach hint(`Bookmark at ${clock(mark)}`)}></span>
     {/each}
     <div class="playhead" style:left={percent(time)}></div>
   </div>
@@ -496,18 +497,18 @@
   />
 
   <div class="bar">
-    <button class="icon play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>
+    <button class="icon play" aria-label={paused ? "Play" : "Pause"} {@attach hint(paused ? "Play" : "Pause")} onclick={toggle}>
       {#if paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
     </button>
-    <button class="icon" aria-label="Previous frame" title="Previous frame" onclick={() => step(-1)}>
+    <button class="icon" aria-label="Previous frame" {@attach hint("Previous frame")} onclick={() => step(-1)}>
       <FrameBackIcon size={16} />
     </button>
-    <button class="icon" aria-label="Next frame" title="Next frame" onclick={() => step(1)}>
+    <button class="icon" aria-label="Next frame" {@attach hint("Next frame")} onclick={() => step(1)}>
       <FrameForwardIcon size={16} />
     </button>
     <span class="time numeric">{clock(time)} / {clock(duration)}</span>
     <div class="sound" onwheel={turn}>
-      <button class="icon" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
+      <button class="icon" aria-label={muted ? "Unmute" : "Mute"} {@attach hint(muted ? "Unmute" : "Mute")} onclick={() => (muted = !muted)}>
         {#if muted || volume === 0}<MutedIcon size={17} />{:else}<VolumeIcon size={17} />{/if}
       </button>
       <span class="slide">
@@ -527,7 +528,7 @@
     <button
       class="icon"
       aria-label="Audio tracks"
-      title="Audio tracks"
+      {@attach hint("Audio tracks")}
       aria-pressed={mixerOpen}
       onclick={() => (mixerOpen = !mixerOpen)}
     >
@@ -550,7 +551,7 @@
       class="action"
       disabled={!trimmed || saving !== null}
       aria-label="Cut"
-      title="Take the selection out"
+      {@attach hint("Take the selection out")}
       onclick={cut}
     >
       <CutIcon size={16} /><span class="label">Cut</span>
@@ -559,7 +560,7 @@
       class="action"
       disabled={!canSave}
       aria-label="Save"
-      title="Save as a new clip"
+      {@attach hint("Save as a new clip")}
       onclick={save}
     >
       <SaveIcon size={16} /><span class="label">Save</span>

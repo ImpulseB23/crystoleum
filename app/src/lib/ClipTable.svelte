@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import ClipActions from "./ClipActions.svelte";
   import { clipMenu } from "./clipMenu";
   import { openMenu } from "./menu.svelte";
@@ -108,7 +109,7 @@
                 togglePicked(clip.path);
               } else player.clip = clip;
             }}
-            title="Play {clip.name}"
+            {@attach hint(`Play ${clip.name}`)}
           >
             {clip.name}
           </button>

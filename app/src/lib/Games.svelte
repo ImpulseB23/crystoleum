@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import BackIcon from "@lucide/svelte/icons/arrow-left";
   import OpenIcon from "@lucide/svelte/icons/chevron-right";
   import GameIcon from "./GameIcon.svelte";
@@ -109,7 +110,7 @@
     {@const recording = recordingOf(rule)}
     <section>
       <header>
-        <button class="back" aria-label="Back" title="Back" onclick={() => (open_game = null)}><BackIcon size={18} /></button>
+        <button class="back" aria-label="Back" {@attach hint("Back")} onclick={() => (open_game = null)}><BackIcon size={18} /></button>
         <GameIcon {name} size={28} />
         <h2>{name}</h2>
         {#if name === running}<small class="live">Running</small>{/if}

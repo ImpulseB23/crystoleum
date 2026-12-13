@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import ClearIcon from "@lucide/svelte/icons/x";
   interface Props {
     value: string;
@@ -49,7 +50,7 @@
     {listening ? "Press keys" : value || "Not set"}
   </button>
   {#if value}
-    <button class="clear" aria-label="Clear {label} shortcut" title="Clear" onclick={() => onchange("")}><ClearIcon size={15} /></button>
+    <button class="clear" aria-label="Clear {label} shortcut" {@attach hint("Clear")} onclick={() => onchange("")}><ClearIcon size={15} /></button>
   {/if}
 </span>
 

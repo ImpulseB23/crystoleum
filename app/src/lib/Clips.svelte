@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import JoinIcon from "@lucide/svelte/icons/combine";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -187,16 +188,16 @@
         >
           {shown.length && shown.every((clip) => selected.has(clip.path)) ? "Select none" : "Select all"}
         </button>
-        <button title="Copy" disabled={!selected.size} onclick={copySelected}><CopyIcon size={15} /><span>Copy</span></button>
+        <button {@attach hint("Copy")} disabled={!selected.size} onclick={copySelected}><CopyIcon size={15} /><span>Copy</span></button>
         {#if videos.length}
-          <button title="Compress" onclick={() => (compress.clips = videos)}>
+          <button {@attach hint("Compress")} onclick={() => (compress.clips = videos)}>
             <CompressIcon size={15} /><span>Compress</span>
           </button>
         {/if}
         {#if videos.length > 1}
-          <button title="Join" disabled={joining} onclick={joinSelected}><JoinIcon size={15} /><span>Join</span></button>
+          <button {@attach hint("Join")} disabled={joining} onclick={joinSelected}><JoinIcon size={15} /><span>Join</span></button>
         {/if}
-        <button title="Delete" disabled={!selected.size} onclick={deleteSelected}>
+        <button {@attach hint("Delete")} disabled={!selected.size} onclick={deleteSelected}>
           <DeleteIcon size={15} /><span>Delete</span>
         </button>
         <button class="done" onclick={stopPicking}>Done</button>
@@ -227,7 +228,7 @@
     {/if}
     <div class="views" class:away={picking.on} role="radiogroup" aria-label="View">
       {#each views as v}
-        <button role="radio" aria-checked={view === v.value} aria-label={v.label} title={v.label} onclick={() => show(v.value)}>
+        <button role="radio" aria-checked={view === v.value} aria-label={v.label} {@attach hint(v.label)} onclick={() => show(v.value)}>
           <v.icon size={16} />
         </button>
       {/each}
@@ -249,7 +250,7 @@
     {/each}
   {/if}
 
-  <button class="folder-link" onclick={openFolder} title={folder}>
+  <button class="folder-link" onclick={openFolder} {@attach hint(folder)}>
     <FolderIcon size={15} />
     {folder} <span class="numeric">({fileSize(total)})</span>
   </button>

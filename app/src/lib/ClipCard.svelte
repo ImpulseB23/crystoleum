@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import SelectedIcon from "@lucide/svelte/icons/check";
   import StarIcon from "@lucide/svelte/icons/star";
   import ClipActions from "./ClipActions.svelte";
@@ -129,12 +130,12 @@
       <span class="length numeric">{clock(seconds)}</span>
     {/if}
     {#if clip.keptUntil && !row}
-      <span class="kept" title="Audio muted, recoverable for {timeLeft(clip.keptUntil)}"><MutedIcon size={13} /></span>
+      <span class="kept" {@attach hint(`Audio muted, recoverable for ${timeLeft(clip.keptUntil)}`)}><MutedIcon size={13} /></span>
     {/if}
   </button>
   <div class="meta">
     <span class="when numeric">{time.format(clip.modified)}</span>
-    <span class="kind" title={clip.game}>
+    <span class="kind" {@attach hint(clip.game)}>
       {#if clip.game}<GameIcon name={clip.game} size={14} />{/if}
       <span>{clip.game ?? kind}</span>
     </span>
@@ -145,7 +146,7 @@
   </div>
   <div class="tools"><ClipActions {clip} overlay={!row} /></div>
   <div class="marks">
-    <button class="mark" class:on={clip.favourite} aria-pressed={clip.favourite} aria-label="Favourite" title="Favourite" onclick={star}>
+    <button class="mark" class:on={clip.favourite} aria-pressed={clip.favourite} aria-label="Favourite" {@attach hint("Favourite")} onclick={star}>
       <StarIcon size={15} fill={clip.favourite ? "currentColor" : "none"} />
     </button>
     {#if picking.on}

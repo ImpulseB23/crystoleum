@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import MoreIcon from "@lucide/svelte/icons/ellipsis";
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -22,11 +23,11 @@
 
 <div class="actions" class:overlay>
   {#if clip.kind === "screenshot"}
-    <button aria-label="Copy" title="Copy" onclick={() => copy(clip)}><CopyIcon size={15} /></button>
+    <button aria-label="Copy" {@attach hint("Copy")} onclick={() => copy(clip)}><CopyIcon size={15} /></button>
   {:else}
-    <button aria-label="Share" title="Share" onclick={() => openShare(clip)}><ShareIcon size={15} /></button>
+    <button aria-label="Share" {@attach hint("Share")} onclick={() => openShare(clip)}><ShareIcon size={15} /></button>
   {/if}
-  <button aria-label="More" title="More" aria-haspopup="menu" onclick={more}><MoreIcon size={15} /></button>
+  <button aria-label="More" {@attach hint("More")} aria-haspopup="menu" onclick={more}><MoreIcon size={15} /></button>
 </div>
 
 <style>

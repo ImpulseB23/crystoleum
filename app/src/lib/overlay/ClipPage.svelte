@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "../hints.svelte";
   import LessIcon from "@lucide/svelte/icons/chevron-left";
   import MoreIcon from "@lucide/svelte/icons/chevron-right";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -229,11 +230,11 @@
   <div class="row">
     <span class="text numeric">{clock(time)} / {clock(duration || 0)}</span>
     <span class="stepper">
-      <button aria-label="Back 5 seconds" onclick={() => skip(-5)}><BackIcon size="1.25rem" /></button>
+      <button aria-label="Back 5 seconds" {@attach hint("Back 5 seconds")} onclick={() => skip(-5)}><BackIcon size="1.25rem" /></button>
       <button data-main aria-label={paused ? "Play" : "Pause"} onclick={() => (paused = !paused)}>
         {#if paused}<PlayIcon size="1.5rem" fill="currentColor" />{:else}<PauseIcon size="1.5rem" fill="currentColor" />{/if}
       </button>
-      <button aria-label="Forward 5 seconds" onclick={() => skip(5)}><ForwardIcon size="1.25rem" /></button>
+      <button aria-label="Forward 5 seconds" {@attach hint("Forward 5 seconds")} onclick={() => skip(5)}><ForwardIcon size="1.25rem" /></button>
     </span>
   </div>
   {#if tracked}

@@ -6,8 +6,9 @@ export const shown = $state<{ text: string; anchor: HTMLElement | null }>({ text
 const DELAY = 450;
 
 /** Says what a setting does when it's hovered or reached with the keyboard. */
-export function hint(text: string): Attachment<HTMLElement> {
+export function hint(text: string | null | undefined): Attachment<HTMLElement> {
   return (element) => {
+    if (!text) return;
     const listening = new AbortController();
     const { signal } = listening;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -22,7 +23,8 @@ export function hint(text: string): Attachment<HTMLElement> {
     };
 
     const control = element.querySelector<HTMLElement>("input, select, button, [role='slider']") ?? element;
-    control.setAttribute("aria-description", text);
+    const named = control.getAttribute("aria-label") === text || control.textContent?.trim() === text;
+    if (!named) control.setAttribute("aria-description", text);
 
     element.addEventListener(
       "pointerenter",

@@ -75,14 +75,14 @@
         Output folder
         <small class="path">{settings.outputDir}</small>
       </span>
-      <button class="plain" aria-label="Browse" title="Browse" onclick={() => browse("outputDir")}><BrowseIcon size={17} /></button>
+      <button class="plain" aria-label="Browse" {@attach hint("Browse")} onclick={() => browse("outputDir")}><BrowseIcon size={17} /></button>
     </div>
     <div class="row" {@attach hint("Where instant replay keeps the footage it's holding. It's written to the whole time, so pick a drive with free space.")}>
       <span class="stack">
         Replay buffer folder
         <small class="path">{settings.bufferDir}</small>
       </span>
-      <button class="plain" aria-label="Browse" title="Browse" onclick={() => browse("bufferDir")}><BrowseIcon size={17} /></button>
+      <button class="plain" aria-label="Browse" {@attach hint("Browse")} onclick={() => browse("bufferDir")}><BrowseIcon size={17} /></button>
     </div>
     <label class="row" {@attach hint("Detects games, files clips under each game, and lets you record only the game.")}>
       <span>Game features</span>
@@ -194,7 +194,7 @@
         {/if}
       </span>
       {#if updates.status === "ready"}
-        <button class="plain" disabled={recording} title={recording ? "Stop the recording first" : undefined} onclick={installUpdate}>
+        <button class="plain" disabled={recording} {@attach hint(recording ? "Stop the recording first" : undefined)} onclick={installUpdate}>
           Restart to update
         </button>
       {:else}

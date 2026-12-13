@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "$lib/hints.svelte";
   import { onMount } from "svelte";
   import StatsIcon from "@lucide/svelte/icons/activity";
   import OpenIcon from "@lucide/svelte/icons/app-window";
@@ -187,15 +188,15 @@
           {#if page.name === "main"}
             <h1>Crystoleum</h1>
             <span class="where">{status.game ?? ""}</span>
-            <button class="icon" aria-label="Open Crystoleum" title="Open Crystoleum" onclick={() => openMain()}>
+            <button class="icon" aria-label="Open Crystoleum" {@attach hint("Open Crystoleum")} onclick={() => openMain()}>
               <OpenIcon size="1.25rem" />
             </button>
           {:else}
-            <button class="icon" aria-label="Back" onclick={back}><BackIcon size="1.35rem" /></button>
+            <button class="icon" aria-label="Back" {@attach hint("Back")} onclick={back}><BackIcon size="1.35rem" /></button>
             <h1>{titles[page.name] ?? (clip ? time.format(clip.modified) : "")}</h1>
             <span class="where">{clip?.game ?? ""}</span>
           {/if}
-          <button class="icon" aria-label="Close" onclick={() => closeOverlay()}>
+          <button class="icon" aria-label="Close" {@attach hint("Close")} onclick={() => closeOverlay()}>
             <CloseIcon size="1.35rem" />
           </button>
         </header>

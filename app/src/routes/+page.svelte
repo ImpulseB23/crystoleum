@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "$lib/hints.svelte";
   import { onMount } from "svelte";
   import FilmIcon from "@lucide/svelte/icons/film";
   import GamepadIcon from "@lucide/svelte/icons/gamepad-2";
@@ -381,7 +382,7 @@
               Output folder
               <small>{settings.outputDir}</small>
             </span>
-            <button class="browse" aria-label="Browse" title="Browse" onclick={() => browse(settings)}>
+            <button class="browse" aria-label="Browse" {@attach hint("Browse")} onclick={() => browse(settings)}>
               <BrowseIcon size={17} />
             </button>
           </div>
@@ -443,22 +444,22 @@
         <div class="tools">
           {#if status.recording}
             {@const label = status.paused ? "Resume recording" : "Pause recording"}
-            <button aria-label={label} title={label} aria-pressed={status.paused} disabled={busy} onclick={() => run(togglePause)}>
+            <button aria-label={label} {@attach hint(label)} aria-pressed={status.paused} disabled={busy} onclick={() => run(togglePause)}>
               {#if status.paused}<PlayIcon size={18} />{:else}<PauseIcon size={18} />{/if}
             </button>
           {/if}
-          <button aria-label="Take screenshot" title="Take screenshot" disabled={busy} onclick={() => run(takeScreenshot)}>
+          <button aria-label="Take screenshot" {@attach hint("Take screenshot")} disabled={busy} onclick={() => run(takeScreenshot)}>
             <CameraIcon size={18} />
           </button>
           {#if settings.microphone}
             {@const label = status.micMuted ? "Unmute microphone" : "Mute microphone"}
-            <button aria-label={label} title={label} aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
+            <button aria-label={label} {@attach hint(label)} aria-pressed={status.micMuted} onclick={() => run(toggleMic)}>
               {#if status.micMuted}<MicOffIcon size={18} />{:else}<MicIcon size={18} />{/if}
             </button>
           {/if}
           {#if settings.systemAudio}
             {@const label = status.desktopMuted ? "Unmute desktop audio" : "Mute desktop audio"}
-            <button class:muted={status.desktopMuted} aria-label={label} title={label} aria-pressed={status.desktopMuted} onclick={() => (status.desktopMuted ? run(toggleDesktopAudio) : (muting = true))}>
+            <button class:muted={status.desktopMuted} aria-label={label} {@attach hint(label)} aria-pressed={status.desktopMuted} onclick={() => (status.desktopMuted ? run(toggleDesktopAudio) : (muting = true))}>
               {#if status.desktopMuted}<VolumeOffIcon size={18} />{:else}<VolumeIcon size={18} />{/if}
             </button>
           {/if}
@@ -495,7 +496,7 @@
             <MonitorIcon size={16} />
             <div class="stack">
               <span>{status.source}</span>
-              <small class="numeric" title={status.video.encoder.replace(/ MFT$/, "")}>
+              <small class="numeric" {@attach hint(status.video.encoder.replace(/ MFT$/, ""))}>
                 {status.video.width} × {status.video.height}, {status.video.fps} fps
               </small>
             </div>
@@ -507,7 +508,7 @@
             </div>
           {/if}
           {#if settings.systemAudio}
-            <div class="line" class:muted={status.desktopMuted} title="Desktop audio">
+            <div class="line" class:muted={status.desktopMuted} {@attach hint("Desktop audio")}>
               {#if status.desktopMuted}
                 <VolumeOffIcon size={16} />
                 <div class="stack">
@@ -523,7 +524,7 @@
             </div>
           {/if}
           {#if settings.microphone}
-            <div class="line quiet" title="Microphone">
+            <div class="line quiet" {@attach hint("Microphone")}>
               {#if status.micMuted}
                 <MicOffIcon size={16} />
                 <span>Microphone muted</span>
@@ -566,7 +567,7 @@
           <button aria-current={view === "games"} onclick={() => (view = "games")}><GamepadIcon size={16} />Games</button>
         {/if}
         <button aria-current={view === "settings"} onclick={() => (view = "settings")}>
-          <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" title="A shortcut needs attention"></span>{:else if updates.status === "ready"}<span class="flag" title="Update ready"></span>{/if}
+          <SettingsIcon size={16} />Settings{#if app.hotkeyErrors.length}<span class="flag" {@attach hint("A shortcut needs attention")}></span>{:else if updates.status === "ready"}<span class="flag" {@attach hint("Update ready")}></span>{/if}
         </button>
       </nav>
       <div class="scroll">

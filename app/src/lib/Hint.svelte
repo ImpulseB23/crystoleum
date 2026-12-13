@@ -21,8 +21,10 @@
     const from = anchor.getBoundingClientRect();
     const box = element.getBoundingClientRect();
     const below = from.bottom + GAP;
+    // Under the start of a wide row, centred on anything smaller.
+    const left = from.width > box.width * 2 ? from.left : from.left + (from.width - box.width) / 2;
     place = {
-      x: Math.max(EDGE, Math.min(from.left, innerWidth - box.width - EDGE)),
+      x: Math.max(EDGE, Math.min(left, innerWidth - box.width - EDGE)),
       y: below + box.height > innerHeight - EDGE ? from.top - box.height - GAP : below,
     };
   });
@@ -46,6 +48,8 @@
     position: fixed;
     inset: auto;
     margin: 0;
+    /* Sized by its text alone: where it last stood must not squeeze it. */
+    width: max-content;
     max-width: 19rem;
     padding: 0.5rem 0.7rem;
     border: 1px solid var(--line);

@@ -248,7 +248,7 @@
       <button
         class="icon"
         aria-label="Download"
-        title="Download"
+        {@attach hint("Download")}
         disabled={!info || silent || progress !== null}
         onclick={() => run("downloads")}
       >
@@ -258,7 +258,7 @@
       <button
         class="icon primary"
         aria-label="Copy"
-        title="Copy"
+        {@attach hint("Copy")}
         disabled={!info || silent || progress !== null}
         onclick={() => run("clipboard")}
         autofocus
