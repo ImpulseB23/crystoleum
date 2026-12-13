@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import RemoveIcon from "@lucide/svelte/icons/x";
   import Knob from "./Knob.svelte";
   import {
@@ -134,7 +135,7 @@
 
   <section>
     <h2>Source</h2>
-    <label class="row">
+    <label class="row" {@attach hint("What gets recorded: one screen, one window, or only games while they run.")}>
       <span class="stack">
         Capture
         {#if settings.source.kind === "window"}<small>Only this window and its audio</small>{/if}
@@ -160,7 +161,7 @@
 
   <section>
     <h2>Instant replay</h2>
-    <label class="row">
+    <label class="row" {@attach hint("Keeps the most recent moments in a buffer the whole time, so something can be saved after it happened.")}>
       <span>Enabled</span>
       <input
         type="checkbox"
@@ -177,6 +178,7 @@
     <div class="knobs">
       <Knob
         label="Resolution"
+        help="The height of the recorded picture. Native matches your screen. Lower values make smaller files."
         stops={resolutions}
         value={settings.resolution}
         format={(lines) => `${lines || output.screenHeight}p`}
@@ -186,6 +188,7 @@
       />
       <Knob
         label="Frame rate"
+        help="Frames recorded per second. Higher looks smoother in motion and makes larger files."
         stops={[30, 60, 120]}
         value={settings.fps}
         format={String}
@@ -196,6 +199,7 @@
       <div class="bitrate">
         <Knob
           label="Bitrate"
+          help="The most data a second of video may use. Higher keeps more detail in fast scenes. Auto picks a limit for your resolution and frame rate."
           stops={bitrates}
           value={output.video.mbps}
           mark={output.video.recommended}
@@ -233,7 +237,7 @@
         </div>
       {/if}
     </dl>
-    <label class="row">
+    <label class="row" {@attach hint("How the video is compressed. H.264 plays everywhere. HEVC and AV1 give the same picture in a smaller file, but older devices and some apps can't play them.")}>
       <span class="stack">
         Codec
         {#if settings.codec !== "h264"}<small>Smaller files</small>{/if}
@@ -245,7 +249,7 @@
       </select>
     </label>
     {#if tenBitCodecs.includes(settings.codec)}
-      <label class="row">
+      <label class="row" {@attach hint("Records more shades of each colour, which smooths gradients like skies and smoke. Some players and editors can't open 10-bit files.")}>
         <span>10-bit color</span>
         <input
           type="checkbox"
@@ -260,11 +264,8 @@
 
   <section>
     <h2>Video</h2>
-    <label class="row">
-      <span class="stack">
-        Stretched resolution
-        <small>4:3 and other stretched games fill the frame, no black bars</small>
-      </span>
+    <label class="row" {@attach hint("Games played stretched, such as 4:3, are recorded stretched to fill the frame, with no black bars.")}>
+      <span>Stretched resolution</span>
       <input
         type="checkbox"
         role="switch"
@@ -273,7 +274,7 @@
         onchange={(e) => set("stretch", e.currentTarget.checked)}
       />
     </label>
-    <label class="row">
+    <label class="row" {@attach hint("Shows the mouse pointer in recordings.")}>
       <span>Cursor</span>
       <input
         type="checkbox"
@@ -283,7 +284,7 @@
         onchange={(e) => set("cursor", e.currentTarget.checked)}
       />
     </label>
-    <label class="row">
+    <label class="row" {@attach hint("Leaves out frames where the picture didn't change. Files get smaller, but the frame rate is no longer constant, which editing software handles poorly.")}>
       <span>Skip duplicate frames</span>
       <input
         type="checkbox"
@@ -297,7 +298,7 @@
 
   <section>
     <h2>Audio</h2>
-    <label class="row">
+    <label class="row" {@attach hint("Records the sound your PC plays.")}>
       <span>Desktop audio</span>
       <input
         type="checkbox"
@@ -308,7 +309,7 @@
       />
     </label>
     {#if settings.systemAudio && settings.source.kind !== "window"}
-      <div class="row device">
+      <div class="row device" {@attach hint("Everything records all sound the PC plays. Chosen apps records only the apps you pick.")}>
         <span>Record</span>
         <div class="choice" role="radiogroup" aria-label="Desktop audio from">
           <button role="radio" aria-checked={settings.audioMode === "all"} disabled={recording} onclick={() => set("audioMode", "all")}>
@@ -327,7 +328,7 @@
             <span class="numeric">{settings.desktopVolume}%</span>
           </span>
         </label>
-        <label class="row device">
+        <label class="row device" {@attach hint("While desktop audio is muted, the sound is still kept with the clip for this long and can be brought back from the clip's menu. After that it's deleted.")}>
           <span>Keep muted audio</span>
           <select
             value={settings.keepMutedHours}
@@ -340,7 +341,7 @@
             <option value={168}>7 days</option>
           </select>
         </label>
-        <div class="row device">
+        <div class="row device" {@attach hint("Apps whose sound is left out of recordings.")}>
           <span>Muted apps</span>
           <span class="blocked">
             {#each settings.audioBlocked as exe (exe)}
@@ -388,7 +389,7 @@
         {/each}
       {/if}
     {/if}
-    <label class="row">
+    <label class="row" {@attach hint("Records your microphone along with the video.")}>
       <span>Microphone</span>
       <input
         type="checkbox"
@@ -406,7 +407,7 @@
           <span class="numeric">{settings.micVolume}%</span>
         </span>
       </label>
-      <label class="row device">
+      <label class="row device" {@attach hint("Removes sound from your speakers that the microphone picks up.")}>
         <span>Echo cancellation</span>
         <input
           type="checkbox"
@@ -416,7 +417,7 @@
           onchange={(e) => set("micEcho", e.currentTarget.checked)}
         />
       </label>
-      <label class="row device">
+      <label class="row device" {@attach hint("Removes steady background noise such as fans and hum.")}>
         <span>Noise suppression</span>
         <input
           type="checkbox"
@@ -426,7 +427,7 @@
           onchange={(e) => set("micSuppression", e.currentTarget.checked)}
         />
       </label>
-      <label class="row device">
+      <label class="row device" {@attach hint("Evens out your voice: quiet speech is raised and loud moments are held back.")}>
         <span>Compressor</span>
         <input
           type="checkbox"
@@ -448,7 +449,7 @@
         </label>
       {/each}
     {/if}
-    <label class="row">
+    <label class="row" {@attach hint("Saves each app and the microphone as its own track, so each can be muted, trimmed or mixed after recording.")}>
       <span>Separate audio tracks <small>One per app</small></span>
       <input
         type="checkbox"

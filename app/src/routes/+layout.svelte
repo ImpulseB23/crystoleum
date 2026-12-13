@@ -1,5 +1,6 @@
 <script lang="ts">
   import ContextMenu from "$lib/ContextMenu.svelte";
+  import Hint from "$lib/Hint.svelte";
 
   let { children } = $props();
 </script>
@@ -9,3 +10,4 @@
 
 {@render children()}
 <ContextMenu />
+<Hint />

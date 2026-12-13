@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   interface Props {
     label: string;
+    /** What the knob changes, shown on hover. */
+    help?: string;
     stops: readonly number[];
     value: number;
     /** What a stop reads as in the middle of the knob. */
@@ -15,7 +18,7 @@
     /** Called when the knob settles on a new stop. */
     onchange: (value: number) => void;
   }
-  let { label, stops, value, format, detail, mark, disabled = false, oninput, onchange }: Props = $props();
+  let { label, help, stops, value, format, detail, mark, disabled = false, oninput, onchange }: Props = $props();
 
   // The same three-quarter sweep as the replay dial, open at the bottom.
   const CENTER = 60;
@@ -152,7 +155,7 @@
   }
 </script>
 
-<div class="cell">
+<div class="cell" {@attach help ? hint(help) : undefined}>
   <div
     class="knob"
     class:dragging

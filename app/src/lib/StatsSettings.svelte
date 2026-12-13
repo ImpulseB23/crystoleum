@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import { frameAccess, requestFrameAccess, type FrameAccess, type Settings, type Stat } from "./api";
 
   interface Props {
@@ -52,7 +53,7 @@
 
 <section>
   <h2>Statistics</h2>
-  <label class="row">
+  <label class="row" {@attach hint("Shows live numbers such as fps in a corner of the screen.")}>
     <span>Statistics overlay</span>
     <input
       type="checkbox"
@@ -62,7 +63,7 @@
     />
   </label>
   {#if games}
-    <label class="row">
+    <label class="row" {@attach hint("Hides the statistics while anything but a game is in front.")}>
       <span>Only in games</span>
       <input
         type="checkbox"

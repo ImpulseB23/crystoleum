@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import BrowseIcon from "@lucide/svelte/icons/folder-open";
   import { getVersion } from "@tauri-apps/api/app";
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
@@ -60,7 +61,7 @@
 <div class="panel">
   <section>
     <h2>General</h2>
-    <label class="row">
+    <label class="row" {@attach hint("Opens Crystoleum in the tray when you sign in, with instant replay running.")}>
       <span>Start with Windows</span>
       <input
         type="checkbox"
@@ -69,21 +70,21 @@
         onchange={(e) => setAutostart(e.currentTarget.checked)}
       />
     </label>
-    <div class="row">
+    <div class="row" {@attach hint("Where clips, recordings and screenshots are saved.")}>
       <span class="stack">
         Output folder
         <small class="path">{settings.outputDir}</small>
       </span>
       <button class="plain" aria-label="Browse" title="Browse" onclick={() => browse("outputDir")}><BrowseIcon size={17} /></button>
     </div>
-    <div class="row">
+    <div class="row" {@attach hint("Where instant replay keeps the footage it's holding. It's written to the whole time, so pick a drive with free space.")}>
       <span class="stack">
         Replay buffer folder
         <small class="path">{settings.bufferDir}</small>
       </span>
       <button class="plain" aria-label="Browse" title="Browse" onclick={() => browse("bufferDir")}><BrowseIcon size={17} /></button>
     </div>
-    <label class="row">
+    <label class="row" {@attach hint("Detects games, files clips under each game, and lets you record only the game.")}>
       <span>Game features</span>
       <input
         type="checkbox"
@@ -108,7 +109,7 @@
         onchange={(e) => onchange({ ...settings, vulkanOverlay: e.currentTarget.checked })}
       />
     </label>
-    <label class="row">
+    <label class="row" {@attach hint("Shows a small pop-up when a replay, recording or screenshot is saved.")}>
       <span>Notifications</span>
       <input
         type="checkbox"
@@ -132,7 +133,7 @@
         </select>
       </label>
     {/if}
-    <label class="row">
+    <label class="row" {@attach hint("Caps how much space saved clips may use. When it's reached, the oldest clips are deleted first. Favourites are kept.")}>
       <span class="stack">
         Storage limit
         {#if settings.storageLimitGb}<small>Oldest clips are deleted first. Favourites are kept.</small>{/if}
@@ -167,7 +168,7 @@
         />
       </div>
     {/each}
-    <div class="row">
+    <div class="row" {@attach hint("Adds Crystoleum buttons to an Elgato Stream Deck.")}>
       <span>Stream Deck plugin</span>
       <button class="plain" onclick={() => getStreamDeckPlugin()}>Download</button>
     </div>

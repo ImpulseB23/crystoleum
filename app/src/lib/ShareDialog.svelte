@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from "./hints.svelte";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import {
@@ -154,13 +155,13 @@
   {#if clip}
     <h2 id="share-title">Share</h2>
 
-    <label class="field switch">
+    <label class="field switch" {@attach hint("Makes a 60 fps copy with motion blur blended from high frame rate footage, slightly richer colour and high-quality compression. Takes longer to make.")}>
       <span>Montage look</span>
       <input type="checkbox" role="switch" bind:checked={montage} disabled={progress !== null} />
     </label>
 
     {#if !montage}
-    <div class="field">
+    <div class="field" {@attach hint("Original keeps the recording's quality. Each step down makes a smaller file with less fine detail.")}>
       <span class="label">Compression</span>
       <div class="options" role="radiogroup" aria-label="Compression">
         {#each levels as l}
@@ -194,7 +195,7 @@
     </div>
 
     {#if tracked}
-      <div class="field">
+      <div class="field" {@attach hint("The tracks included in the copy.")}>
         <span class="label">Audio</span>
         <div class="options tracks">
           {#each clip.tracks as name, track}
