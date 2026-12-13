@@ -1045,6 +1045,7 @@ pub fn run() {
             clips::edit_clip,
             clips::open_clip,
             clips::reveal_clip,
+            clips::export_tracks,
             clips::open_folder,
             open_logs,
             get_stream_deck_plugin,

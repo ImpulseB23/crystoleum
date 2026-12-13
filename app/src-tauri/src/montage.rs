@@ -29,7 +29,7 @@ pub struct Montage {
     levels: Option<Vec<f32>>,
 }
 
-fn ffmpeg() -> Result<PathBuf, String> {
+pub(crate) fn ffmpeg() -> Result<PathBuf, String> {
     let path = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("ffmpeg.exe");

@@ -636,6 +636,99 @@ fn without(start: f64, end: f64, gaps: &[(f64, f64)]) -> Vec<(f64, f64)> {
     left
 }
 
+/// What a clip's sound track is called: what it holds when that's known, its number otherwise.
+/// `first` is how many tracks come before the named ones, and `count` how many there are.
+fn track_name(names: &[String], first: usize, count: usize, nth: usize) -> String {
+    match nth
+        .checked_sub(first)
+        .and_then(|named| names.get(named))
+        .filter(|_| first + names.len() == count)
+    {
+        Some(name) => name.clone(),
+        None if count == 1 => "Audio".to_string(),
+        None => format!("Track {}", nth + 1 - first.min(nth)),
+    }
+}
+
+/// Saves a clip for an editor, in a folder of its own in Downloads: the picture in one file and
+/// each sound track in another, named after what it holds, since an editor shows file names and
+/// not the names of tracks. Nothing is encoded again. Returns the picture's file.
+#[tauri::command(async)]
+pub fn export_tracks(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: PathBuf,
+) -> Result<PathBuf, String> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+
+    if !is_clip(&state, &path)
+        || !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    {
+        return Err("Not a clip".into());
+    }
+    let ffmpeg = crate::montage::ffmpeg()?;
+    let count = crystoleum_engine::audio_tracks(&path).map_err(|e| e.message())?;
+    let known = lock(&state.settings).tracks.get(&path).cloned();
+    let (first, names) = match &known {
+        Some(tracks) => (tracks.mixed as usize, tracks.names.as_slice()),
+        None => (0, [].as_slice()),
+    };
+    // The mix is the others at once, so it only goes out when it's all there is.
+    let first = if first < count { first } else { 0 };
+
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
+    let mut dir = downloads.join(&*stem);
+    let mut copy = 2;
+    while dir.exists() {
+        dir = downloads.join(format!("{stem} ({copy})"));
+        copy += 1;
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let picture = dir.join(format!("{stem}.mp4"));
+    let mut command = std::process::Command::new(ffmpeg);
+    command.args(["-v", "error", "-nostdin", "-i"]).arg(&path);
+    command.args(["-map", "0:v:0", "-c", "copy", "-movflags", "+faststart"]);
+    command.arg(&picture);
+    let mut taken = std::collections::HashSet::new();
+    for nth in first..count {
+        let name: String = track_name(names, first, count, nth)
+            .chars()
+            .map(|c| {
+                if r#"<>:"/\|?*"#.contains(c) || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let mut file = format!("{stem} - {name}.m4a");
+        let mut same = 2;
+        while !taken.insert(file.to_lowercase()) {
+            file = format!("{stem} - {name} {same}.m4a");
+            same += 1;
+        }
+        command.args(["-map", &format!("0:a:{nth}"), "-c", "copy"]);
+        command.arg(dir.join(file));
+    }
+    command.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+    let output = command.output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        let _ = std::fs::remove_dir_all(&dir);
+        log::warn!(
+            "export of {} failed: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        return Err("Couldn't export the clip".into());
+    }
+    Ok(picture)
+}
+
 /// Splits a clip's sound tracks into one file each, so the player can play them side by side
 /// at separate levels. The files live in the cache and are replaced when another clip is opened.
 #[tauri::command(async)]
@@ -656,14 +749,6 @@ pub fn clip_tracks(
     };
     let mics = known.as_ref().map_or([].as_slice(), |t| t.mics.as_slice());
     let processing = editor_processing(&state, &path);
-    let name = |nth: usize| match names
-        .get(nth - first)
-        .filter(|_| first + names.len() == count)
-    {
-        Some(name) => name.clone(),
-        None if count == 1 => "Audio".to_string(),
-        None => format!("Track {}", nth - first + 1),
-    };
 
     // A folder per version of the clip: editing or replacing the file gives it a new one.
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -714,7 +799,7 @@ pub fn clip_tracks(
             };
             let peaks = crystoleum_engine::waveform(&path, nth, 600).map_err(|e| e.message())?;
             Ok(TrackFile {
-                name: name(nth),
+                name: track_name(names, first, count, nth),
                 path: file,
                 voiced,
                 peaks,

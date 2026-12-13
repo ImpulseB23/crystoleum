@@ -288,6 +288,8 @@ export const copyClip = (path: string) => copyClips([path]);
 export const listClips = () => invoke<Clip[]>("list_clips");
 export const openClip = (path: string) => invoke<void>("open_clip", { path });
 export const revealClip = (path: string) => invoke<void>("reveal_clip", { path });
+/** Saves the picture and each sound track as files of their own in Downloads. Returns the picture's. */
+export const exportTracks = (path: string) => invoke<string>("export_tracks", { path });
 export const openFolder = () => invoke<void>("open_folder");
 export const openLogs = () => invoke<void>("open_logs");
 export const frameAccess = () => invoke<FrameAccess>("frame_access");
