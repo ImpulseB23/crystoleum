@@ -6,7 +6,9 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import HotkeyInput from "./HotkeyInput.svelte";
   import StatsSettings from "./StatsSettings.svelte";
+  import { notesSince } from "./releaseNotes";
   import { checkForUpdate, installUpdate, updates } from "./updates.svelte";
+  import { whatsNew } from "./whatsNew.svelte";
   import { getStreamDeckPlugin, openLogs, type Action, type HotkeyError, type Settings } from "./api";
 
   interface Props {
@@ -23,6 +25,7 @@
   $effect(() => {
     getVersion().then((v) => (version = v));
   });
+  const notes = $derived(version ? notesSince("0.0.0", version) : undefined);
   let resetting = $state(false);
 
   const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
@@ -203,6 +206,12 @@
         </button>
       {/if}
     </div>
+    {#if notes}
+      <div class="row">
+        <span>What's new</span>
+        <button class="plain" onclick={() => (whatsNew.note = notes)}>Show</button>
+      </div>
+    {/if}
     <div class="row">
       <span>Tour</span>
       <button class="plain" onclick={() => onchange({ ...settings, toured: false })}>Show</button>

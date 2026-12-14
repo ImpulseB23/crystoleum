@@ -446,6 +446,16 @@ fn get_stream_deck_plugin(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_changelog(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(
+            "https://github.com/ImpulseB23/crystoleum/blob/main/CHANGELOG.md",
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn take_pending_clip(state: State<'_, App>) -> Option<PathBuf> {
     lock(&state.pending_clip).take()
 }
@@ -1054,6 +1064,7 @@ pub fn run() {
             clips::open_folder,
             open_logs,
             get_stream_deck_plugin,
+            open_changelog,
             frame_access,
             request_frame_access,
             clips::delete_clip,

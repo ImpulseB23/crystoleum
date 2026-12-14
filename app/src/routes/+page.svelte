@@ -27,7 +27,9 @@
   import Games from "$lib/Games.svelte";
   import SettingsPanel from "$lib/Settings.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
+  import PatchNotes from "$lib/PatchNotes.svelte";
   import Tour, { type Step } from "$lib/Tour.svelte";
+  import { announceUpdate } from "$lib/whatsNew.svelte";
   import {
     audioLevels,
     clock,
@@ -300,7 +302,10 @@
 
   onMount(() => {
     showPending();
-    getState().then(accept);
+    getState().then((state) => {
+      accept(state);
+      announceUpdate(state.settings.toured);
+    });
     listClips().then((list) => (clips = list));
     const tick = setInterval(() => {
       now = Date.now();
@@ -409,6 +414,7 @@
   {#if settings.welcomed && !settings.toured}
     <Tour steps={tourSteps(settings)} ondone={() => change({ ...settings, toured: true })} />
   {/if}
+  <PatchNotes />
   <TitleBar recording={status.recording ? elapsed : null} paused={status.paused} />
   <main>
     <aside class:replaying={status.replaying} class:recording={status.recording}>

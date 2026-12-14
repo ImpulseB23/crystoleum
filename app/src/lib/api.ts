@@ -306,6 +306,7 @@ export const frameAccess = () => invoke<FrameAccess>("frame_access");
 /** Shows the administrator prompt, and returns what's allowed afterwards. */
 export const requestFrameAccess = () => invoke<FrameAccess>("request_frame_access");
 export const getStreamDeckPlugin = () => invoke<void>("get_stream_deck_plugin");
+export const openChangelog = () => invoke<void>("open_changelog");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 /** Programs that have played sound, for choosing which ones to record. */
