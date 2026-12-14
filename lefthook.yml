@@ -1,0 +1,15 @@
+# Quick checks only; CI runs clippy and the tests.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: rustfmt
+      glob: "*.rs"
+      run: cargo fmt --all --check
+
+    - name: svelte-check
+      # `**` means one or more folders, so the top level is listed too.
+      glob:
+        - "app/src/*.{svelte,ts}"
+        - "app/src/**/*.{svelte,ts}"
+      root: app
+      run: npm run check

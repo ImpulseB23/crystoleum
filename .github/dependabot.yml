@@ -1,0 +1,44 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      rust-deps:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm-deps:
+        patterns: ["*"]
+        exclude-patterns: ["@tauri-apps/*"]
+      tauri:
+        patterns: ["@tauri-apps/*"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /streamdeck
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      streamdeck-deps:
+        patterns: ["*"]
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 3

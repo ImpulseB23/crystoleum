@@ -1,0 +1,24 @@
+[files]
+extend-exclude = [
+  "CHANGELOG.md",
+  "Cargo.lock",
+  "app/package-lock.json",
+  "streamdeck/package-lock.json",
+  "app/src-tauri/icons/",
+]
+
+[default]
+# Windows file-operation constants: FO_DELETE, FOF_ALLOWUNDO and the like.
+extend-ignore-identifiers-re = ["^FOF?_[A-Z_]+$"]
+
+[default.extend-words]
+# the variable font's width axis
+wdth = "wdth"
+# the media element's event
+seeked = "seeked"
+# an MP4 box
+trak = "trak"
+# Clair Obscur, a game title
+Obscur = "Obscur"
+# DVTARGETDEVICE pointer in FORMATETC
+ptd = "ptd"
