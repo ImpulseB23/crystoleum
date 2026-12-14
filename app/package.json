@@ -14,6 +14,7 @@
     "tauri": "tauri",
     "ffmpeg": "node scripts/ffmpeg.mjs",
     "layer": "node scripts/layer.mjs",
+    "test": "vitest run",
     "test:layout": "playwright test"
   },
   "license": "GPL-3.0-or-later",
@@ -34,6 +35,7 @@
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   }
 }

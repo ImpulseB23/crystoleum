@@ -53,6 +53,8 @@ jobs:
         working-directory: app
       - run: npm run check
         working-directory: app
+      - run: npm test
+        working-directory: app
 
   streamdeck:
     runs-on: windows-latest
