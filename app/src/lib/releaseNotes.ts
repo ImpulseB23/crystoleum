@@ -38,6 +38,8 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     fixes: [
       "The selection toolbar fits narrow windows, with less-used actions under More.",
       "Recording and audio keep their timing while other programs are working hard.",
+      "These notes: they show once after an update, and again from Settings.",
+      "Uninstall is in Settings, under About.",
     ],
   },
   {

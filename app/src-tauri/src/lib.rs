@@ -17,6 +17,7 @@ mod settings;
 mod snip;
 mod stats;
 mod toast;
+mod uninstall;
 mod updates;
 
 use std::path::PathBuf;
@@ -443,6 +444,18 @@ fn get_stream_deck_plugin(app: AppHandle) -> Result<(), String> {
     app.opener()
         .open_url("https://crystoleum.app/download/streamdeck", None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Hands over to the installer's uninstaller and quits, so it can remove the files.
+#[tauri::command]
+fn uninstall_app(app: AppHandle) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = uninstall::uninstaller(&exe).ok_or(
+        "This copy wasn't installed with the installer. Remove it in Windows Settings, under Apps.",
+    )?;
+    uninstall::start(&path).map_err(|e| e.to_string())?;
+    quit(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1065,6 +1078,7 @@ pub fn run() {
             open_logs,
             get_stream_deck_plugin,
             open_changelog,
+            uninstall_app,
             frame_access,
             request_frame_access,
             clips::delete_clip,

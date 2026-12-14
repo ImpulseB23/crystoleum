@@ -9,7 +9,7 @@
   import { notesSince } from "./releaseNotes";
   import { checkForUpdate, installUpdate, updates } from "./updates.svelte";
   import { whatsNew } from "./whatsNew.svelte";
-  import { getStreamDeckPlugin, openLogs, type Action, type HotkeyError, type Settings } from "./api";
+  import { getStreamDeckPlugin, openLogs, uninstallApp, type Action, type HotkeyError, type Settings } from "./api";
 
   interface Props {
     settings: Settings;
@@ -27,6 +27,8 @@
   });
   const notes = $derived(version ? notesSince("0.0.0", version) : undefined);
   let resetting = $state(false);
+  let uninstalling = $state(false);
+  let uninstallError = $state("");
 
   const shortcuts: { action: Action; key: keyof Settings["hotkeys"]; label: string }[] = [
     { action: "toggleOverlay", key: "overlay", label: "Overlay" },
@@ -241,6 +243,37 @@
         </span>
       {:else}
         <button class="plain" onclick={() => (resetting = true)}>Reset</button>
+      {/if}
+    </div>
+    <div class="row">
+      <span class="stack">
+        Uninstall
+        {#if uninstallError}
+          <small class="problem">{uninstallError}</small>
+        {/if}
+      </span>
+      {#if uninstalling}
+        <span class="confirm">
+          <button class="plain" onclick={() => (uninstalling = false)}>Cancel</button>
+          <button
+            class="plain danger"
+            onclick={() => {
+              uninstalling = false;
+              uninstallApp().catch((error) => (uninstallError = String(error)));
+            }}
+          >
+            Uninstall
+          </button>
+        </span>
+      {:else}
+        <button
+          class="plain"
+          disabled={recording}
+          {@attach hint(recording ? "Stop the recording first" : "Opens the Windows uninstaller and closes Crystoleum")}
+          onclick={() => (uninstalling = true)}
+        >
+          Uninstall
+        </button>
       {/if}
     </div>
   </section>

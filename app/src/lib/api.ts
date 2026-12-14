@@ -307,6 +307,8 @@ export const frameAccess = () => invoke<FrameAccess>("frame_access");
 export const requestFrameAccess = () => invoke<FrameAccess>("request_frame_access");
 export const getStreamDeckPlugin = () => invoke<void>("get_stream_deck_plugin");
 export const openChangelog = () => invoke<void>("open_changelog");
+/** Opens the Windows uninstaller and closes the app. */
+export const uninstallApp = () => invoke<void>("uninstall_app");
 export const listSources = () => invoke<Sources>("list_sources");
 export const listMicrophones = () => invoke<Microphone[]>("list_microphones");
 /** Programs that have played sound, for choosing which ones to record. */
