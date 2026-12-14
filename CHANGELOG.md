@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.1](https://github.com/ImpulseB23/crystoleum/compare/v0.8.0...v0.8.1) (2026-12-14)
+
+
+### Features
+
+* capture and audio threads scheduled as media, gpu priority raised ([a082637](https://github.com/ImpulseB23/crystoleum/commit/a082637aa724872bb6e0c596b1aa45526b13bcce))
+* export dialog with track choice and separate audio files ([5296bb9](https://github.com/ImpulseB23/crystoleum/commit/5296bb9a9f430625e973decf4ac4f523c06f03d4))
+* frames are taken on their own thread and queued for the encoder ([127d616](https://github.com/ImpulseB23/crystoleum/commit/127d61635579eee8eeaa83aa85fd410d18d9a021))
+* patch notes after an update and in settings ([5c26cf7](https://github.com/ImpulseB23/crystoleum/commit/5c26cf719642186cd93245d7beaef7372e3e0b09))
+* split and remove in the editor, with undo ([e45f026](https://github.com/ImpulseB23/crystoleum/commit/e45f02642c23427b3b3f7a6797d546c1cecda799))
+* uninstall from settings ([3b5e52b](https://github.com/ImpulseB23/crystoleum/commit/3b5e52b99191fa29b67d81e247514c4808ab9efe))
+* updates from the tray, drag carries the whole selection ([c855b31](https://github.com/ImpulseB23/crystoleum/commit/c855b3117fce3e42c6f3ee817665d953fd5030b2))
+* **web:** install page, 404 page, shared stylesheet ([6175d78](https://github.com/ImpulseB23/crystoleum/commit/6175d787f2fcffda3de75caafd83a3891d7169af))
+* **web:** version under the download button, deploys on push ([7023e02](https://github.com/ImpulseB23/crystoleum/commit/7023e02a63c33995287d44b252ad38ce53b38b78))
+
+
+### Bug Fixes
+
+* selection toolbar fits narrow windows, less-used actions under more ([a447bc4](https://github.com/ImpulseB23/crystoleum/commit/a447bc43fe3d6e5957a1c79316e689359cdcc393))
+
 ## [0.8.0](https://github.com/ImpulseB23/crystoleum/compare/v0.7.0...v0.8.0) (2026-12-13)
 
 
