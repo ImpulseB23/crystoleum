@@ -608,6 +608,14 @@
       if (new URLSearchParams(location.search).has("soon")) {
         document.getElementById("note").textContent = "The first version isn't out yet. It's coming soon.";
         history.replaceState(null, "", location.pathname);
+      } else {
+        fetch("/version.json")
+          .then((response) => response.json())
+          .then(({ version }) => {
+            const note = document.getElementById("note");
+            if (version) note.textContent = `Version ${version}. ${note.textContent}`;
+          })
+          .catch(() => {});
       }
 
       // The dial counts up like the app's replay buffer; pressing it "saves" what it holds.

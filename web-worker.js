@@ -8,9 +8,24 @@ const DOWNLOADS = {
   "/download/streamdeck": `${LATEST}Crystoleum.streamDeckPlugin`,
 };
 
+// The page shows which version the button downloads. The update feed the app itself
+// reads already says, so it is asked at most once every few minutes.
+async function version(request, ctx) {
+  const cache = caches.default;
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const feed = await fetch(`${LATEST}latest.json`);
+  if (!feed.ok) return Response.json({ version: null }, { headers: { "Cache-Control": "no-store" } });
+  const { version, pub_date } = await feed.json();
+  const response = Response.json({ version, date: pub_date }, { headers: { "Cache-Control": "public, max-age=300" } });
+  ctx.waitUntil(cache.put(request, response.clone()));
+  return response;
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/version.json") return version(request, ctx);
     const file = DOWNLOADS[url.pathname];
     if (file) {
       // A published file answers with a redirect to the file; anything else means
