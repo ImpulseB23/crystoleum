@@ -6,6 +6,7 @@
   "assets": {
     "directory": "web",
     "binding": "ASSETS",
+    "not_found_handling": "404-page",
     "run_worker_first": ["/download/*", "/version.json"]
   },
   "routes": [{ "pattern": "crystoleum.app", "custom_domain": true }]
