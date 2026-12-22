@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/ImpulseB23/crystoleum/compare/v0.8.1...v0.8.2) (2026-12-22)
+
+
+### Features
+
+* videos and screenshots switch on the clips page ([4dbbc5c](https://github.com/ImpulseB23/crystoleum/commit/4dbbc5c6c9df211ccce7829b782e7f614d37da9c))
+
 ## [0.8.1](https://github.com/ImpulseB23/crystoleum/compare/v0.8.0...v0.8.1) (2026-12-14)
 
 

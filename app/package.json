@@ -1,6 +1,6 @@
 {
   "name": "crystoleum",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "description": "Screen recorder and instant replay",
   "type": "module",
