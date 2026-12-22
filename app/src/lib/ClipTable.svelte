@@ -3,6 +3,8 @@
   import ClipActions from "./ClipActions.svelte";
   import { clipMenu } from "./clipMenu";
   import { openMenu } from "./menu.svelte";
+  import VideoIcon from "@lucide/svelte/icons/film";
+  import ScreenshotIcon from "@lucide/svelte/icons/image";
   import { clock, dragClips, fileSize, type Clip } from "./api";
   import { durations, kindOf, loadDuration, picking, player, selected, dragged, togglePicked, whenVisible } from "./clipStore.svelte";
 
@@ -111,10 +113,11 @@
             }}
             {@attach hint(`Play ${clip.name}`)}
           >
-            {clip.name}
+            {#if clip.kind === "screenshot"}<ScreenshotIcon size={13} />{:else}<VideoIcon size={13} />{/if}
+            <span>{clip.name}</span>
           </button>
         </td>
-        {#if hasGames}<td>{clip.game ?? ""}</td>{/if}
+        {#if hasGames}<td class="game" {@attach hint(clip.game)}>{clip.game ?? ""}</td>{/if}
         <td class="numeric">{date.format(clip.modified)}</td>
         <td>{kindOf(clip)}</td>
         <td class="numeric right">{durations[clip.path] === undefined ? "" : clock(durations[clip.path])}</td>
@@ -186,17 +189,33 @@
 
   /* Takes whatever width the other columns leave, and truncates within it. */
   .name {
+    min-width: 11rem;
     max-width: 0;
     width: 100%;
   }
+  /* A long game name gives way to the file name. */
+  .game {
+    max-width: 9rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .name button {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     width: 100%;
     padding: 0;
     border: 0;
     background: transparent;
     color: var(--bone);
     text-align: left;
+  }
+  .name button :global(svg) {
+    flex: none;
+    color: var(--dim);
+  }
+  .name button span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

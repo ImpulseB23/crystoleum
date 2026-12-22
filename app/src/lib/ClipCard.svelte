@@ -7,6 +7,8 @@
   import { openMenu } from "./menu.svelte";
   import GameIcon from "./GameIcon.svelte";
   import MutedIcon from "@lucide/svelte/icons/volume-x";
+  import VideoIcon from "@lucide/svelte/icons/film";
+  import ScreenshotIcon from "@lucide/svelte/icons/image";
   import { clipThumbnail, clipUrl, clock, deleteClip, dragClips, fileSize, setFavourite, timeLeft, type Clip } from "./api";
   import { smooth } from "./smooth";
   import {
@@ -75,6 +77,7 @@
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
   const kind = $derived(kindOf(clip));
+  const TypeIcon = $derived(clip.kind === "screenshot" ? ScreenshotIcon : VideoIcon);
   const seconds = $derived(durations[clip.path]);
 
   $effect(() => {
@@ -127,9 +130,9 @@
       <video bind:this={preview} src={clipUrl(clip)} muted autoplay loop playsinline onloadedmetadata={start}></video>
       <canvas bind:this={picture} hidden></canvas>
     {/if}
-    {#if seconds !== undefined && !row}
-      <span class="length numeric">{clock(seconds)}</span>
-    {/if}
+    <span class="length numeric">
+      <TypeIcon size={row ? 11 : 12} />{#if seconds !== undefined && !row}{clock(seconds)}{/if}
+    </span>
     {#if clip.keptUntil && !row}
       <span class="kept" {@attach hint(`Audio muted, recoverable for ${timeLeft(clip.keptUntil)}`)}><MutedIcon size={13} /></span>
     {/if}
@@ -196,10 +199,24 @@
     position: absolute;
     right: 6px;
     bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-height: 1.3rem;
     padding: 0.05rem 0.4rem;
     border-radius: 4px;
     background: rgb(23 19 28 / 0.85);
     font-size: var(--step--1);
+  }
+  .length :global(svg) {
+    color: var(--dim);
+  }
+  .row .length {
+    right: 2px;
+    bottom: 2px;
+    min-height: 0;
+    padding: 0.12rem;
+    border-radius: 3px;
   }
   .kept {
     position: absolute;
