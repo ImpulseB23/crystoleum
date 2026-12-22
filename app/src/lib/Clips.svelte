@@ -60,8 +60,6 @@
   let headWidth = $state(0);
   // Below this the type switch shows icons in place of words.
   const brief = $derived(headWidth < 900);
-  // Narrower still, the two lists share one button.
-  const folded = $derived(headWidth < 560);
   /** How much of the toolbar fits: every button with its name, icons alone, or only the menu. */
   const room = $derived(barWidth >= 580 ? "wide" : barWidth >= 430 ? "icons" : "tight");
 
@@ -81,20 +79,6 @@
     if (videos.length) items.push({ label: "Compress", icon: CompressIcon, action: () => (compress.clips = videos) });
     if (videos.length > 1) items.push({ label: "Join", icon: JoinIcon, disabled: joining, action: joinSelected });
     if (room === "tight") items.push("separator", { label: "Delete", icon: DeleteIcon, action: deleteSelected });
-    openMenuAt(box.left, box.bottom + 4, items);
-  }
-
-  function filterMenu(event: MouseEvent) {
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const items: MenuEntry[] = filters.map((f) => ({
-      label: `${f.label} (${sets[f.value].length})`,
-      checked: filter === f.value,
-      action: () => (chosen = f.value),
-    }));
-    if (games.length) {
-      items.push("separator", { label: "All games", checked: !game, action: () => (picked = "") });
-      for (const name of games) items.push({ label: name, checked: game === name, action: () => (picked = name) });
-    }
     openMenuAt(box.left, box.bottom + 4, items);
   }
 
@@ -192,6 +176,25 @@
   const filters = $derived(everyFilter.filter((f) => media !== "screenshots" || !f.video));
   const filter = $derived(filters.some((f) => f.value === chosen) ? chosen : "all");
 
+  /** What the list is narrowed to, as the filter button says it. */
+  const narrowed = $derived(
+    [filter === "all" ? "" : everyFilter.find((f) => f.value === filter)!.label, game].filter(Boolean).join(", "),
+  );
+
+  function filterMenu(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: MenuEntry[] = filters.map((f) => ({
+      label: `${f.label} (${sets[f.value].length})`,
+      checked: filter === f.value,
+      action: () => (chosen = f.value),
+    }));
+    if (games.length) {
+      items.push("separator", { label: "All games", checked: !game, action: () => (picked = "") });
+      for (const name of games) items.push({ label: name, checked: game === name, action: () => (picked = name) });
+    }
+    openMenuAt(box.left, box.bottom + 4, items);
+  }
+
   // Shared copies are duplicates of clips already listed, so All leaves them out.
   const sets = $derived({
     all: ofGame.filter((c) => c.kind !== "shared"),
@@ -276,27 +279,9 @@
           </button>
         {/each}
       </div>
-      {#if folded}
-        <button class="filter" class:narrowed={filter !== "all" || game} aria-label="Filter" aria-haspopup="menu" {@attach hint("Filter")} onclick={filterMenu}>
-          <FilterIcon size={15} />
-        </button>
-      {:else}
-        <select aria-label="Show" value={filter} onchange={(e) => (chosen = e.currentTarget.value as Filter)}>
-          <button><selectedcontent></selectedcontent></button>
-          {#each filters as f}
-            <option value={f.value}>{f.label} ({sets[f.value].length})</option>
-          {/each}
-        </select>
-        {#if games.length}
-          <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
-            <button><selectedcontent></selectedcontent></button>
-            <option value="">All games</option>
-            {#each games as name}
-              <option value={name}>{name}</option>
-            {/each}
-          </select>
-        {/if}
-      {/if}
+      <button class="filter" class:narrowed={narrowed} aria-label="Filter" aria-haspopup="menu" {@attach hint(brief ? narrowed || "Filter" : undefined)} onclick={filterMenu}>
+        <FilterIcon size={15} />{#if !brief}<span>{narrowed || "Filter"}</span>{/if}
+      </button>
       <label class="search">
         <SearchIcon size={15} />
         <input type="search" placeholder="Search" aria-label="Search clips" bind:value={query} />
@@ -427,10 +412,6 @@
   }
   /* The narrowest the window goes: everything sits a little closer together. */
   @container (max-width: 29rem) {
-    header select {
-      gap: 0.3rem;
-      padding-inline: 0.55rem;
-    }
     .views button,
     .media button {
       padding: 0 0.42rem;
@@ -477,13 +458,6 @@
     border-color: var(--dim);
   }
 
-  /* As wide as what they say, up to a limit: a long game name is cut short with an ellipsis. */
-  header select {
-    flex: none;
-    max-width: 14rem;
-    font-size: var(--step--1);
-    white-space: nowrap;
-  }
 
   .views,
   .media {
@@ -524,14 +498,26 @@
     padding: 0 0.5rem;
   }
   .filter {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 2.25rem;
+    max-width: 16rem;
     display: flex;
     align-items: center;
-    padding: 0 0.6rem;
+    gap: 0.45rem;
+    padding: 0 0.7rem;
+    font-size: var(--step--1);
     border: 1px solid var(--line);
     border-radius: 8px;
     background: transparent;
     color: var(--dim);
+  }
+  .filter :global(svg) {
+    flex: none;
+  }
+  .filter span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .filter:hover {
     border-color: var(--dim);
