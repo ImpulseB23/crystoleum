@@ -58,8 +58,8 @@
 
   let barWidth = $state(0);
   let headWidth = $state(0);
-  // Below this the type switch shows icons in place of words.
-  const brief = $derived(headWidth < 900);
+  // Below this the filter button shows its icon alone.
+  const brief = $derived(headWidth < 520);
   /** How much of the toolbar fits: every button with its name, icons alone, or only the menu. */
   const room = $derived(barWidth >= 580 ? "wide" : barWidth >= 430 ? "icons" : "tight");
 
@@ -130,7 +130,6 @@
   let chosen = $state<Filter>("all");
   let media = $state<Media>("all");
   const medias = [
-    { value: "all", label: "All", icon: undefined },
     { value: "videos", label: "Videos", icon: VideoIcon },
     { value: "screenshots", label: "Screenshots", icon: ScreenshotIcon },
   ] as const;
@@ -272,10 +271,10 @@
         <button class="done" onclick={stopPicking}>Done</button>
       </div>
     {:else}
-      <div class="media" class:brief role="radiogroup" aria-label="Type">
+      <div class="media" role="group" aria-label="Type">
         {#each medias as m}
-          <button class:pictured={m.icon} role="radio" aria-checked={media === m.value} aria-label={m.label} {@attach hint(m.icon && brief ? m.label : undefined)} onclick={() => (media = m.value)}>
-            {#if m.icon}<m.icon size={15} />{/if}<span>{m.label}</span>
+          <button aria-pressed={media === m.value} aria-label={m.label} {@attach hint(m.label)} onclick={() => (media = media === m.value ? "all" : m.value)}>
+            <m.icon size={15} />
           </button>
         {/each}
       </div>
@@ -487,15 +486,9 @@
     border-left: 1px solid var(--line);
   }
   .views button[aria-checked="true"],
-  .media button[aria-checked="true"] {
+  .media button[aria-pressed="true"] {
     background: var(--raised);
     color: var(--bone);
-  }
-  .media.brief .pictured span {
-    display: none;
-  }
-  .media.brief button {
-    padding: 0 0.5rem;
   }
   .filter {
     flex: 0 1 auto;
