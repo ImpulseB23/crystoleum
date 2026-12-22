@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.3](https://github.com/ImpulseB23/crystoleum/compare/v0.8.2...v0.8.3) (2026-12-22)
+
+
+### Features
+
+* clips header stays put, filters survive leaving the page, --quit flag ([55c1cd8](https://github.com/ImpulseB23/crystoleum/commit/55c1cd8ee4ee58e12dad880f6c96ff5700959b22))
+* type icon on every clip, details name column keeps its width ([7ff4752](https://github.com/ImpulseB23/crystoleum/commit/7ff4752ee8b5d9f047f0569fe52bcb8e0ff74146))
+
+
+### Bug Fixes
+
+* log when the window fails to open ([404ff43](https://github.com/ImpulseB23/crystoleum/commit/404ff43e6651a2f4e8b8a9fc0a594a1fe75d0d51))
+
 ## [0.8.2](https://github.com/ImpulseB23/crystoleum/compare/v0.8.1...v0.8.2) (2026-12-22)
 
 
