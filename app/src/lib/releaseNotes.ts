@@ -11,6 +11,21 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.8.3",
+    headline: "Clips that are easier to scan",
+    features: [
+      {
+        title: "Type icons",
+        body: "Every clip carries a small icon that shows whether it is a video or a screenshot, in all four views.",
+      },
+      {
+        title: "Filters stay put",
+        body: "The search, filters and view buttons stay at the top while you scroll, and your filters are still on when you come back from another page.",
+      },
+    ],
+    fixes: ["Long game names no longer squeeze the Name column in the Details view."],
+  },
+  {
     version: "0.8.2",
     headline: "A tidier Clips page",
     features: [
