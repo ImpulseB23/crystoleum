@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CheckIcon from "@lucide/svelte/icons/check";
   import { menu, type MenuItem } from "./menu.svelte";
 
   const EDGE = 6;
@@ -33,7 +34,7 @@
   }
 
   function key(event: KeyboardEvent) {
-    const items = [...element!.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)")];
+    const items = [...element!.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)")];
     if (!items.length) return;
     const current = items.indexOf(document.activeElement as HTMLElement);
     let next: number;
@@ -66,8 +67,15 @@
     {#if item === "separator"}
       <hr />
     {:else}
-      <button role="menuitem" disabled={item.disabled} onclick={() => pick(item)}>
-        <span class="icon">{#if item.icon}<item.icon size={14} />{/if}</span>
+      <button
+        role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+        aria-checked={item.checked}
+        disabled={item.disabled}
+        onclick={() => pick(item)}
+      >
+        <span class="icon">
+          {#if item.checked}<CheckIcon size={14} />{:else if item.icon}<item.icon size={14} />{/if}
+        </span>
         <span class="label">{item.label}</span>
         {#if item.hint}<kbd>{item.hint}</kbd>{/if}
       </button>
@@ -88,6 +96,8 @@
     color: var(--bone);
     box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
     outline: 0;
+    max-height: calc(100vh - 12px);
+    overflow-y: auto;
   }
   .menu:popover-open {
     display: flex;
@@ -101,6 +111,7 @@
     }
   }
   button {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 0.55rem;

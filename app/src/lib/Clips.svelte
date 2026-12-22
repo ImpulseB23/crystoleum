@@ -12,6 +12,9 @@
   import LargeIcon from "@lucide/svelte/icons/grid-2x2";
   import SmallIcon from "@lucide/svelte/icons/grid-3x3";
   import ListIcon from "@lucide/svelte/icons/list";
+  import VideoIcon from "@lucide/svelte/icons/film";
+  import ScreenshotIcon from "@lucide/svelte/icons/image";
+  import FilterIcon from "@lucide/svelte/icons/list-filter";
   import DetailsIcon from "@lucide/svelte/icons/table-2";
   import ClipCard from "./ClipCard.svelte";
   import ClipTable from "./ClipTable.svelte";
@@ -38,7 +41,8 @@
     if (open && !clips.some((c) => c.path === open.path)) player.clip = null;
   });
 
-  type Filter = "all" | "favourites" | "replays" | "recordings" | "screenshots" | "shared";
+  type Filter = "all" | "favourites" | "replays" | "recordings" | "shared";
+  type Media = "all" | "videos" | "screenshots";
 
   let query = $state("");
 
@@ -53,6 +57,11 @@
   let joining = $state(false);
 
   let barWidth = $state(0);
+  let headWidth = $state(0);
+  // Below this the type switch shows icons in place of words.
+  const brief = $derived(headWidth < 900);
+  // Narrower still, the two lists share one button.
+  const folded = $derived(headWidth < 560);
   /** How much of the toolbar fits: every button with its name, icons alone, or only the menu. */
   const room = $derived(barWidth >= 580 ? "wide" : barWidth >= 430 ? "icons" : "tight");
 
@@ -72,6 +81,20 @@
     if (videos.length) items.push({ label: "Compress", icon: CompressIcon, action: () => (compress.clips = videos) });
     if (videos.length > 1) items.push({ label: "Join", icon: JoinIcon, disabled: joining, action: joinSelected });
     if (room === "tight") items.push("separator", { label: "Delete", icon: DeleteIcon, action: deleteSelected });
+    openMenuAt(box.left, box.bottom + 4, items);
+  }
+
+  function filterMenu(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: MenuEntry[] = filters.map((f) => ({
+      label: `${f.label} (${sets[f.value].length})`,
+      checked: filter === f.value,
+      action: () => (chosen = f.value),
+    }));
+    if (games.length) {
+      items.push("separator", { label: "All games", checked: !game, action: () => (picked = "") });
+      for (const name of games) items.push({ label: name, checked: game === name, action: () => (picked = name) });
+    }
     openMenuAt(box.left, box.bottom + 4, items);
   }
 
@@ -120,7 +143,13 @@
     if (!selected.size) stopPicking();
     library.version++;
   }
-  let filter = $state<Filter>("all");
+  let chosen = $state<Filter>("all");
+  let media = $state<Media>("all");
+  const medias = [
+    { value: "all", label: "All", icon: undefined },
+    { value: "videos", label: "Videos", icon: VideoIcon },
+    { value: "screenshots", label: "Screenshots", icon: ScreenshotIcon },
+  ] as const;
 
   let view = $state<ClipView>(savedView());
   const views = [
@@ -144,8 +173,24 @@
   const game = $derived(games.includes(picked) ? picked : "");
   const words = $derived(query.trim().toLowerCase());
   const ofGame = $derived(
-    clips.filter((c) => (!game || c.game === game) && (!words || c.name.toLowerCase().includes(words))),
+    clips.filter(
+      (c) =>
+        (!game || c.game === game) &&
+        (!words || c.name.toLowerCase().includes(words)) &&
+        (media === "all" || (c.kind === "screenshot") === (media === "screenshots")),
+    ),
   );
+
+  const everyFilter: { value: Filter; label: string; video?: true }[] = [
+    { value: "all", label: "All" },
+    { value: "favourites", label: "Favourites" },
+    { value: "replays", label: "Replays", video: true },
+    { value: "recordings", label: "Recordings", video: true },
+    { value: "shared", label: "Shared" },
+  ];
+  // A screenshot is never a replay or a recording, so those aren't offered among screenshots.
+  const filters = $derived(everyFilter.filter((f) => media !== "screenshots" || !f.video));
+  const filter = $derived(filters.some((f) => f.value === chosen) ? chosen : "all");
 
   // Shared copies are duplicates of clips already listed, so All leaves them out.
   const sets = $derived({
@@ -153,7 +198,6 @@
     favourites: ofGame.filter((c) => c.favourite),
     replays: ofGame.filter((c) => c.kind === "replay"),
     recordings: ofGame.filter((c) => c.kind === "recording"),
-    screenshots: ofGame.filter((c) => c.kind === "screenshot"),
     shared: ofGame.filter((c) => c.kind === "shared"),
   });
   const shown = $derived(sets[filter]);
@@ -169,14 +213,6 @@
   });
   const total = $derived(clips.reduce((sum, c) => sum + c.bytes, 0));
 
-  const filters: { value: Filter; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "favourites", label: "Favourites" },
-    { value: "replays", label: "Replays" },
-    { value: "recordings", label: "Recordings" },
-    { value: "screenshots", label: "Screenshots" },
-    { value: "shared", label: "Shared" },
-  ];
 </script>
 
 <svelte:window
@@ -209,7 +245,7 @@
     <button class="folder" onclick={() => openFolder()}><FolderIcon size={16} />Open folder</button>
   </div>
 {:else}
-  <header data-one-line>
+  <header data-one-line bind:clientWidth={headWidth}>
     {#if picking.on}
       <div class="chosen" class:brief={room !== "wide"} role="toolbar" aria-label="Selected clips" bind:clientWidth={barWidth}>
         <span class="numeric">{selected.size}{room === "wide" ? " selected" : ""}</span>
@@ -233,20 +269,33 @@
         <button class="done" onclick={stopPicking}>Done</button>
       </div>
     {:else}
-      <select aria-label="Show" value={filter} onchange={(e) => (filter = e.currentTarget.value as Filter)}>
-        <button><selectedcontent></selectedcontent></button>
-        {#each filters as f}
-          <option value={f.value}>{f.label} ({sets[f.value].length})</option>
+      <div class="media" class:brief role="radiogroup" aria-label="Type">
+        {#each medias as m}
+          <button class:pictured={m.icon} role="radio" aria-checked={media === m.value} aria-label={m.label} {@attach hint(m.icon && brief ? m.label : undefined)} onclick={() => (media = m.value)}>
+            {#if m.icon}<m.icon size={15} />{/if}<span>{m.label}</span>
+          </button>
         {/each}
-      </select>
-      {#if games.length}
-        <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
+      </div>
+      {#if folded}
+        <button class="filter" class:narrowed={filter !== "all" || game} aria-label="Filter" aria-haspopup="menu" {@attach hint("Filter")} onclick={filterMenu}>
+          <FilterIcon size={15} />
+        </button>
+      {:else}
+        <select aria-label="Show" value={filter} onchange={(e) => (chosen = e.currentTarget.value as Filter)}>
           <button><selectedcontent></selectedcontent></button>
-          <option value="">All games</option>
-          {#each games as name}
-            <option value={name}>{name}</option>
+          {#each filters as f}
+            <option value={f.value}>{f.label} ({sets[f.value].length})</option>
           {/each}
         </select>
+        {#if games.length}
+          <select aria-label="Game" value={game} onchange={(e) => (picked = e.currentTarget.value)}>
+            <button><selectedcontent></selectedcontent></button>
+            <option value="">All games</option>
+            {#each games as name}
+              <option value={name}>{name}</option>
+            {/each}
+          </select>
+        {/if}
       {/if}
       <label class="search">
         <SearchIcon size={15} />
@@ -371,7 +420,8 @@
     .select {
       padding: 0 0.6rem;
     }
-    .views button {
+    .views button,
+    .media button {
       padding: 0 0.5rem;
     }
   }
@@ -381,7 +431,8 @@
       gap: 0.3rem;
       padding-inline: 0.55rem;
     }
-    .views button {
+    .views button,
+    .media button {
       padding: 0 0.42rem;
     }
     .search {
@@ -434,29 +485,60 @@
     white-space: nowrap;
   }
 
-  .views {
+  .views,
+  .media {
     flex: none;
-    margin-left: auto;
     display: flex;
     border: 1px solid var(--line);
     border-radius: 8px;
     overflow: hidden;
   }
-  .views button {
+  .views {
+    margin-left: auto;
+  }
+  .views button,
+  .media button {
     display: flex;
     align-items: center;
+    gap: 0.4rem;
     padding: 0 0.65rem;
     border: 0;
     background: transparent;
     color: var(--dim);
     font-size: var(--step--1);
+    white-space: nowrap;
   }
-  .views button + button {
+  .views button + button,
+  .media button + button {
     border-left: 1px solid var(--line);
   }
-  .views button[aria-checked="true"] {
+  .views button[aria-checked="true"],
+  .media button[aria-checked="true"] {
     background: var(--raised);
     color: var(--bone);
+  }
+  .media.brief .pictured span {
+    display: none;
+  }
+  .media.brief button {
+    padding: 0 0.5rem;
+  }
+  .filter {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 0 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--dim);
+  }
+  .filter:hover {
+    border-color: var(--dim);
+  }
+  .filter.narrowed {
+    border-color: var(--amber);
+    color: var(--amber);
   }
 
   .folder-link {

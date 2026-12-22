@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum-hook"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "minhook",
  "windows 0.101.0",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum-vklayer"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "ash",
  "naga",

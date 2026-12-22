@@ -6,6 +6,8 @@ export interface MenuItem {
   /** The key that does the same. */
   hint?: string;
   disabled?: boolean;
+  /** Set on the choices of a group that one is picked from: a tick marks the current one. */
+  checked?: boolean;
   action: () => void;
 }
 
