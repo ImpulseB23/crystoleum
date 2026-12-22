@@ -476,12 +476,20 @@ fn take_pending_clip(state: State<'_, App>) -> Option<PathBuf> {
 fn show_window(app: &AppHandle) {
     panel::leave(app);
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        let shown = window
+            .unminimize()
+            .and_then(|()| window.show())
+            .and_then(|()| window.set_focus());
+        if let Err(e) = shown {
+            log::warn!("show window: {e}");
+        }
     } else if let Some(config) = app.config().app.windows.first() {
         // The window is destroyed when closed so the webview costs nothing in the background.
-        let _ = WebviewWindowBuilder::from_config(app, config).and_then(|builder| builder.build());
+        if let Err(e) =
+            WebviewWindowBuilder::from_config(app, config).and_then(|builder| builder.build())
+        {
+            log::warn!("open window: {e}");
+        }
     }
 }
 
