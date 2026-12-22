@@ -26,7 +26,7 @@
   import RenameDialog from "./RenameDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import { copyClips, deleteClip, fileSize, joinClips, openFolder, type Clip } from "./api";
-  import { compress, exporting, library, picking, player, savedView, saveView, selected, type ClipView } from "./clipStore.svelte";
+  import { compress, exporting, library, narrowing, picking, player, savedView, saveView, selected, type ClipFilter, type ClipView } from "./clipStore.svelte";
 
   interface Props {
     clips: Clip[];
@@ -41,8 +41,6 @@
     if (open && !clips.some((c) => c.path === open.path)) player.clip = null;
   });
 
-  type Filter = "all" | "favourites" | "replays" | "recordings" | "shared";
-  type Media = "all" | "videos" | "screenshots";
 
   let query = $state("");
 
@@ -127,8 +125,6 @@
     if (!selected.size) stopPicking();
     library.version++;
   }
-  let chosen = $state<Filter>("all");
-  let media = $state<Media>("all");
   const medias = [
     { value: "videos", label: "Videos", icon: VideoIcon },
     { value: "screenshots", label: "Screenshots", icon: ScreenshotIcon },
@@ -148,23 +144,22 @@
   }
   const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 
-  let picked = $state("");
   const games = $derived(
     [...new Set(clips.flatMap((c) => (c.game ? [c.game] : [])))].sort((a, b) => a.localeCompare(b)),
   );
   // A game stops being a choice once its last clip is deleted.
-  const game = $derived(games.includes(picked) ? picked : "");
+  const game = $derived(games.includes(narrowing.game) ? narrowing.game : "");
   const words = $derived(query.trim().toLowerCase());
   const ofGame = $derived(
     clips.filter(
       (c) =>
         (!game || c.game === game) &&
         (!words || c.name.toLowerCase().includes(words)) &&
-        (media === "all" || (c.kind === "screenshot") === (media === "screenshots")),
+        (narrowing.media === "all" || (c.kind === "screenshot") === (narrowing.media === "screenshots")),
     ),
   );
 
-  const everyFilter: { value: Filter; label: string; video?: true }[] = [
+  const everyFilter: { value: ClipFilter; label: string; video?: true }[] = [
     { value: "all", label: "All" },
     { value: "favourites", label: "Favourites" },
     { value: "replays", label: "Replays", video: true },
@@ -172,8 +167,8 @@
     { value: "shared", label: "Shared" },
   ];
   // A screenshot is never a replay or a recording, so those aren't offered among screenshots.
-  const filters = $derived(everyFilter.filter((f) => media !== "screenshots" || !f.video));
-  const filter = $derived(filters.some((f) => f.value === chosen) ? chosen : "all");
+  const filters = $derived(everyFilter.filter((f) => narrowing.media !== "screenshots" || !f.video));
+  const filter = $derived(filters.some((f) => f.value === narrowing.show) ? narrowing.show : "all");
 
   /** What the list is narrowed to, as the filter button says it. */
   const narrowed = $derived(
@@ -185,11 +180,11 @@
     const items: MenuEntry[] = filters.map((f) => ({
       label: `${f.label} (${sets[f.value].length})`,
       checked: filter === f.value,
-      action: () => (chosen = f.value),
+      action: () => (narrowing.show = f.value),
     }));
     if (games.length) {
-      items.push("separator", { label: "All games", checked: !game, action: () => (picked = "") });
-      for (const name of games) items.push({ label: name, checked: game === name, action: () => (picked = name) });
+      items.push("separator", { label: "All games", checked: !game, action: () => (narrowing.game = "") });
+      for (const name of games) items.push({ label: name, checked: game === name, action: () => (narrowing.game = name) });
     }
     openMenuAt(box.left, box.bottom + 4, items);
   }
@@ -273,7 +268,7 @@
     {:else}
       <div class="media" role="group" aria-label="Type">
         {#each medias as m}
-          <button aria-pressed={media === m.value} aria-label={m.label} {@attach hint(m.label)} onclick={() => (media = media === m.value ? "all" : m.value)}>
+          <button aria-pressed={narrowing.media === m.value} aria-label={m.label} {@attach hint(m.label)} onclick={() => (narrowing.media = narrowing.media === m.value ? "all" : m.value)}>
             <m.icon size={15} />
           </button>
         {/each}
@@ -323,12 +318,19 @@
   /* One bar, one height: what to show on the left, how to show it on the right. */
   /* Always one line. When the window is narrow the search box gives up its width first, then
      the buttons drop their words and keep their icons. */
+  /* Stays at the top while the clips scroll under it. The page's own top padding counts as
+     scrolled-past room, so the header is pulled up through it. */
   header {
     container-type: inline-size;
+    position: sticky;
+    top: -1.5rem;
+    z-index: 2;
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    margin-bottom: 1.25rem;
+    margin: -0.75rem 0 0.5rem;
+    padding: 0.75rem 0;
+    background: var(--ink);
   }
   header > :global(*) {
     min-height: 2.25rem;

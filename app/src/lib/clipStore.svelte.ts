@@ -30,6 +30,16 @@ export function saveView(view: ClipView) {
   localStorage.setItem(VIEW_KEY, view);
 }
 
+export type ClipFilter = "all" | "favourites" | "replays" | "recordings" | "shared";
+export type ClipMedia = "all" | "videos" | "screenshots";
+
+/** What the clips page is narrowed to. Kept here so it survives a visit to another page. */
+export const narrowing = $state<{ media: ClipMedia; show: ClipFilter; game: string }>({
+  media: "all",
+  show: "all",
+  game: "",
+});
+
 /** The clip the share dialog is open for, and the parts of it kept in the player, if any. */
 export const share = $state<{ clip: Clip | null; keep: Range[] | null }>({ clip: null, keep: null });
 

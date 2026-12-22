@@ -389,6 +389,9 @@ fn register_hotkeys(app: &AppHandle) {
     *lock(&state.hotkey_errors) = errors;
 }
 
+/// Ends the running app, or does nothing if there is none: `crystoleum.exe --quit`.
+const QUIT: &str = "--quit";
+
 /// The action a command line asks for, e.g. from a Stream Deck key running
 /// `crystoleum.exe --save-replay`.
 fn cli_action(args: &[String]) -> Option<Action> {
@@ -860,6 +863,10 @@ fn watch_source(app: AppHandle) {
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // Reaching here means no other copy took the command line: there is nothing to quit.
+    if std::env::args().any(|arg| arg == QUIT) {
+        std::process::exit(0);
+    }
     log::info!(
         "crystoleum {} on {}, encoders {:?}",
         app.package_info().version,
@@ -1026,6 +1033,9 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|arg| arg == QUIT) {
+                return quit(app);
+            }
             // A second launch either carries an action for the running app or just opens it.
             match cli_action(&args) {
                 Some(action) => {
