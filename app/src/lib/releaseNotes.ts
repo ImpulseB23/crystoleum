@@ -11,6 +11,21 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.8.2",
+    headline: "A tidier Clips page",
+    features: [
+      {
+        title: "Videos and Screenshots",
+        body: "Two buttons at the top of Clips show only videos or only screenshots. Click one again to see everything.",
+      },
+      {
+        title: "One Filter button",
+        body: "Favourites, replays, recordings, shared copies and games are now in a single menu. The button shows what the list is narrowed to.",
+      },
+    ],
+    fixes: [],
+  },
+  {
     version: "0.8.1",
     headline: "Quicker cuts, cleaner exports",
     features: [
