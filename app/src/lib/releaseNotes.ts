@@ -11,6 +11,17 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.8.4",
+    headline: "Updates you can see",
+    features: [
+      {
+        title: "Update progress",
+        body: "An update found when Crystoleum starts now opens the window and shows a progress bar while it downloads, instead of restarting the app without a word.",
+      },
+    ],
+    fixes: ["Esc cancels a snip even when another window has the keyboard."],
+  },
+  {
     version: "0.8.3",
     headline: "Clips that are easier to scan",
     features: [
