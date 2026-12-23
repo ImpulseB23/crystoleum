@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "crystoleum-engine",
  "crystoleum-vklayer",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum-engine"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "log",
  "nnnoiseless",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "crystoleum-overlay-proto"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "windows 0.101.0",
 ]
