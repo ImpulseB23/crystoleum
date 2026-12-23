@@ -19,23 +19,23 @@
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
-    "@lucide/svelte": "^1.88.0",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@lucide/svelte": "^1.94.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-autostart": "^2.7.0",
     "@tauri-apps/plugin-dialog": "^2.9.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
-    "@sveltejs/adapter-static": "^3.0.10",
-    "@sveltejs/kit": "^2.65.1",
+    "@playwright/test": "^1.66.1",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.5.3",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tauri-apps/cli": "^2",
-    "@types/node": "^26.6.11",
-    "svelte": "^5.56.3",
-    "svelte-check": "^4.6.0",
-    "typescript": "~6.0.3",
-    "vite": "^8.0.16",
+    "@types/node": "^26.6.12",
+    "svelte": "^5.62.0",
+    "svelte-check": "^4.8.1",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }
