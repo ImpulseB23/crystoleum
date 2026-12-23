@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::sync::Once;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use crystoleum_engine::Image;
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, WPARAM};
@@ -33,7 +33,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, IDC_CROSS,
-    LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_SHOW, SetForegroundWindow,
+    LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SetForegroundWindow,
     SetWindowDisplayAffinity, ShowWindow, TranslateMessage, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE,
     WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_PAINT, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -43,6 +43,15 @@ use windows_numerics::Vector2;
 
 /// One snip at a time: the shortcut does nothing while one is open.
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// The window of the open snip, for `dismiss`.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+/// Dismisses the open snip. Returns whether there was one.
+pub fn dismiss() -> bool {
+    let hwnd = WINDOW.load(Ordering::Acquire);
+    hwnd != 0
+        && unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+}
 
 thread_local! {
     static SNIP: RefCell<Option<Snip>> = const { RefCell::new(None) };
@@ -58,6 +67,7 @@ pub fn select(image: Image, bounds: (i32, i32, u32, u32)) -> Result<Option<Image
     struct Closed;
     impl Drop for Closed {
         fn drop(&mut self) {
+            WINDOW.store(0, Ordering::Release);
             OPEN.store(false, Ordering::Release);
         }
     }
@@ -82,14 +92,17 @@ pub fn select(image: Image, bounds: (i32, i32, u32, u32)) -> Result<Option<Image
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = UpdateWindow(hwnd);
-        // So that Esc reaches it. The app received the shortcut, which allows this.
+        // Windows only allows this when the app is in front already. Esc doesn't depend on it:
+        // the keyboard hook dismisses the snip.
         let _ = SetForegroundWindow(hwnd);
+        WINDOW.store(hwnd.0 as isize, Ordering::Release);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        WINDOW.store(0, Ordering::Release);
         let snip = SNIP.with_borrow_mut(Option::take);
         let _ = DestroyWindow(hwnd);
         Ok(snip.and_then(|snip| {
