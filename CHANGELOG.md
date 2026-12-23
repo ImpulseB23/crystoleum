@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.4](https://github.com/ImpulseB23/crystoleum/compare/v0.8.3...v0.8.4) (2026-12-23)
+
+
+### Features
+
+* update at launch shows its progress ([4f81ed7](https://github.com/ImpulseB23/crystoleum/commit/4f81ed7ad1958ccea4a1cf45544e99a917cb834e))
+
+
+### Bug Fixes
+
+* esc dismisses the snip when another window has the keyboard ([811439e](https://github.com/ImpulseB23/crystoleum/commit/811439eb06a6af5c6399f27d379929518e597864))
+
 ## [0.8.3](https://github.com/ImpulseB23/crystoleum/compare/v0.8.2...v0.8.3) (2026-12-22)
 
 
