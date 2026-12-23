@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-type Status = "idle" | "checking" | "none" | "downloading" | "ready" | "error";
+type Status = "idle" | "checking" | "none" | "downloading" | "ready" | "installing" | "error";
 interface Updates {
   status: Status;
   version: string;
   progress: number;
   error: string;
+  /** Going in now, at launch: the window shows nothing else until the app restarts. */
+  launch: boolean;
 }
 
 /** Where the app is with updating itself. `ready` means a new version is downloaded and waiting. */
-export const updates = $state<Updates>({ status: "idle", version: "", progress: 0, error: "" });
+export const updates = $state<Updates>({ status: "idle", version: "", progress: 0, error: "", launch: false });
 
 export const checkForUpdate = () => invoke<void>("check_for_update");
 

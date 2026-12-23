@@ -192,6 +192,8 @@
           <small class="numeric">{updates.version} downloaded</small>
         {:else if updates.status === "downloading"}
           <small class="numeric">Downloading {updates.version}, {Math.round(updates.progress * 100)}%</small>
+        {:else if updates.status === "installing"}
+          <small class="numeric">Installing {updates.version}</small>
         {:else if updates.status === "none"}
           <small>Up to date</small>
         {:else if updates.status === "error"}
@@ -203,7 +205,7 @@
           Restart to update
         </button>
       {:else}
-        <button class="plain" disabled={updates.status === "checking" || updates.status === "downloading"} onclick={checkForUpdate}>
+        <button class="plain" disabled={updates.status === "checking" || updates.status === "downloading" || updates.status === "installing"} onclick={checkForUpdate}>
           Check for updates
         </button>
       {/if}

@@ -28,6 +28,7 @@
   import SettingsPanel from "$lib/Settings.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
   import PatchNotes from "$lib/PatchNotes.svelte";
+  import UpdateScreen from "$lib/UpdateScreen.svelte";
   import Tour, { type Step } from "$lib/Tour.svelte";
   import { announceUpdate } from "$lib/whatsNew.svelte";
   import {
@@ -415,6 +416,7 @@
     <Tour steps={tourSteps(settings)} ondone={() => change({ ...settings, toured: true })} />
   {/if}
   <PatchNotes />
+  <UpdateScreen />
   <TitleBar recording={status.recording ? elapsed : null} paused={status.paused} />
   <main>
     <aside class:replaying={status.replaying} class:recording={status.recording}>

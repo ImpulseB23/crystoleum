@@ -26,6 +26,7 @@ enum Step {
     Downloading,
     /// Downloaded and waiting for a restart.
     Ready,
+    Installing,
     Error,
 }
 
@@ -35,6 +36,8 @@ pub struct Status {
     version: String,
     progress: f32,
     error: String,
+    /// Going in now, at launch, with the window showing how far along it is.
+    launch: bool,
 }
 
 #[derive(Default)]
@@ -64,8 +67,13 @@ fn install(app: &AppHandle, update: &Update, installer: &[u8]) {
         set(app, |status| {
             status.status = Step::Error;
             status.error = error.to_string();
+            status.launch = false;
         });
     }
+}
+
+fn recording(app: &AppHandle) -> bool {
+    lock(&app.state::<App>().capture).is_recording()
 }
 
 async fn check(app: AppHandle, manual: bool, started: Option<Instant>) {
@@ -83,6 +91,7 @@ async fn check(app: AppHandle, manual: bool, started: Option<Instant>) {
         log::warn!("update check failed: {error}");
         // A check nobody asked for fails quietly: there's another in half an hour.
         set(&app, |status| {
+            status.launch = false;
             if manual {
                 status.status = Step::Error;
                 status.error = error.to_string();
@@ -107,14 +116,19 @@ async fn check(app: AppHandle, manual: bool, started: Option<Instant>) {
         Ok(None) => return set(&app, |status| status.status = Step::None),
         Err(error) => return fail(error),
     };
-    let at_launch = started.is_some_and(|started| started.elapsed() <= LAUNCH_WINDOW);
+    let at_launch =
+        started.is_some_and(|started| started.elapsed() <= LAUNCH_WINDOW) && !recording(&app);
 
     set(&app, |status| {
         status.status = Step::Downloading;
         status.version = update.version.clone();
         status.progress = 0.0;
         status.error.clear();
+        status.launch = at_launch;
     });
+    if at_launch {
+        crate::show_window(&app);
+    }
     let mut received = 0u64;
     let mut shown = 0u32;
     let progress = app.clone();
@@ -136,11 +150,15 @@ async fn check(app: AppHandle, manual: bool, started: Option<Instant>) {
         Err(error) => return fail(error),
     };
 
-    if at_launch && !lock(&app.state::<App>().capture).is_recording() {
+    if at_launch && !recording(&app) {
         log::info!("installing update {} at launch", update.version);
+        set(&app, |status| status.status = Step::Installing);
         return install(&app, &update, &installer);
     }
-    set(&app, |status| status.status = Step::Ready);
+    set(&app, |status| {
+        status.status = Step::Ready;
+        status.launch = false;
+    });
     crate::toast(&app, "Update ready", &update.version, Tone::Info);
     *lock(&updates.ready) = Some((update, installer));
 }
@@ -169,12 +187,8 @@ pub fn check_for_update(app: AppHandle) {
 
 /// Installs the downloaded update. The app closes and comes back as the new version.
 #[tauri::command(async)]
-pub fn install_update(
-    app: AppHandle,
-    state: State<'_, App>,
-    updates: State<'_, Updates>,
-) -> Result<(), String> {
-    if lock(&state.capture).is_recording() {
+pub fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
+    if recording(&app) {
         return Err("Stop the recording first".into());
     }
     let Some((update, installer)) = lock(&updates.ready).take() else {
