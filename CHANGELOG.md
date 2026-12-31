@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.5](https://github.com/ImpulseB23/crystoleum/compare/v0.8.4...v0.8.5) (2026-12-31)
+
+
+### Features
+
+* smaller montage copies ([bc27054](https://github.com/ImpulseB23/crystoleum/commit/bc27054498558bce2ed09eb9300c32d0511dfa7f))
+
 ## [0.8.4](https://github.com/ImpulseB23/crystoleum/compare/v0.8.3...v0.8.4) (2026-12-23)
 
 
