@@ -45,6 +45,15 @@
     done = null;
   });
 
+  const SMALLER_KEY = "crystoleum.montageSmaller";
+  let smaller = $state(localStorage.getItem(SMALLER_KEY) === "on");
+
+  function setSmaller(next: boolean) {
+    smaller = next;
+    localStorage.setItem(SMALLER_KEY, next ? "on" : "off");
+    done = null;
+  }
+
   function setFormat(next: Codec) {
     format = next;
     localStorage.setItem(FORMAT_KEY, next);
@@ -139,7 +148,7 @@
       const download = destination === "downloads";
       const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
       const copy = montage
-        ? await montageClip(clip.path, keep, download, kept)
+        ? await montageClip(clip.path, keep, download, smaller, kept)
         : await exportClip(clip.path, level, keep, codec, download, kept);
       if (destination === "clipboard") await copyClip(copy.path);
       done = { copy, text: destination === "clipboard" ? "Copied to clipboard" : "Saved to Downloads" };
@@ -160,7 +169,19 @@
       <input type="checkbox" role="switch" bind:checked={montage} disabled={progress !== null} />
     </label>
 
-    {#if !montage}
+    {#if montage}
+    <div class="field" {@attach hint("High makes a file about half the size that looks the same.")}>
+      <span class="label">Compression</span>
+      <div class="options" role="radiogroup" aria-label="Compression">
+        <button role="radio" aria-checked={!smaller} disabled={progress !== null} onclick={() => setSmaller(false)}>
+          <span>Original</span>
+        </button>
+        <button role="radio" aria-checked={smaller} disabled={progress !== null} onclick={() => setSmaller(true)}>
+          <span>High</span>
+        </button>
+      </div>
+    </div>
+    {:else}
     <div class="field" {@attach hint("Original keeps the recording's quality. Each step down makes a smaller file with less fine detail.")}>
       <span class="label">Compression</span>
       <div class="options" role="radiogroup" aria-label="Compression">

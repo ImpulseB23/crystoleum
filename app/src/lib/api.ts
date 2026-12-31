@@ -393,8 +393,10 @@ export const montageClip = (
   path: string,
   keep: Range[],
   download: boolean,
+  smaller: boolean,
   levels?: number[],
-) => invoke<Shared>("montage_clip", { path, options: { keep, download, levels: levels ?? null } });
+) =>
+  invoke<Shared>("montage_clip", { path, options: { keep, download, smaller, levels: levels ?? null } });
 /** Puts back the sound a clip would have had with desktop audio unmuted. */
 export const recoverAudio = (path: string) => invoke<void>("recover_audio", { path });
 /** Replaces a clip with a smaller version of itself and returns the new size in bytes. */

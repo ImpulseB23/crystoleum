@@ -155,7 +155,7 @@
         progress = 0;
         const kept = custom ? heard.map((on) => (on ? 1 : 0)) : undefined;
         const copy = montage
-          ? await montageClip(clip.path, [], false, kept)
+          ? await montageClip(clip.path, [], false, false, kept)
           : await exportClip(clip.path, levels[level].value, [], codec, false, kept);
         await copyClip(copy.path);
       }
